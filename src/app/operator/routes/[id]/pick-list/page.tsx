@@ -10,6 +10,7 @@ import { confirmSupplementalRoutePickup } from "@/lib/supplemental-route-pickup-
 import { startRoute } from "@/lib/operator-actions";
 import { formatProductQuantity } from "@/lib/product-quantity";
 import { comparePickupProductRows } from "@/lib/route-pickup-checklist";
+import { isFreshMorningRecommendation,matchingMorningRecommendations,pickupPlanSignature,restorePickupDraft,type MorningRecommendation,type PickupDraft } from "@/lib/morning-pickup-refresh";
 
 const LEGACY_PICKUP_CHECKLIST_STORAGE_PREFIX = "snacky:route-pickup-checklist";
 const PICKUP_PROGRESS_STORAGE_PREFIX = "snacky:route-pick-progress";
@@ -31,6 +32,7 @@ type PickStopItem = {
   isSupplemental: boolean;
   reason: string;
   notes: string;
+  morning?: MorningRecommendation;
 };
 
 type PickStopGroup = {
@@ -63,6 +65,13 @@ type ExtraPickItem = {
 };
 
 type ApiRow = Record<string, unknown>;
+type MorningState={status:"idle"|"checking"|"fresh"|"partial"|"unavailable"|"locked";checkedAt:string|null;freshCount:number;reviewCount:number;changedCount:number;shortageCount:number;before:number;after:number};
+const emptyMorning:MorningState={status:"idle",checkedAt:null,freshCount:0,reviewCount:0,changedCount:0,shortageCount:0,before:0,after:0};
+function morningSummary(items:PickStopItem[],checkedAt:string|null):MorningState{
+ const rows=items.filter(item=>item.morning).map(item=>item.morning!);
+ const freshCount=rows.filter(row=>isFreshMorningRecommendation(row.reason)).length;
+ return {status:rows.length&&freshCount===rows.length?"fresh":rows.length?"partial":"unavailable",checkedAt,freshCount,reviewCount:rows.length-freshCount,changedCount:rows.filter(row=>row.pickupQty!==row.plannedQty).length,shortageCount:rows.filter(row=>row.warehouseLimited).length,before:rows.reduce((n,row)=>n+row.plannedQty,0),after:rows.reduce((n,row)=>n+row.pickupQty,0)};
+}
 
 function asRows(value: unknown): ApiRow[] {
   if (!Array.isArray(value)) return [];
@@ -104,6 +113,10 @@ export default function PickListPage() {
   const requestedStopId = searchParams.get("stop")?.trim() ?? "";
   const startAttempted = useRef(false);
   const submissionIdRef = useRef(crypto.randomUUID());
+  const hydratedRoute=useRef<string|null>(null);
+  const loadSequence=useRef(0);
+  const [pickupTouched,setPickupTouched]=useState(false);
+  const [morning,setMorning]=useState<MorningState>(emptyMorning);
 
   const [stopGroups, setStopGroups] = useState<PickStopGroup[]>([]);
   const [selectedStopIds, setSelectedStopIds] = useState<string[]>([]);
@@ -286,6 +299,9 @@ export default function PickListPage() {
       return;
     }
 
+    const sequence=++loadSequence.current;
+    hydratedRoute.current=null;
+    setMorning(emptyMorning);
     setLoading(true);
     setError("");
     try {
@@ -384,24 +400,80 @@ export default function PickListPage() {
         }))
         .filter((item) => Boolean(item.productId) || item.quantity > 0);
 
+      const mode=nextSupplementalMode?"supplemental":nextRemainingPickupMode?"remaining":"initial";
+      const initialEligible=!payload.locked&&!payload.confirmed&&!payload.prepared&&!nextSupplementalMode&&!nextRemainingPickupMode;
+      const identities=groups.flatMap(group=>group.items);
+      let rawDraft:unknown=null;
+      let storageUnavailable=false;
+      try{
+        window.localStorage.removeItem(`${LEGACY_PICKUP_CHECKLIST_STORAGE_PREFIX}:${routeId}`);
+        const saved=window.localStorage.getItem(`${PICKUP_PROGRESS_STORAGE_PREFIX}:${routeId}`);
+        if(saved)rawDraft=JSON.parse(saved);
+      }catch{storageUnavailable=true;}
+      const restored=!payload.locked&&!payload.confirmed&&!payload.prepared?restorePickupDraft(rawDraft,identities,mode):null;
+      const hadUnreliableDraft=storageUnavailable||Boolean(rawDraft&&(Array.isArray(rawDraft)?rawDraft.length>0:(rawDraft as {touched?:boolean}).touched===true)&&!restored);
+      let nextMorning:MorningState=emptyMorning;
+      if(restored){
+        const savedById=new Map(restored.lines.map(row=>[row.id,row]));
+        for(const item of identities){
+          const saved=savedById.get(item.routeStopItemId)!;
+          item.confirmedQty=saved.quantity;item.reason=saved.reason;item.notes=saved.notes;
+          // Only restore a proposal if its identity still agrees with the saved plan.
+          if(saved.morning&&matchingMorningRecommendations([item],[saved.morning]))item.morning=saved.morning;
+        }
+        nextMorning={...morningSummary(identities,restored.morningCheckedAt),status:"locked"};
+      }else if(initialEligible&&identities.length&&!loadedExtras.length&&!hadUnreliableDraft){
+        setMorning({...emptyMorning,status:"checking"});
+        const controller=new AbortController();
+        const timeout=window.setTimeout(()=>controller.abort(),25000);
+        try{
+          const refresh=await fetch(`/api/operator/routes/${routeId}/morning-pickup`,{cache:"no-store",signal:controller.signal});
+          const result=await refresh.json().catch(()=>null);
+          if(!refresh.ok||!result?.ok)throw Error("Fresh XY data unavailable");
+          if(result.eligible===true){
+            const proposed=matchingMorningRecommendations(identities,result.recommendations);
+            if(!proposed)throw Error("Route changed during refresh");
+            for(const item of identities){
+              const row=proposed.get(item.routeStopItemId)!;
+              item.morning=row;
+              item.availableStorageQty=row.warehouseQty;
+              item.confirmedQty=row.pickupQty;
+              if(row.pickupQty!==item.requestedQty){
+                item.reason=row.warehouseLimited?"Product not available in storage":row.pickupQty>item.requestedQty?"Customer demand":"Other";
+                const audit=row.warehouseLimited?"Morning refresh — warehouse limit":isFreshMorningRecommendation(row.reason)?"Morning refresh — direct XY":"Morning refresh — original target; manual review";
+                item.notes=[item.notes,`${audit}: ${row.plannedQty} → ${row.pickupQty} (${row.readAt??result.checkedAt??"unverified"})`].filter(Boolean).join(" · ");
+              }
+            }
+            nextMorning=morningSummary(identities,optionalText(result.checkedAt));
+          }else nextMorning={...emptyMorning,status:"unavailable"};
+        }catch{nextMorning={...emptyMorning,status:"unavailable"};}
+        finally{window.clearTimeout(timeout);}
+      }else if(initialEligible)nextMorning={...emptyMorning,status:hadUnreliableDraft?"locked":"unavailable"};
+      if(sequence!==loadSequence.current)return;
+      if(hadUnreliableDraft)setNotice(isArabic?"تغيرت قائمة الاستلام أو لم تُحفظ الكميات السابقة. راجع ما أخذته فعلياً وأعد تحديد المنتجات. لم يُطبّق تحديث تلقائي.":"The previous checklist quantities could not be safely restored. Recheck what you physically collected. No automatic refresh was applied.");
+      setMorning(nextMorning);
+      setPickupTouched(Boolean(restored||hadUnreliableDraft));
+      setCheckedPickupItemIds(restored?restored.checkedIds:[]);
       setStopGroups(groups);
       const requestedGroup = requestedStopId ? groups.find((group) => group.routeStopId === requestedStopId) : null;
       // A stop query parameter is a viewing/focus hint only. It must never
       // silently narrow the pickup scope. The operator can inspect one machine
       // while all route stops remain selected for the final pickup.
       setSelectedStopIds(groups.map((group) => group.routeStopId));
+      if(restored)setSelectedStopIds(restored.selectedStopIds);
       setFocusedStopId(requestedGroup?.routeStopId ?? null);
       setProductOptions(products);
-      setExtras(nextSupplementalMode || nextRemainingPickupMode ? [] : loadedExtras);
+      setExtras(restored?restored.extras:nextSupplementalMode || nextRemainingPickupMode ? [] : loadedExtras);
       setRemainingPickupMode(nextRemainingPickupMode);
       setSupplementalMode(nextSupplementalMode);
       setPrepared(Boolean(payload.prepared));
       setLocked(Boolean(payload.locked));
       setConfirmed(Boolean(payload.confirmed));
+      hydratedRoute.current=routeId;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not load pickup list.");
+      if(sequence===loadSequence.current)setError(cause instanceof Error ? cause.message : "Could not load pickup list.");
     } finally {
-      setLoading(false);
+      if(sequence===loadSequence.current)setLoading(false);
     }
   }, [copy.startFailed, isArabic, requestedStopId, routeId, shouldStartRoute]);
 
@@ -409,29 +481,22 @@ export default function PickListPage() {
     void loadPickList();
   }, [loadPickList]);
 
-  useEffect(() => {
-    if (!routeId || typeof window === "undefined") return;
-    try {
-      window.localStorage.removeItem(`${LEGACY_PICKUP_CHECKLIST_STORAGE_PREFIX}:${routeId}`);
-      const saved = window.localStorage.getItem(`${PICKUP_PROGRESS_STORAGE_PREFIX}:${routeId}`);
-      if (!saved) return;
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed)) setCheckedPickupItemIds(parsed.map((value) => String(value)).filter(Boolean));
-    } catch {
-      setCheckedPickupItemIds([]);
-    }
-  }, [routeId]);
-
-  useEffect(() => {
-    if (!routeId || typeof window === "undefined") return;
-    try {
-      window.localStorage.setItem(`${PICKUP_PROGRESS_STORAGE_PREFIX}:${routeId}`, JSON.stringify(checkedPickupItemIds));
-    } catch {
-      // Visual pickup progress must never block the route workflow.
-    }
-  }, [checkedPickupItemIds, routeId]);
+  useEffect(()=>{
+    if(!routeId||loading||submitting||locked||confirmed||prepared||hydratedRoute.current!==routeId)return;
+    const items=stopGroups.flatMap(group=>group.items);
+    const mode=supplementalMode?"supplemental":remainingPickupMode?"remaining":"initial";
+    const draft:PickupDraft={
+      version:2,signature:pickupPlanSignature(items,mode),touched:pickupTouched,
+      lines:items.map(item=>({id:item.routeStopItemId,quantity:item.confirmedQty,reason:item.reason,notes:item.notes,morning:item.morning})),
+      checkedIds:checkedPickupItemIds,selectedStopIds,extras,morningCheckedAt:morning.checkedAt,
+    };
+    try{window.localStorage.setItem(`${PICKUP_PROGRESS_STORAGE_PREFIX}:${routeId}`,JSON.stringify(draft));}
+    catch{/* Local recovery is optional; the server remains authoritative. */}
+  },[routeId,loading,submitting,locked,confirmed,prepared,stopGroups,remainingPickupMode,supplementalMode,pickupTouched,checkedPickupItemIds,selectedStopIds,extras,morning.checkedAt]);
 
   function updateItem(routeStopItemId: string, patch: Partial<PickStopItem>) {
+    setPickupTouched(true);
+    if(Object.hasOwn(patch,"confirmedQty"))setCheckedPickupItemIds(current=>current.filter(id=>id!==routeStopItemId));
     setStopGroups((current) =>
       current.map((group) => ({
         ...group,
@@ -441,22 +506,26 @@ export default function PickListPage() {
   }
 
   function updateExtra(id: string, patch: Partial<ExtraPickItem>) {
+    setPickupTouched(true);
     setExtras((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   }
 
   function toggleStop(stopId: string, checked: boolean) {
+    setPickupTouched(true);
     setSelectedStopIds((current) =>
       checked ? Array.from(new Set([...current, stopId])) : current.filter((id) => id !== stopId),
     );
   }
 
   function togglePickedProgress(itemId: string) {
+    setPickupTouched(true);
     setCheckedPickupItemIds((current) =>
       current.includes(itemId) ? current.filter((id) => id !== itemId) : [...current, itemId],
     );
   }
 
   function addExtraRow() {
+    setPickupTouched(true);
     const defaultStopId = selectedStopIds[0] ?? stopGroups[0]?.routeStopId ?? "";
     setExtras((current) => [
       ...current,
@@ -472,7 +541,7 @@ export default function PickListPage() {
   }
 
   async function buildSmartPickup() {
-    if (!routeId || locked || confirmed || prepared || remainingPickupMode || supplementalMode) return;
+    if (!routeId || locked || confirmed || prepared || remainingPickupMode || supplementalMode || pickupTouched) return;
 
     setSmartPlanning(true);
     setError("");
@@ -520,11 +589,12 @@ export default function PickListPage() {
   async function handleConfirm() {
     setError("");
     setNotice("");
-    if (locked || confirmed) return;
+    if (locked || confirmed || smartPlanning) return;
     if (!selectedStopIds.length) {
       setError(copy.chooseStop);
       return;
     }
+    if(totalUnits<=0){setError(isArabic?"لا توجد منتجات للاستلام. راجع الجولة مع الإدارة أو عدّل الكميات الفعلية.":"No units to pick up. Review the route with management or enter the actual quantities.");return;}
     if (!allSelectedPickupItemsChecked) {
       setError(copy.checkAll);
       return;
@@ -630,7 +700,7 @@ export default function PickListPage() {
   }
 
   if (loading) {
-    return <div className="mx-auto max-w-5xl p-5 text-sm text-slate-600">{copy.loading}</div>;
+    return <div className="mx-auto max-w-5xl p-5 text-sm text-slate-600" aria-live="polite">{morning.status==="checking"?(isArabic?"جارٍ تحديث كميات الاستلام من XY والمخزن…":"Checking current XY stock and warehouse quantities…"):copy.loading}</div>;
   }
 
   return (
@@ -659,6 +729,26 @@ export default function PickListPage() {
       {locked ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{copy.locked}</div> : null}
       {confirmed ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{copy.alreadyConfirmed}</div> : null}
 
+      {!remainingPickupMode&&!supplementalMode&&!confirmed&&!locked?(
+        <section className={`rounded-2xl border p-4 ${morning.status==="fresh"?"border-emerald-200 bg-emerald-50":"border-amber-200 bg-amber-50"}`} dir={isArabic?"rtl":"ltr"} aria-live="polite">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1"><h2 className="font-bold">{isArabic?"تحديث الاستلام قبل الانطلاق":"Morning pickup refresh"}</h2>
+              <p className="mt-1 text-sm leading-6">{pickupTouched?(isArabic?"تم تثبيت قائمة العمل بعد بدء المراجعة. الكميات والعلامات لا تتغير تلقائياً.":"Pickup review started. Your quantities and checkmarks will not be changed automatically."):morning.status==="fresh"||morning.status==="partial"?(isArabic?"تمت مقارنة خطة الليل مع أحدث قراءة XY والمخزون. راجع الكميات وخذها فعلياً قبل التأكيد.":"Nightly assignments compared with current XY and warehouse stock. Review and physically collect each quantity before confirming."):(isArabic?"تعذر تحديث بعض البيانات. راجع خطة الليل يدوياً؛ لا توجد قراءة حديثة مؤكدة.":"Fresh data could not be fully verified. Review the nightly quantities manually.")}</p>
+              {morning.checkedAt?<p className="mt-1 text-xs text-slate-600">{isArabic?"آخر فحص":"Last check"}: {new Date(morning.checkedAt).toLocaleString(isArabic?"ar-LY":"en-GB",{timeZone:"Africa/Tripoli"})}</p>:null}
+            </div>
+            <button type="button" className="btn-secondary min-h-11" disabled={pickupTouched||prepared||submitting||smartPlanning} onClick={()=>void loadPickList()}>{isArabic?"تحديث الآن":"Refresh now"}</button>
+          </div>
+          {morning.freshCount+morning.reviewCount>0?<div className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+            <div className="rounded-lg bg-white/70 p-2">{isArabic?"خطة الليل":"Night plan"}<strong className="block text-lg">{morning.before}</strong></div>
+            <div className="rounded-lg bg-white/70 p-2">{isArabic?"اقتراح الاستلام":"Suggested pickup"}<strong className="block text-lg">{morning.after}</strong></div>
+            <div className="rounded-lg bg-white/70 p-2">{isArabic?"تغيرت":"Changed lines"}<strong className="block text-lg">{morning.changedCount}</strong></div>
+            <div className="rounded-lg bg-white/70 p-2">{isArabic?"تحتاج مراجعة":"Manual review"}<strong className="block text-lg">{morning.reviewCount}</strong></div>
+          </div>:null}
+          {morning.shortageCount>0?<p className="mt-2 text-xs font-semibold text-amber-900">{isArabic?`المخزون لا يكفي لعدد ${morning.shortageCount} من البنود. لم يتم احتساب نفس الوحدات مرتين.`:`Warehouse stock limits ${morning.shortageCount} lines. Shared units are not counted twice.`}</p>:null}
+          {morning.reviewCount>0?<p className="mt-2 text-xs text-amber-950">{isArabic?"الخانات المتغيرة أو غير المؤكدة تبقى على هدف الخطة الأصلية ضمن المتوفر بالمخزن. راجعها يدوياً.":"Changed or unverified layouts retain the original target, subject to warehouse availability. Review those lines manually."}</p>:null}
+        </section>
+      ):null}
+
       {!remainingPickupMode && !supplementalMode && !confirmed ? (
         <section className="rounded-2xl border border-violet-200 bg-violet-50 p-4 shadow-sm">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -670,7 +760,7 @@ export default function PickListPage() {
             <button
               type="button"
               className="min-h-12 shrink-0 rounded-xl bg-violet-700 px-5 py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300"
-              disabled={locked || prepared || submitting || smartPlanning}
+              disabled={locked || prepared || submitting || smartPlanning || pickupTouched}
               onClick={() => void buildSmartPickup()}
             >
               {smartPlanning ? copy.smartWorking : copy.smartButton}
@@ -688,8 +778,8 @@ export default function PickListPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-bold text-slate-950">{copy.stops}</h2>
           <div className="flex gap-2">
-            <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-40" disabled={locked || confirmed} onClick={() => setSelectedStopIds(stopGroups.map((group) => group.routeStopId))}>{copy.selectAll}</button>
-            <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-40" disabled={locked || confirmed} onClick={() => setSelectedStopIds([])}>{copy.clearAll}</button>
+            <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-40" disabled={locked || confirmed} onClick={() => {setPickupTouched(true);setSelectedStopIds(stopGroups.map((group) => group.routeStopId));}}>{copy.selectAll}</button>
+            <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-40" disabled={locked || confirmed} onClick={() => {setPickupTouched(true);setSelectedStopIds([]);}}>{copy.clearAll}</button>
           </div>
         </div>
         {stopGroups.length ? (
@@ -788,6 +878,11 @@ export default function PickListPage() {
                             <div>{copy.planned}: <b>{formatProductQuantity(item.requestedQty, packaging, { compact: true })}</b></div>
                           )}
                           <div>{copy.available}: <b>{formatProductQuantity(item.availableStorageQty, packaging, { compact: true })}</b></div>
+                          {item.morning?<div className={`rounded-md px-2 py-1 font-semibold ${isFreshMorningRecommendation(item.morning.reason)&&!item.morning.warehouseLimited?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-900"}`}>
+                            {isArabic?"اقتراح الصباح":"Morning suggestion"}: {item.morning.plannedQty} → {item.morning.pickupQty}
+                            {item.morning.warehouseLimited?(isArabic?" · محدود بالمخزن":" · warehouse limited"):null}
+                            {!isFreshMorningRecommendation(item.morning.reason)?(isArabic?" · تحقق يدوياً":" · manual review"):null}
+                          </div>:null}
                           {item.sku ? <div>SKU: {item.sku}</div> : null}
                         </div>
                       </div>
@@ -880,7 +975,7 @@ export default function PickListPage() {
                   </label>
                 </div>
 
-                <button type="button" className="mt-3 text-sm font-semibold text-red-700 disabled:opacity-40" disabled={locked || confirmed || submitting} onClick={() => setExtras((current) => current.filter((row) => row.id !== item.id))}>{copy.remove}</button>
+                <button type="button" className="mt-3 text-sm font-semibold text-red-700 disabled:opacity-40" disabled={locked || confirmed || submitting} onClick={() => {setPickupTouched(true);setExtras((current) => current.filter((row) => row.id !== item.id));}}>{copy.remove}</button>
               </div>
             );
           })}

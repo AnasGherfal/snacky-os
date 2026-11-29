@@ -63,15 +63,15 @@ export async function GET(_request:Request,{params}:{params:Promise<{id:string}>
   if(productIds.some(id=>!activeProducts.has(id)))return skipped("inactive_or_unknown_products");
   const locationIds=(storageLocations.data??[]).map(row=>String(row.id));
   if(!locationIds.length)return skipped("no_active_storage");
-  const {data:stockRows,error:warehouseError}=await db.from("current_inventory_by_location").select("product_id,quantity_on_hand").eq("location_type","storage").in("location_id",locationIds).in("product_id",productIds).limit(5000);
-  if(warehouseError||!stockRows||stockRows.length>=5000)return json({ok:false,error:"Could not verify warehouse availability. Original plan retained."},503);
+  const {data:stockRows,count:warehouseCount,error:warehouseError}=await db.from("current_inventory_by_location").select("product_id,quantity_on_hand",{count:"exact"}).eq("location_type","storage").in("location_id",locationIds).in("product_id",productIds).limit(1000);
+  if(warehouseError||!stockRows||warehouseCount===null||stockRows.length!==warehouseCount)return json({ok:false,error:"Could not verify warehouse availability. Original plan retained."},503);
   const warehouse=new Map<string,number>();
   for(const row of stockRows){const qty=Number(row.quantity_on_hand);if(!Number.isSafeInteger(qty))return skipped("invalid_warehouse_quantity");const id=String(row.product_id);warehouse.set(id,(warehouse.get(id)??0)+qty);}
   for(const [id,qty] of warehouse)warehouse.set(id,Math.max(0,qty));
   const blocked=new Set([...(pendingRelabels.data??[]),...(pendingQuantities.data??[])].map(row=>String(row.machine_id)));
   const machineMap=new Map<string,MorningMachine>();
   const machineVendor=new Map((machinesResult.data??[]).map(row=>[String(row.id),clean(row.vms_machine_id)]));
-  const hiddenByMachine=new Map(machineIds.map(id=>[id,new Set((hiddenResult.data??[]).filter(row=>String(row.machine_id)===id).map(row=>morningSlotCode(row.slot_code)))]));
+  const hiddenByMachine=new Map(machineIds.map(id=>[id,new Set((hiddenResult.data??[]).filter(row=>String(row.machine_id)===id).map(row=>morningSlotCode(row.slot_code)).filter((code):code is string=>Boolean(code)))]));
   async function historicalBaseline(machineId:string,hidden:Set<string|null>,resolve:(id:string)=>string|null):Promise<MorningBaseline|null>{
    const manual=lines.filter(line=>line.machineId===machineId&&(!Array.isArray(line.allocations)||!line.allocations.length));
    if(!manual.length)return null;
