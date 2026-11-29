@@ -144,16 +144,19 @@ test("Smart Route returns remain in operator custody until normal route finaliza
   assert.match(returnFunction, /Route finalization later returns remaining operator bag stock to physical storage/);
 });
 
-test("direct XY quantity confirmation writes each lane then reads XY back", () => {
-  assert.match(quantityApi, /setXySlotProduct/);
-  assert.match(quantityApi, /pendingWrites/);
-  assert.match(quantityApi, /stockQty:Number\(row\.finalQty\)/);
-  assert.match(quantityApi, /for\(const delayMs of \[600,1200,2200\]\)/);
+test("direct XY quantity confirmation verifies real selection data without writing the old route plan", () => {
+  assert.doesNotMatch(quantityApi, /setXySlotProduct|pendingWrites|stockQty:Number\(row\.finalQty\)/);
+  assert.match(quantityApi, /readXyMachineLayout/);
+  assert.match(quantityApi, /compareFinalXyReadback/);
   assert.match(quantityApi, /verifyMachineQuantityRowsAgainstXy/);
-  assert.match(quantityApi, /XY_QUANTITY_WRITE_FAILED/);
+  assert.match(quantityApi, /XY_PRODUCT_MISMATCH/);
+  assert.match(quantityApi, /XY_QUANTITY_MISMATCH/);
+  assert.match(quantityApi, /XY_FILLED_PRODUCT_SHORTFALL/);
+  assert.match(quantityApi, /strictSameOrigin\(request\)/);
+  assert.match(quantityApi, /verification_status: \(mode === "xy_api" \|\| mode === "machine_readback"\) \? "xy_api_verified"/);
 
-  assert.match(quantityCard, /Update & verify with XY/);
-  assert.match(quantityCard, /Snacky writes the confirmed lane quantities into XY and reads them back/);
+  assert.match(quantityCard, /Verify current XY quantities/);
+  assert.match(quantityCard, /Snacky never writes quantities from an old route plan/);
 });
 
 test("XY product and quantity writer uses the verified vendor contract", () => {
@@ -242,7 +245,15 @@ test("quantity custody is recorded at Complete Stop, never when just opening a s
   assert.match(operatorStop, /const actualFilledLines = stopData\.refillItems\.map/);
   assert.match(operatorStop, /mode: "sync_pending"/);
   assert.match(operatorStop, /filledItems: actualFilledLines/);
-  assert.match(operatorStop, /quantityVerificationStatus === "offline_pending"/);
+  assert.match(operatorStop, /finalReviewDecision.kind==="readback"/);
+  assert.match(operatorStop, /offlineNote:finalReviewDecision.reason/);
+  assert.match(operatorStop, /finalMachineReviewRequired: true/);
+  assert.match(operatorStop, /if \(!finalReviewDecision/);
+  assert.match(operatorStop, /if \(selections.length && finalReviewDecision.kind==="exception"\)/);
+  const completion = operatorStop.slice(operatorStop.indexOf("const handleCompleteStop = async"), operatorStop.indexOf("const payloadText = JSON.stringify(payload)"));
+  assert.match(completion, /save_actual_machine_quantities/);
+  assert.match(completion, /if \(!savedEvidence.ok/);
+  assert.ok(completion.indexOf("save_actual_machine_quantities") < completion.indexOf("const payload = {"));
   assert.match(operatorStop, /save_actual_machine_quantities/);
   assert.match(quantityCard, /Save quantities & continue/);
   assert.doesNotMatch(quantityCard, /Actual product\/lane quantities are saved automatically/);
