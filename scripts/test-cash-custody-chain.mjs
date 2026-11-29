@@ -137,7 +137,8 @@ test("cash records are immutable and route completion cannot create them", () =>
   assert.match(migration, /cash_collection_events/);
   assert.match(migration, /revoke all on table public\.cash_collection_events from public, anon, authenticated/);
   assert.match(editPage, /Cash custody records are immutable/);
-  assert.match(operatorActions, /Cash removal is not part of route completion/);
+  assert.match(operatorActions, /if \(cashCollected \|\| cashBagId\?\.trim\(\)\) \{\s*throw new Error\(/);
+  assert.match(operatorActions, /Do not submit a second cash amount or bag with refill inventory/);
   assert.doesNotMatch(operatorActions, /\.from\("cash_collections"\)/);
   assert.match(migration, /Submission ID was already used for a different custody event/);
 });

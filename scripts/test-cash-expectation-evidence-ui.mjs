@@ -28,8 +28,9 @@ test("action queue signals unverified expectations and incomplete reads", () => 
   assert.ok(queue.includes('{count:"exact"}'));
   assert.ok(queue.includes("incompleteRead"));
   assert.ok(queue.includes("Some current cash records were not loaded."));
-  assert.ok(queue.includes('?"Unverified":money('));
-  assert.ok(queue.includes("Historical variance flags may lack a dated XY comparison"));
+  assert.ok(queue.includes('verifiedCashExpectation(row)===null?"Not formally verified":money('));
+  assert.ok(queue.includes("owner report, not proven shortage"));
+  assert.ok(queue.includes("A legacy variance flag without a dated verified expected amount is not a shortage"));
 });
 
 test("verification screens never adjust cash, ledger, or XY source records", () => {

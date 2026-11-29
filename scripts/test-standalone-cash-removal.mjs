@@ -56,5 +56,6 @@ test("route completion cannot create a cash removal", () => {
   assert.doesNotMatch(routeStop, /name="cash_bag_id"/);
   assert.match(routeStop, /cashCollected: false/);
   assert.match(routeStop, /cashBagId: ""/);
-  assert.match(routeStop, /Cash removal is not part of route completion/);
+  assert.match(routeStop, /Record cash collection or a valid exception first/);
+  assert.match(routeStop, /stop-linked sealed-bag receipt/);
 });
