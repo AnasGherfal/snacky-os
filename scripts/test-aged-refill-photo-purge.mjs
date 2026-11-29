@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import { strictSameOrigin } from "../src/lib/request-origin.ts";
 
+const oldDate=new Date(Date.now()-90*864e5).toISOString();
+const recentDate=new Date(Date.now()-7*864e5).toISOString();
 const path="5a6df7c4-fdbf-4c52-9bb3-4845a1183234/e0903198-3181-4afb-89be-e0ce8e542184-1785784616161.jpg";
 const compiled=ts.transpileModule(fs.readFileSync("src/app/api/ops/purge-aged-refill-photos/route.ts","utf8"),{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
@@ -13,7 +16,7 @@ function harness(options={}){
  const calls=[];let removed=false;
  // The REAL Supabase Storage .info() shape uses lowercase etag and
  // lastModified; updatedAt and eTag need not be included at all.
- const info={size:265432,etag:"a".repeat(32),createdAt:"2026-08-01T01:00:00.000Z",lastModified:"2026-08-01T01:00:00.000Z",...(options.info??{})};
+ const info={size:265432,etag:"a".repeat(32),createdAt:oldDate,lastModified:oldDate,...(options.info??{})};
  let infoReads=0;
  const rows={
   machine_refill_history:options.noReference?[]:[{machine_photo_path:path,id:"history"}],
@@ -55,6 +58,7 @@ function harness(options={}){
   "@/lib/auth":{getCurrentProfile:async()=>{calls.push("auth");return profile;}},
   "@/lib/supabase-server":{getSupabaseAdminClient:()=>{calls.push("admin");return supabase;}},
   "@/lib/private-blob-originals":{validatePath:p=>p},
+  "@/lib/request-origin":{strictSameOrigin},
  };
  vm.runInNewContext(compiled,{exports,require:id=>{assert.ok(imports[id],id);return imports[id];},
   URL,Response,Date,Set,Map,Promise,JSON,Number,String,Object,Array,Error,console});
@@ -121,9 +125,9 @@ test("request without explicit permanent-delete acknowledgement cannot remove a 
 test("protected quantity proof, newer or modified photos and unlinked paths cannot be deleted",async()=>{
  for(const opts of [
   {quantity:true},
-  {info:{createdAt:"2026-11-01T09:00:00.000Z"}},
-  {info:{lastModified:"2026-11-01T09:00:00.000Z"}},
-  {info:{updatedAt:"2026-11-01T09:00:00.000Z"}}, // newer timestamp overrides old lastModified
+  {info:{createdAt:recentDate}},
+  {info:{lastModified:recentDate}},
+  {info:{updatedAt:recentDate}}, // newer timestamp overrides old lastModified
   {info:{lastModified:null}},
   {info:{etag:""}},
   {noReference:true},

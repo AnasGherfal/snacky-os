@@ -28,7 +28,7 @@ function routes(role, roles) { return getRoleMobileDestinations(profile(role, ro
 test("role shortcuts prioritize the correct daily workflow instead of an owner-only menu", () => {
   assert.deepEqual(routes("owner"), ["/dashboard", "/routes", "/inventory", "/cash-collections"]);
   assert.deepEqual(routes("crm"), ["/my-work", "/issues", "/locations-pipeline", "/follow-ups"]);
-  assert.deepEqual(routes("operator"), ["/operator/routes", "/operator/routes?view=available", "/operator/issues", "/cash-handling"]);
+  assert.deepEqual(routes("operator"), ["/operator/routes", "/operator/routes?view=available", "/operator/issues", "/cash-handling/deposit"]);
   assert.deepEqual(routes("warehouse"), ["/my-day", "/warehouse/pick-lists", "/inventory", "/buying-lists"]);
   assert.deepEqual(routes("purchasing"), ["/my-day", "/buying-lists", "/purchases", "/products"]);
   assert.deepEqual(routes("finance"), ["/finance", "/finance/transactions", "/cash-handling", "/buying-lists"]);

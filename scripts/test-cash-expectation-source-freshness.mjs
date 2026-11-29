@@ -23,7 +23,9 @@ test("owner cash queue checks both transaction timestamps without fetching trans
 test("a dated cash-only assumption cannot be counted as verified shortage", () => {
   assert.ok(custody.includes('["vms_exact", "manual_override"]'));
   assert.ok(custody.includes('A cash-only payment-method assumption is not a verified comparison'));
-  assert.ok(queue.includes('Variance and source reviews'));
+  assert.ok(queue.includes('Already counted · source or bag-ID evidence still to verify'));
+  assert.ok(queue.includes('Verified variance or material custody exception'));
+  assert.ok(queue.includes('Do not assume a shortage from old unsourced flags.'));
 });
 
 test("source-freshness checks cannot mutate financial or raw VMS records", () => {

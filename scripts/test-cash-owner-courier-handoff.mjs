@@ -26,7 +26,9 @@ assert.match(sql,/c.picked_up_by<>c.delivered_by then 'received'/);
 });
 test("operator and owner use one connected box timeline",()=>{
 const ui=fs.readFileSync("src/components/CashHandlingWorkspace.tsx","utf8");
-assert.match(ui,/suggestedAhmed/);
+assert.match(ui,/name="assigned_to" defaultValue=\{box\.assigned_to \?\? ''\} required/);
+assert.match(ui,/view\.counters\.map\(p => <option value=\{p\.id\}/);
+assert.match(ui,/Choose an authorized person/);
 assert.match(ui,/storage_location/);
 assert.match(ui,/action === 'deliver' \? \{ delivery_location/);
 assert.match(ui,/action === 'takeover'/);

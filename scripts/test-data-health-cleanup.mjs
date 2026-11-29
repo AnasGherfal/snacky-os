@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {optionalSameOrigin} from '../src/lib/request-origin.ts';
 
 const page=fs.readFileSync('src/app/operations-health/page.tsx','utf8');
 const button=fs.readFileSync('src/components/DataHealthActionButton.tsx','utf8');
@@ -48,7 +49,9 @@ test('negative stock is tracked and cannot be closed while still negative',()=>{
 });
 
 test('cleanup API is owner admin same-origin and all UI actions require explicit server confirmation',()=>{
- assert.ok(api.includes("new URL(origin).origin!==new URL(request.url).origin"));
+ assert.ok(api.includes("if(!optionalSameOrigin(request))"));
+ assert.equal(optionalSameOrigin(new Request('https://snacky.invalid/api/data-health/action',{method:'POST',headers:{origin:'https://attacker.invalid','sec-fetch-site':'cross-site'}})),false);
+ assert.equal(optionalSameOrigin(new Request('http://internal:8080/api/data-health/action',{method:'POST',headers:{origin:'https://snacky.invalid',host:'snacky.invalid','x-forwarded-proto':'https','sec-fetch-site':'same-origin'}})),true);
  assert.ok(api.includes("hasAnyRole(profile,['owner','admin'])"));
  assert.ok(api.includes('snacky_data_health_command_v1'));
  assert.ok(button.includes('/api/data-health/action'));

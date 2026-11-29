@@ -35,7 +35,9 @@ test("damaged and return forms localize reason display", () => {
   assert.match(stop, /adjustmentReasonArabicLabels/);
 });
 test("separate cash workflow guidance and stop notes remain bilingual", () => {
-  hasPair(stop, "Cash is recorded separately");
+  hasPair(stop, "Record cash collection or a valid exception first.");
+  assert.match(stop,/cashCollected: false/);
+  assert.match(stop,/cashBagId: ""/);
   hasPair(stop, "Stop notes");
   assert.doesNotMatch(stop, />\s*Yes\s*</);
   assert.doesNotMatch(stop, />\s*No\s*</);

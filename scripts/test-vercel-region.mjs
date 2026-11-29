@@ -7,7 +7,9 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const config = JSON.parse(fs.readFileSync(path.join(root, "vercel.json"), "utf8"));
 
-test("Vercel Functions run beside Supabase in eu-west-1", () => {
-  assert.deepEqual(config.regions, ["dub1"]);
-  assert.deepEqual(config.crons, [{ path: "/api/cron/xy-vms", schedule: "0 4 * * *" }]);
+test("Retired Vercel hosting cannot deploy or schedule duplicate cron work", () => {
+  assert.deepEqual(config.git.deploymentEnabled, {"*": false});
+  assert.equal(Object.hasOwn(config, "crons"), false);
+  assert.equal(Object.hasOwn(config, "regions"), false);
+  assert.match(config.ignoreCommand, /vercel-build-gate/);
 });
