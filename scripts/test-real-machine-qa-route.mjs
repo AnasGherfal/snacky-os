@@ -20,10 +20,10 @@ test("loads actual active Snacky machine and product selections without guessing
   assert.doesNotMatch(endpoint, /setXySlotProduct|setXySlot|inventory_movements|\.insert\(|\.upsert\(|\.update\(|readXyMachineLayout/);
 });
 
-test("owners access route from real Operator Routes page, not testing lab",()=>{
+test("retired QA fixture is not exposed in normal Operator Routes",()=>{
   assert.match(page, /hasRole\(profile, "owner"\)/);
-  assert.match(list, /hasRole\(profile, "owner"\)/);
-  assert.match(list, /<OwnerQaRouteCard locale=\{locale\} \/>/);
+  assert.match(page, /SNACKY_ENABLE_QA_LAB/);
+  assert.doesNotMatch(list, /<OwnerQaRouteCard locale=\{locale\} \/>/);
   const qaCard = fs.readFileSync("src/components/operator/OwnerQaRouteCard.tsx", "utf8");
   assert.match(qaCard, /href="\/operator\/routes\/qa-real"/);
   assert.match(loader, /<TrainingRouteClient/);

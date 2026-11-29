@@ -69,7 +69,6 @@ const adminTabs: ModuleTab[] = [
   { label: "Monthly Profit Activation", href: "/vms-import/monthly-profit-repair", labelAr: "تفعيل الربح الشهري", group: "Data repair", groupAr: "إصلاح البيانات", advanced: true },
   { label: "VMS Data Sources", href: "/vms-import/sources", labelAr: "مصادر بيانات VMS", group: "Data repair", groupAr: "إصلاح البيانات", advanced: true },
   { label: "Product Mapping", href: "/vms-mappings", labelAr: "مطابقة المنتجات", group: "Data setup", groupAr: "إعداد البيانات", advanced: true },
-  { label: "Testing Lab", href: "/admin/testing-lab", labelAr: "مختبر الاختبارات", group: "Data repair", groupAr: "إصلاح البيانات", advanced: true },
 ];
 const reportsTabs: ModuleTab[] = [
   { label: "Overview", href: "/reports", labelAr: "نظرة عامة", exact: true },

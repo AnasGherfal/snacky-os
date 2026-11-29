@@ -18,6 +18,7 @@ function response(body: Record<string, unknown>, status = 200) {
  * no call to the XY vendor's mutable stock/product APIs.
  */
 export async function GET() {
+  if (process.env.SNACKY_ENABLE_QA_LAB !== "true") return NextResponse.json({ok:false,error:"Testing area retired."},{status:410});
   const profile = await getCurrentProfile();
   if (!profile || profile.active_status !== "active" || !hasRole(profile, "owner")) {
     return response({ ok: false, error: "Owner-only route preview." }, 403);

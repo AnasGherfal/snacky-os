@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { OwnerQaRouteCard } from "@/components/operator/OwnerQaRouteCard";
 import { prioritizeAssignedOperatorRoutes, routeQueueItem, type RouteQueueUrgency } from "@/lib/operator-route-list-focus";
 import { redirect } from "next/navigation";
 import { NotificationCenter } from "@/components/NotificationCenter";
@@ -19,7 +18,6 @@ import {
 import {
   canExecuteRoutes,
   canManageOperations,
-  hasRole,
   isOwnerAdminRole,
 } from "@/lib/authz";
 import { getServerI18n } from "@/lib/i18n/server";
@@ -438,8 +436,6 @@ export default async function OperatorRoutesPage({ searchParams }: {
           </p>
         </section>
       ) : null}
-
-      {hasRole(profile, "owner") ? <OwnerQaRouteCard locale={locale} /> : null}
 
       {!stopsVerified ? (
         <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">

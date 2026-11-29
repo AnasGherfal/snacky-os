@@ -1,9 +1,8 @@
 ﻿import Link from "next/link";
-import { OwnerQaRouteCard } from "@/components/operator/OwnerQaRouteCard";
 import { EmptyState, ErrorState, PageHeader, PrimaryButton, SecondaryButton, SectionCard, StatusBadge } from "@/components/ui";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import { getAuthenticatedSupabaseServerClient, getCurrentProfile } from "@/lib/auth";
-import { canExecuteRoutes, canManageOperations, hasRole } from "@/lib/authz";
+import { canExecuteRoutes, canManageOperations } from "@/lib/authz";
 import { loadAccessibleOperatorIds } from "@/lib/operator-route-access";
 import { type OperatorRoutePreviewRow } from "@/lib/operator-route-types";
 import { prioritizeAssignedOperatorRoutes, routeQueueItem } from "@/lib/operator-route-list-focus";
@@ -87,7 +86,6 @@ export default async function OperatorPage() {
   return (
     <>
       <div className="space-y-6">
-        {hasRole(profile, "owner") ? <OwnerQaRouteCard locale={locale} /> : null}
         <PageHeader
           title={tr("Operator", "المشغّل")}
           subtitle={tr("Assigned refill routes and daily execution workflow.", "جولات التعبئة المسندة وخطوات العمل اليومي.")}

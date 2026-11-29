@@ -19,6 +19,7 @@ function outputText(payload:unknown):string{
  return (body?.output??[]).flatMap(item=>(item.content??[]).filter(part=>part.type==="output_text"&&typeof part.text==="string").map(part=>String(part.text))).join("\n");
 }
 export async function GET(request:Request){
+  if (process.env.SNACKY_ENABLE_QA_LAB !== "true") return NextResponse.json({ok:false,error:"Testing area retired."},{status:410});
  if(!await owner())return json({ok:false,error:"Owner only."},403);
  const db=getSupabaseAdminClient();if(!db)return json({ok:false,error:"Database unavailable."},503);
  try{
@@ -29,6 +30,7 @@ export async function GET(request:Request){
  }catch{return json({ok:false,error:"Inspector configuration unavailable."},503);}
 }
 export async function POST(request:Request){
+  if (process.env.SNACKY_ENABLE_QA_LAB !== "true") return NextResponse.json({ok:false,error:"Testing area retired."},{status:410});
  if(!await owner()||!strictSameOrigin(request))return json({ok:false,error:"Owner access and same origin required."},403);
  let connection;try{connection=resolvePhotoAiConnection(process.env,request.headers);}catch{return json({ok:false,error:"Invalid photo AI configuration."},503);}
  if(!connection)return json({ok:false,code:"PHOTO_AI_NOT_CONFIGURED",error:"No server-side AI credential is configured in Railway."},503);

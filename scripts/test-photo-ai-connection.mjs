@@ -48,10 +48,10 @@ test('provider access, credit and rate-limit failures are explicit',()=>{
 // Execute the real endpoint with only its external imports replaced. No live
 // database, credentials, image upload, billing calls or provider request is used.
 const endpoint=fs.readFileSync(new URL('../src/app/api/admin/xy-photo-gallery-test/route.ts',import.meta.url),'utf8');
-function harness({env=oidcEnv,role='owner',status=200,providerBody,productError=null}={}){
+function harness({env=oidcEnv,role='owner',status=200,providerBody,productError=null,qaEnabled=true}={}){
  const outbound=[];const reads=[];
  const q={select(){return q;},eq(){return q;},order(){return q;},limit:async()=>({data:[{id:'snack',name:'Snickers',active:true}],error:productError})};
- const imports={NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},getCurrentProfile:async()=>role?{id:'test-user',role,active_status:'active'}:null,hasRole:(p,r)=>p.role===r,getSupabaseAdminClient:()=>({from:table=>{reads.push(table);return q;}}),...connection,...gallery,cashSameOrigin,process:{env},console:{warn(){}},fetch:async(url,options)=>{outbound.push({url,options});return new Response(JSON.stringify(providerBody??{output_text:JSON.stringify({photoQuality:'good',observations:[{rowNumber:1,positionNumber:1,productId:'snack',confidence:'high',visualEvidence:'Visible Snickers label'}]})}),{status});}};
+ const imports={NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},getCurrentProfile:async()=>role?{id:'test-user',role,active_status:'active'}:null,hasRole:(p,r)=>p.role===r,getSupabaseAdminClient:()=>({from:table=>{reads.push(table);return q;}}),...connection,...gallery,cashSameOrigin,process:{env:{...env,...(qaEnabled?{SNACKY_ENABLE_QA_LAB:'true'}:{})}},console:{warn(){}},fetch:async(url,options)=>{outbound.push({url,options});return new Response(JSON.stringify(providerBody??{output_text:JSON.stringify({photoQuality:'good',observations:[{rowNumber:1,positionNumber:1,productId:'snack',confidence:'high',visualEvidence:'Visible Snickers label'}]})}),{status});}};
  const source=stripTypeScriptTypes(endpoint).replace(/^import[\s\S]*?;\s*$/gm,'').replace(/\bexport /g,'');
  const api=new Function(...Object.keys(imports),source+'\nreturn {GET,POST};')(...Object.values(imports));
  return {...api,outbound,reads};
@@ -98,4 +98,12 @@ test('unsupported photos, missing credentials and failed catalog reads do not ca
 });
 test('malformed provider output is not presented as a verified scan',async()=>{
  const h=harness({providerBody:{output_text:'{"observations":null}'}});const r=await h.POST(request());assert.equal(r.status,502);assert.equal((await r.json()).ok,false);
+});
+
+// The private fixture is opt-in for development only. Production must not spend credits here.
+test('retired QA photo endpoint is disabled by default for GET and POST',async()=>{
+ const h=harness({qaEnabled:false});
+ assert.equal((await h.GET(new Request('https://snacky.example',{headers:headers(token)}))).status,410);
+ assert.equal((await h.POST(request())).status,410);
+ assert.equal(h.outbound.length,0);assert.equal(h.reads.length,0);
 });

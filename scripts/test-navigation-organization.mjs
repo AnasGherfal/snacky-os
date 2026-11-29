@@ -51,7 +51,7 @@ test("cash handling and health stay discoverable when sidebar is simplified", ()
   assert.match(modules, /"\/operations-health"/);
   assert.ok(moduleItems("cashTabs").includes("/cash-handling"));
   assert.ok(moduleItems("adminTabs").includes("/operations-health"));
-  assert.ok(moduleItems("adminTabs").includes("/admin/testing-lab"));
+  assert.equal(moduleItems("adminTabs").includes("/admin/testing-lab"),false,"Retired QA must not be visible in production");
   assert.ok(moduleItems("crmTabs").includes("/issues/new"));
   assert.match(sidebar, /items: \[operationsItem, cashCustodyItem, stockItem, machinesItem, crmItem/);
 });
@@ -87,7 +87,7 @@ test("CRM and Reports show only decision-making pages", () => {
 
 test("advanced pages stay searchable but never compete with everyday work",()=>{
   for (const href of [
-    "/admin/testing-lab","/admin/stop-override","/vms-import/monthly-profit-repair",
+    "/admin/stop-override","/vms-import/monthly-profit-repair",
     "/finance/cleanup","/finance/import/review","/my-work/team","/contacts",
   ]) {
     const line=config.split("\n").find(x=>x.includes(`href: "${href}"`));

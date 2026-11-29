@@ -4,7 +4,7 @@ import { ReactNode, useMemo } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ModuleTabs } from "@/components/ModuleTabs";
 import { getModuleTabGroupForPath, isFocusedWorkFormPath, pathnameFromHref } from "@/components/module-tabs-config";
-import { AppRole, canAccessPath, hasRole } from "@/lib/authz";
+import { AppRole, canAccessPath } from "@/lib/authz";
 
 type ModuleTabsProfile = {
   id: string;
@@ -31,8 +31,7 @@ export function ModuleTabsLayout({ children, profile }: { children: ReactNode; p
       };
 
       return tabGroup?.tabs.filter((tab) =>
-        canAccessPath(userContext, pathnameFromHref(tab.href)) &&
-        (tab.href !== "/admin/testing-lab" || hasRole(userContext, "owner"))
+        canAccessPath(userContext, pathnameFromHref(tab.href))
       ) ?? [];
     },
     [profile.active_status, profile.can_add_products, profile.id, profile.role, profile.roles, profile.team_member_id, tabGroup],

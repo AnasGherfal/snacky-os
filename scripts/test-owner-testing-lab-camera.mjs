@@ -34,10 +34,11 @@ test("testing lab displays safe camera and mock route, never sends actual XY com
   assert.match(training, /<MachineStockQuickEditor/);
   assert.doesNotMatch(client, /setXySlotProduct|\/xy-slot-product|inventory_movements|uploadRefillProofPhoto|\/xy-final-quantities/);
 });
-test("testing lab is visible and accessible only to an active owner", () => {
+test("testing lab is hidden from normal navigation and gated to active owners", () => {
   assert.match(page, /hasRole\(profile, "owner"\)/);
   assert.match(page, /profile\.active_status !== "active"/);
-  assert.match(tabs, /href: "\/admin\/testing-lab"/);
-  assert.match(tabsLayout, /tab.href !== "\/admin\/testing-lab" \|\| hasRole\(userContext, "owner"\)/);
-  assert.match(admin, /item\.href !== "\/admin\/testing-lab" \|\| hasRole\(profile, "owner"\)/);
+  assert.doesNotMatch(tabs, /href: "\/admin\/testing-lab"/);
+  assert.doesNotMatch(tabsLayout, /"\/admin\/testing-lab"/);
+  assert.doesNotMatch(admin, /"\/admin\/testing-lab"/);
+  assert.match(page,/SNACKY_ENABLE_QA_LAB/);
 });
