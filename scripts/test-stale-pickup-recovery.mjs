@@ -10,7 +10,7 @@ test("active route stops remain in the pickup plan", () => {
 test("the merged direct-pickup flow does not retain a browser prepared snapshot that can freeze the checklist", () => {
   assert.match(page,/confirmPickupDirect/);
   assert.doesNotMatch(page,/preparedSummaryMatchesRouteTotals|setPreparedBatch|prepared\.get\(productId\)/);
-  assert.match(page,/disabled=\{locked \|\| confirmed \|\| submitting\}/);
+  assert.match(page,/disabled=\{locked \|\| confirmed \|\| submitting \|\| smartPlanning\}/);
   assert.match(page,/!allSelectedPickupItemsChecked/);
   assert.match(page,/setConfirmed\(Boolean\(payload\.confirmed\)\)/);
 });

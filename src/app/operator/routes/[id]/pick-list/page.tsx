@@ -411,7 +411,8 @@ export default function PickListPage() {
         if(saved)rawDraft=JSON.parse(saved);
       }catch{storageUnavailable=true;}
       const restored=!payload.locked&&!payload.confirmed&&!payload.prepared?restorePickupDraft(rawDraft,identities,mode):null;
-      const hadUnreliableDraft=storageUnavailable||Boolean(rawDraft&&(Array.isArray(rawDraft)?rawDraft.length>0:(rawDraft as {touched?:boolean}).touched===true)&&!restored);
+      const untouchedDraft=rawDraft!==null&&typeof rawDraft==="object"&&!Array.isArray(rawDraft)&&(rawDraft as {version?:number;touched?:boolean}).version===2&&(rawDraft as {touched?:boolean}).touched===false;
+       const hadUnreliableDraft=storageUnavailable||Boolean(rawDraft&&!untouchedDraft&&(!Array.isArray(rawDraft)||rawDraft.length>0)&&!restored);
       let nextMorning:MorningState=emptyMorning;
       if(restored){
         const savedById=new Map(restored.lines.map(row=>[row.id,row]));
@@ -729,6 +730,7 @@ export default function PickListPage() {
       {locked ? <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{copy.locked}</div> : null}
       {confirmed ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{copy.alreadyConfirmed}</div> : null}
 
+      {!confirmed&&!locked&&stopGroups.length>0&&totalUnits<=0?<div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-950" role="status">{isArabic?"لا توجد منتجات مقترحة للاستلام. راجع الجولة مع الإدارة أو أدخل الكميات الفعلية.":"No units are suggested for pickup. Review the route with management or enter the actual quantities."}</div>:null}
       {!remainingPickupMode&&!supplementalMode&&!confirmed&&!locked?(
         <section className={`rounded-2xl border p-4 ${morning.status==="fresh"?"border-emerald-200 bg-emerald-50":"border-amber-200 bg-amber-50"}`} dir={isArabic?"rtl":"ltr"} aria-live="polite">
           <div className="flex flex-wrap items-start justify-between gap-3">

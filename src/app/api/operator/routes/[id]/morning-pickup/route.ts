@@ -66,7 +66,7 @@ export async function GET(_request:Request,{params}:{params:Promise<{id:string}>
   const {data:stockRows,count:warehouseCount,error:warehouseError}=await db.from("current_inventory_by_location").select("product_id,quantity_on_hand",{count:"exact"}).eq("location_type","storage").in("location_id",locationIds).in("product_id",productIds).limit(1000);
   if(warehouseError||!stockRows||warehouseCount===null||stockRows.length!==warehouseCount)return json({ok:false,error:"Could not verify warehouse availability. Original plan retained."},503);
   const warehouse=new Map<string,number>();
-  for(const row of stockRows){const qty=Number(row.quantity_on_hand);if(!Number.isSafeInteger(qty))return skipped("invalid_warehouse_quantity");const id=String(row.product_id);warehouse.set(id,(warehouse.get(id)??0)+qty);}
+  for(const row of stockRows){const qty=Number(row.quantity_on_hand);if(row.quantity_on_hand===null||row.quantity_on_hand===undefined||!Number.isSafeInteger(qty))return skipped("invalid_warehouse_quantity");const id=String(row.product_id);warehouse.set(id,(warehouse.get(id)??0)+qty);}
   for(const [id,qty] of warehouse)warehouse.set(id,Math.max(0,qty));
   const blocked=new Set([...(pendingRelabels.data??[]),...(pendingQuantities.data??[])].map(row=>String(row.machine_id)));
   const machineMap=new Map<string,MorningMachine>();
@@ -114,9 +114,18 @@ export async function GET(_request:Request,{params}:{params:Promise<{id:string}>
   for(let offset=0;offset<machineIds.length;offset+=4)await Promise.all(machineIds.slice(offset,offset+4).map(readMachine));
   // Recheck route identity/history after waiting for XY. This endpoint never
   // changes persisted plan rows, so a race cannot change warehouse custody.
-  const {data:latest,error:latestError}=await db.from("route_stops").select("id,status").eq("route_id",routeId).limit(13);
-  const {data:recentBatch,error:recentBatchError}=await db.from("route_pickup_batches").select("id").eq("route_id",routeId).is("returned_to_assigned_at",null).or("prepared_at.not.is.null,confirmed_at.not.is.null,storage_deducted.eq.true").limit(1);
-  if(latestError||recentBatchError||(latest??[]).length!==stops.length||(latest??[]).some(s=>s.status!=="pending")||recentBatch?.length)return skipped("pickup_started_during_refresh");
+  const [latest,latestItems,recentBatch,latestRoute,recentChecklist,recentMovement]=await Promise.all([
+   db.from("route_stops").select("id,machine_id,status,stop_order").eq("route_id",routeId).limit(13),
+   db.from("route_stop_items").select("id,route_stop_id,machine_id,product_id,planned_quantity,picked_quantity,filled_quantity,returned_quantity,is_checked,slot_allocations,created_at,updated_at").eq("route_id",routeId).limit(501),
+   db.from("route_pickup_batches").select("id").eq("route_id",routeId).is("returned_to_assigned_at",null).or("prepared_at.not.is.null,confirmed_at.not.is.null,storage_deducted.eq.true").limit(1),
+   client.from("routes").select("id,operator_id,status").eq("id",routeId).maybeSingle(),
+   db.from("route_pick_list_items").select("id").eq("route_id",routeId).eq("is_active",true).or("is_checked.eq.true,picked_qty.gt.0").limit(1),
+   db.from("inventory_movements").select("id").eq("related_route_id",routeId).eq("reason","storage_to_operator_bag").limit(1)
+  ]);
+  if([latest,latestItems,recentBatch,latestRoute,recentChecklist,recentMovement].some(r=>r.error))return skipped("pickup_safety_changed");
+  if(!latestRoute.data||latestRoute.data.operator_id!==route.operator_id||latestRoute.data.status!==route.status||recentBatch.data?.length||recentChecklist.data?.length||recentMovement.data?.length)return skipped("pickup_started_during_refresh");
+  const signature=(rows:readonly {id:unknown}[])=>JSON.stringify([...rows].sort((a,b)=>String(a.id).localeCompare(String(b.id))));
+  if(signature(stops)!==signature(latest.data??[])||signature(items)!==signature(latestItems.data??[]))return skipped("plan_changed_during_refresh");
   const recommendations=buildMorningPickupRecommendations(lines,machineMap,warehouse);
   return json({ok:true,eligible:true,recommendations,checkedAt:new Date().toISOString()});
  }catch{

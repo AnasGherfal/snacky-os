@@ -11,11 +11,17 @@ const clean=(v:unknown)=>String(v??"").trim();
 const units=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0;
 export function morningSlotCode(v:unknown){const s=clean(v);return /^\d{1,4}$/.test(s)&&Number(s)>0?String(Number(s)).padStart(3,"0"):null;}
 function safeSlotMap(slots:readonly MorningSlot[]){
- const byCode=new Map<string,MorningSlot>();
+ const byCode=new Map<string,MorningSlot>(),seen=new Set<string>();
  for(const row of slots){
   const code=morningSlotCode(row.slotCode);
-  if(!code||byCode.has(code)||!units(row.currentQty)||!units(row.capacity)||row.capacity<=0||row.currentQty>row.capacity)return null;
+  if(!code||seen.has(code))return null;
+  seen.add(code);
+  // Ignore only explicitly empty, unconfigured selections. A missing expected
+  // configured selection still fails the completeness check below.
+  if(!row.productId&&!row.vmsProductId&&(row.currentQty===0||row.currentQty===null)&&(row.capacity===0||row.capacity===null))continue;
+  if(!units(row.currentQty)||!units(row.capacity)||row.capacity<=0||row.currentQty>row.capacity)return null;
   if(!row.productId&&(row.currentQty>0||row.vmsProductId))return null;
+  if(row.productId&&!row.vmsProductId)return null;
   byCode.set(code,row);
  }
  return byCode.size?byCode:null;
@@ -127,7 +133,8 @@ export function restorePickupDraft(raw:unknown,identities:readonly PickupIdentit
   if(!row||!ids.has(row.id)||seen.has(row.id)||!units(row.quantity)||row.quantity>100000||typeof row.reason!=="string"||typeof row.notes!=="string")return null;
   seen.add(row.id);
  }
- if(draft.checkedIds.some(id=>!ids.has(id))||draft.selectedStopIds.some(id=>!stopIds.has(id)))return null;
+ if(draft.checkedIds.some(id=>!ids.has(id))||draft.selectedStopIds.some(id=>!stopIds.has(id))||new Set(draft.checkedIds).size!==draft.checkedIds.length||new Set(draft.selectedStopIds).size!==draft.selectedStopIds.length)return null;
+ if(draft.morningCheckedAt!==null&&(typeof draft.morningCheckedAt!=="string"||!Number.isFinite(Date.parse(draft.morningCheckedAt))))return null;
  if(draft.extras.length>500||draft.extras.some(row=>!row||typeof row.id!=="string"||typeof row.targetStopId!=="string"||(row.targetStopId!==""&&!stopIds.has(row.targetStopId))||typeof row.productId!=="string"||!units(row.quantity)||row.quantity>100000||typeof row.reason!=="string"||typeof row.notes!=="string"))return null;
  return draft;
 }

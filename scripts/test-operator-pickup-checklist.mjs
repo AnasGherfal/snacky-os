@@ -9,7 +9,7 @@ test("pickup confirmation requires the operator's real checklist", () => {
   const action = read("src/lib/direct-pickup-actions.ts");
 
   assert.match(page, /allSelectedPickupItemsChecked/);
-  assert.match(page, /disabled=\{submitting \|\| locked \|\| confirmed \|\| !selectedStopIds\.length \|\| !stopGroups\.length \|\| !allSelectedPickupItemsChecked\}/);
+  assert.match(page, /disabled=\{submitting \|\| locked \|\| confirmed \|\| !selectedStopIds\.length \|\| !stopGroups\.length \|\| !allSelectedPickupItemsChecked \|\| smartPlanning \|\| totalUnits<=0\}/);
   assert.match(page, /acknowledgedPickupLineIds: selectedPickupItemIds\.filter/);
   assert.match(page, /setError\(copy\.checkAll\)/);
   assert.doesNotMatch(page, /Checks are only a progress aid and never block confirmation/);
