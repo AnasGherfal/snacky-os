@@ -778,8 +778,8 @@ export default function PickListPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-bold text-slate-950">{copy.stops}</h2>
           <div className="flex gap-2">
-            <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-40" disabled={locked || confirmed} onClick={() => {setPickupTouched(true);setSelectedStopIds(stopGroups.map((group) => group.routeStopId));}}>{copy.selectAll}</button>
-            <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-40" disabled={locked || confirmed} onClick={() => {setPickupTouched(true);setSelectedStopIds([]);}}>{copy.clearAll}</button>
+            <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-40" disabled={locked || confirmed || smartPlanning} onClick={() => {setPickupTouched(true);setSelectedStopIds(stopGroups.map((group) => group.routeStopId));}}>{copy.selectAll}</button>
+            <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-40" disabled={locked || confirmed || smartPlanning} onClick={() => {setPickupTouched(true);setSelectedStopIds([]);}}>{copy.clearAll}</button>
           </div>
         </div>
         {stopGroups.length ? (
@@ -794,7 +794,7 @@ export default function PickListPage() {
                         type="checkbox"
                         className="h-5 w-5"
                         checked={selectedStopSet.has(group.routeStopId)}
-                        disabled={locked || confirmed}
+                        disabled={locked || confirmed || smartPlanning}
                         onChange={(event) => toggleStop(group.routeStopId, event.target.checked)}
                       />
                       <span>{copy.includeInPickup}</span>
@@ -856,7 +856,7 @@ export default function PickListPage() {
                         type="button"
                         aria-pressed={isPicked}
                         onClick={() => togglePickedProgress(item.routeStopItemId)}
-                        disabled={locked || confirmed || submitting}
+                        disabled={locked || confirmed || submitting || smartPlanning}
                         className={`mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-lg font-black ${isPicked ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-300 bg-white text-transparent"}`}
                       >
                         ✓
@@ -888,7 +888,7 @@ export default function PickListPage() {
                       </div>
                       <div className="w-40 max-w-[42%]">
                         <div className="mb-1 text-xs font-semibold text-slate-700">{copy.pickup}</div>
-                        <QuantityStepper value={item.confirmedQty} min={0} disabled={locked || confirmed || submitting} onChange={(value) => updateItem(item.routeStopItemId, { confirmedQty: value })} inputLabel={item.productName} />
+                        <QuantityStepper value={item.confirmedQty} min={0} disabled={locked || confirmed || submitting || smartPlanning} onChange={(value) => updateItem(item.routeStopItemId, { confirmedQty: value })} inputLabel={item.productName} />
                         <div className="mt-1 text-[11px] leading-4 text-slate-500">{formatProductQuantity(item.confirmedQty, packaging, { compact: true })}</div>
                       </div>
                     </div>
@@ -897,7 +897,7 @@ export default function PickListPage() {
                       <div className="mt-3 grid gap-3 rounded-xl bg-slate-50 p-3 sm:grid-cols-2">
                         <label>
                           <span className="mb-1 block text-xs font-semibold text-slate-700">{copy.reason}</span>
-                          <select className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={item.reason} disabled={locked || confirmed || submitting} onChange={(event) => updateItem(item.routeStopItemId, { reason: event.target.value })}>
+                          <select className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={item.reason} disabled={locked || confirmed || submitting || smartPlanning} onChange={(event) => updateItem(item.routeStopItemId, { reason: event.target.value })}>
                             <option>Product not available in storage</option>
                             <option>Product not in operator bag</option>
                             <option>Product expired/damaged</option>
@@ -907,7 +907,7 @@ export default function PickListPage() {
                         </label>
                         <label>
                           <span className="mb-1 block text-xs font-semibold text-slate-700">{copy.notes}</span>
-                          <input className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={item.notes} disabled={locked || confirmed || submitting} onChange={(event) => updateItem(item.routeStopItemId, { notes: event.target.value })} />
+                          <input className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={item.notes} disabled={locked || confirmed || submitting || smartPlanning} onChange={(event) => updateItem(item.routeStopItemId, { notes: event.target.value })} />
                         </label>
                       </div>
                     ) : null}
@@ -926,7 +926,7 @@ export default function PickListPage() {
             <h2 className="text-lg font-bold text-slate-950">{copy.extras}</h2>
             <p className="mt-1 text-xs text-slate-600">{copy.extraNote}</p>
           </div>
-          <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-40" disabled={locked || confirmed || submitting || !stopGroups.length} onClick={addExtraRow}>+ {copy.addExtra}</button>
+          <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-40" disabled={locked || confirmed || submitting || smartPlanning || !stopGroups.length} onClick={addExtraRow}>+ {copy.addExtra}</button>
         </div>
 
         <div className="mt-3 space-y-3">
@@ -937,7 +937,7 @@ export default function PickListPage() {
                 <div className="grid gap-3 sm:grid-cols-3">
                   <label>
                     <span className="mb-1 block text-xs font-semibold text-slate-700">{copy.product}</span>
-                    <select className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={item.productId} disabled={locked || confirmed || submitting} onChange={(event) => updateExtra(item.id, { productId: event.target.value })}>
+                    <select className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={item.productId} disabled={locked || confirmed || submitting || smartPlanning} onChange={(event) => updateExtra(item.id, { productId: event.target.value })}>
                       <option value="">—</option>
                       {productOptions.map((product) => <option key={product.id} value={product.id}>{product.name}{product.sku ? ` · ${product.sku}` : ""}</option>)}
                     </select>
@@ -946,7 +946,7 @@ export default function PickListPage() {
 
                   <label>
                     <span className="mb-1 block text-xs font-semibold text-slate-700">{copy.destination}</span>
-                    <select className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={item.targetStopId} disabled={locked || confirmed || submitting} onChange={(event) => updateExtra(item.id, { targetStopId: event.target.value })}>
+                    <select className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={item.targetStopId} disabled={locked || confirmed || submitting || smartPlanning} onChange={(event) => updateExtra(item.id, { targetStopId: event.target.value })}>
                       <option value="">{copy.chooseDestination}</option>
                       {selectedGroups.map((group) => <option key={group.routeStopId} value={group.routeStopId}>{group.locationName} · {group.machineName}</option>)}
                     </select>
@@ -954,7 +954,7 @@ export default function PickListPage() {
 
                   <label>
                     <span className="mb-1 block text-xs font-semibold text-slate-700">{copy.quantity}</span>
-                    <QuantityStepper value={item.quantity} min={0} disabled={locked || confirmed || submitting} onChange={(value) => updateExtra(item.id, { quantity: value })} inputLabel={copy.quantity} />
+                    <QuantityStepper value={item.quantity} min={0} disabled={locked || confirmed || submitting || smartPlanning} onChange={(value) => updateExtra(item.id, { quantity: value })} inputLabel={copy.quantity} />
                     {selected ? <span className="mt-1 block text-xs text-slate-500">{formatProductQuantity(item.quantity, { caseQuantity: selected.caseQuantity, productName: selected.name, category: selected.category }, { compact: true })}</span> : null}
                   </label>
                 </div>
@@ -962,7 +962,7 @@ export default function PickListPage() {
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <label>
                     <span className="mb-1 block text-xs font-semibold text-slate-700">{copy.reason}</span>
-                    <select className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={item.reason} disabled={locked || confirmed || submitting} onChange={(event) => updateExtra(item.id, { reason: event.target.value })}>
+                    <select className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={item.reason} disabled={locked || confirmed || submitting || smartPlanning} onChange={(event) => updateExtra(item.id, { reason: event.target.value })}>
                       <option>Customer demand</option>
                       <option>Product not available in storage</option>
                       <option>Product expired/damaged</option>
@@ -971,11 +971,11 @@ export default function PickListPage() {
                   </label>
                   <label>
                     <span className="mb-1 block text-xs font-semibold text-slate-700">{copy.notes}</span>
-                    <input className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={item.notes} disabled={locked || confirmed || submitting} onChange={(event) => updateExtra(item.id, { notes: event.target.value })} />
+                    <input className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" value={item.notes} disabled={locked || confirmed || submitting || smartPlanning} onChange={(event) => updateExtra(item.id, { notes: event.target.value })} />
                   </label>
                 </div>
 
-                <button type="button" className="mt-3 text-sm font-semibold text-red-700 disabled:opacity-40" disabled={locked || confirmed || submitting} onClick={() => {setPickupTouched(true);setExtras((current) => current.filter((row) => row.id !== item.id));}}>{copy.remove}</button>
+                <button type="button" className="mt-3 text-sm font-semibold text-red-700 disabled:opacity-40" disabled={locked || confirmed || submitting || smartPlanning} onClick={() => {setPickupTouched(true);setExtras((current) => current.filter((row) => row.id !== item.id));}}>{copy.remove}</button>
               </div>
             );
           })}
@@ -1008,7 +1008,7 @@ export default function PickListPage() {
             <div className="text-sm font-semibold text-slate-900">{selectedStopIds.length} {copy.stops} · {totalUnits} {copy.units}</div>
             <div className="text-xs text-slate-500">{copy.progress} {pickedProgressCount}/{selectedPickupItemIds.length}</div>
           </div>
-          <button type="button" className="min-h-12 w-full rounded-xl bg-emerald-600 px-6 py-3 text-base font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300 sm:w-auto" disabled={submitting || locked || confirmed || !selectedStopIds.length || !stopGroups.length || !allSelectedPickupItemsChecked} onClick={() => void handleConfirm()}>{submitting ? copy.confirming : copy.confirm}</button>
+          <button type="button" className="min-h-12 w-full rounded-xl bg-emerald-600 px-6 py-3 text-base font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300 sm:w-auto" disabled={submitting || locked || confirmed || !selectedStopIds.length || !stopGroups.length || !allSelectedPickupItemsChecked || smartPlanning || totalUnits<=0} onClick={() => void handleConfirm()}>{submitting ? copy.confirming : copy.confirm}</button>
         </div>
       </div>
     </main>

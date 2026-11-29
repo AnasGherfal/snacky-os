@@ -45,6 +45,7 @@ type StopPlanItemRow = {
   machine_slot_id?: string | null;
   product_id?: string | null;
   planned_quantity?: unknown;
+  picked_quantity?: unknown;
   slot_allocations?: unknown;
   source?: string | null;
   created_at?: string | null;
@@ -57,6 +58,7 @@ type RefillOrderLineRow = {
   product_id?: string | null;
   final_qty_to_take?: unknown;
   suggested_qty?: unknown;
+  picked_qty?: unknown;
   slot_allocations?: unknown;
   source?: string | null;
   created_at?: string | null;
@@ -121,6 +123,7 @@ type PlannedProductLine = {
     recommended_take_qty?: unknown;
   }>;
   assignedQty: number;
+  pickedForStopQty: number | null;
   parQty: number;
   filledQty: number | null;
   source?: string | null;
@@ -137,6 +140,7 @@ type RefillLineItem = {
   currentQty: number;
   slotAllocations: PlannedProductLine["slotAllocations"];
   assignedQty: number;
+  pickedForStopQty: number | null;
   parQty: number;
   filledQty: number | null;
   reason: string | null;
@@ -502,6 +506,7 @@ export async function GET(
         machine_slot_id,
         product_id,
         planned_quantity,
+        picked_quantity,
         slot_allocations,
         source,
         created_at,
@@ -524,6 +529,7 @@ export async function GET(
             product_id,
             final_qty_to_take,
             suggested_qty,
+            picked_qty,
             slot_allocations,
             source,
             product:products(id, name)
@@ -539,6 +545,7 @@ export async function GET(
           machine_slot_id: line.machine_slot_id,
           product_id: line.product_id,
           planned_quantity: Number(line.final_qty_to_take ?? line.suggested_qty ?? 0),
+          picked_quantity: line.picked_qty ?? null,
           slot_allocations: line.slot_allocations ?? [],
           source: line.source ?? (line.machine_slot_id ? "refill_recommendation" : "manual_admin_assignment"),
           created_at: line.created_at ?? null,
@@ -592,6 +599,7 @@ export async function GET(
         currentQty: 0,
         slotAllocations: [],
         assignedQty: 0,
+        pickedForStopQty: null,
         parQty: 0,
         filledQty: 0,
         source: line.source ?? null,
@@ -599,6 +607,10 @@ export async function GET(
       };
       current.slotCodes.add(slotCode);
       current.assignedQty += assignedQty;
+      const picked = Number(line.picked_quantity);
+      if(line.picked_quantity!==null&&line.picked_quantity!==undefined&&Number.isSafeInteger(picked)&&picked>=0){
+        current.pickedForStopQty=(current.pickedForStopQty??0)+picked;
+      }
       current.parQty += assignedQty;
       if (Array.isArray(line.slot_allocations) && line.slot_allocations.length > 0) {
         current.slotAllocations.push(...line.slot_allocations.filter((allocation) => allocation && typeof allocation === "object"));
@@ -663,6 +675,7 @@ export async function GET(
       currentQty: line.currentQty,
       slotAllocations: line.slotAllocations,
       assignedQty: line.assignedQty,
+      pickedForStopQty: line.pickedForStopQty,
       parQty: line.parQty,
       filledQty: existingFill ? existingFill.quantity : null,
       reason: existingFill?.reason ?? null,

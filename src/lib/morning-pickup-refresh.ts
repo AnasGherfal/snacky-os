@@ -131,3 +131,22 @@ export function restorePickupDraft(raw:unknown,identities:readonly PickupIdentit
  if(draft.extras.length>500||draft.extras.some(row=>!row||typeof row.id!=="string"||typeof row.targetStopId!=="string"||(row.targetStopId!==""&&!stopIds.has(row.targetStopId))||typeof row.productId!=="string"||!units(row.quantity)||row.quantity>100000||typeof row.reason!=="string"||typeof row.notes!=="string"))return null;
  return draft;
 }
+
+/** Actual additions can exceed the old nightly allocation when more units
+ * were picked. Use a verified physical lane capacity as an absolute upper
+ * bound, not the current XY count as a pre-fill baseline: the operator may
+ * already have programmed the final quantity. This is a manual entry limit,
+ * never an inference that all picked products were filled. */
+export function actualLaneEntryLimit(input:{plannedAddition:number;plannedStart:number;plannedCapacity:number;bagRemaining:number;nightPlanQty:number;pickedForStopQty:number|null;productId:string;slotCode:unknown;isProductChange:boolean;liveSlots:readonly {slotCode:string;productId:string|null;capacity:number;currentQty:number;liveStockKnown?:boolean}[]}){
+ const planned=units(input.plannedAddition)?input.plannedAddition:0;
+ const available=units(input.bagRemaining)?input.bagRemaining:0;
+ const oldSpace=units(input.plannedCapacity)&&input.plannedCapacity>0?Math.max(0,input.plannedCapacity-input.plannedStart):planned;
+ let ceiling=Math.min(planned,oldSpace);
+ const code=morningSlotCode(input.slotCode);
+ const matches=input.liveSlots.filter(slot=>morningSlotCode(slot.slotCode)===code);
+ const slot=matches.length===1?matches[0]:undefined;
+ if(!input.isProductChange&&units(input.pickedForStopQty)&&input.pickedForStopQty>input.nightPlanQty&&code&&slot?.liveStockKnown===true&&slot.productId===input.productId&&units(slot.capacity)&&slot.capacity>0&&units(slot.currentQty)&&slot.currentQty<=slot.capacity){
+  ceiling=slot.capacity;
+ }
+ return Math.min(available,Math.max(0,ceiling));
+}
