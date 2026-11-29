@@ -248,11 +248,11 @@ test("quantity custody is recorded at Complete Stop, never when just opening a s
   assert.match(operatorStop, /finalReviewDecision.kind==="readback"/);
   assert.match(operatorStop, /offlineNote:finalReviewDecision.reason/);
   assert.match(operatorStop, /finalMachineReviewRequired: true/);
-  assert.match(operatorStop, /if \(!finalReviewDecision/);
+  assert.match(operatorStop, /if\s*\(\s*!finalReviewDecision/);
   assert.match(operatorStop, /if \(selections.length && finalReviewDecision.kind==="exception"\)/);
   const completion = operatorStop.slice(operatorStop.indexOf("const handleCompleteStop = async"), operatorStop.indexOf("const payloadText = JSON.stringify(payload)"));
   assert.match(completion, /save_actual_machine_quantities/);
-  assert.match(completion, /if \(!savedEvidence.ok/);
+  assert.match(completion, /if\s*\(\s*!evidenceResponse\.ok\s*\|\|\s*savedEvidence\.payload\?\.success\s*!==\s*true\)/);
   assert.ok(completion.indexOf("save_actual_machine_quantities") < completion.indexOf("const payload = {"));
   assert.match(operatorStop, /save_actual_machine_quantities/);
   assert.match(quantityCard, /Save quantities & continue/);
