@@ -1,0 +1,96 @@
+/** Morning pickup is a recommendation, not a warehouse movement or a re-merchandising plan.
+ * The approved product, machine and nightly planned quantity remain unchanged. */
+export type MorningAllocation={slot_code?:unknown;current_qty?:unknown;capacity?:unknown;final_take_qty?:unknown;target_qty?:unknown;substituted?:unknown;transition_mode?:unknown};
+export type MorningLine={id:string;stopId:string;machineId:string;productId:string;plannedQty:number;planAt:string|null;allocations:unknown;stopOrder:number};
+export type MorningSlot={slotCode:string;productId:string|null;vmsProductId:string|null;currentQty:number|null;capacity:number|null};
+export type MorningBaseline={capturedAt:string;slots:MorningSlot[]};
+export type MorningMachine={slots:MorningSlot[];expectedCodes:string[];baseline?:MorningBaseline|null;blocked?:boolean;readAt?:string|null};
+export type MorningReason="live_target"|"live_baseline"|"xy_unavailable"|"layout_changed"|"no_nightly_baseline"|"duplicate_assignment"|"planned_product_change"|"invalid_plan";
+export type MorningRecommendation={id:string;stopId:string;machineId:string;productId:string;plannedQty:number;desiredQty:number;pickupQty:number;reason:MorningReason;warehouseLimited:boolean;readAt:string|null};
+const clean=(v:unknown)=>String(v??"").trim();
+const units=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0;
+export function morningSlotCode(v:unknown){const s=clean(v);return /^\d{1,4}$/.test(s)&&Number(s)>0?String(Number(s)).padStart(3,"0"):null;}
+function safeSlotMap(slots:readonly MorningSlot[]){
+ const byCode=new Map<string,MorningSlot>();
+ for(const row of slots){
+  const code=morningSlotCode(row.slotCode);
+  if(!code||byCode.has(code)||!units(row.currentQty)||!units(row.capacity)||row.capacity<=0||row.currentQty>row.capacity)return null;
+  if(!row.productId&&(row.currentQty>0||row.vmsProductId))return null;
+  byCode.set(code,row);
+ }
+ return byCode.size?byCode:null;
+}
+function demand(line:MorningLine,machine:MorningMachine|undefined,duplicate:boolean):{desiredQty:number;reason:MorningReason}{
+ const retain=(reason:MorningReason)=>({desiredQty:line.plannedQty,reason});
+ if(!units(line.plannedQty)||line.plannedQty<=0)return retain("invalid_plan");
+ if(duplicate)return retain("duplicate_assignment");
+ if(!machine||machine.blocked||!machine.readAt)return retain("xy_unavailable");
+ const live=safeSlotMap(machine.slots);
+ const expected=machine.expectedCodes.map(morningSlotCode).filter((code):code is string=>Boolean(code));
+ if(!live||!expected.length||expected.some(code=>!live.has(code)))return retain("layout_changed");
+ const allocations=Array.isArray(line.allocations)?line.allocations as MorningAllocation[]:[];
+ if(allocations.length){
+  if(allocations.some(a=>!a||typeof a!=="object"))return retain("invalid_plan");
+  if(allocations.some(a=>a.substituted===true||["empty_lane","replace_now"].includes(clean(a.transition_mode))))return retain("planned_product_change");
+  if(allocations.some(a=>!units(a.current_qty)||!units(a.final_take_qty))||allocations.reduce((sum,a)=>sum+Number(a.final_take_qty),0)!==line.plannedQty)return retain("invalid_plan");
+  let desiredQty=0;const seen=new Set<string>();
+  for(const a of allocations){
+   const code=morningSlotCode(a.slot_code),slot=code?live.get(code):undefined;
+   if(!code||seen.has(code)||!slot||slot.productId!==line.productId||!units(slot.currentQty)||!units(slot.capacity))return retain("layout_changed");
+   seen.add(code);
+   if(units(a.capacity)&&a.capacity>0&&a.capacity!==slot.capacity)return retain("layout_changed");
+   if(Number(a.current_qty)>slot.capacity)return retain("invalid_plan");
+   // An approved partial take may be below the theoretical par. Preserve the
+   // approved target (night stock + approved addition), not a larger AI target.
+   const target=Math.min(slot.capacity,Number(a.current_qty)+Number(a.final_take_qty));
+   desiredQty+=Math.max(0,target-slot.currentQty);
+  }
+  return {desiredQty,reason:"live_target"};
+ }
+ // Old product-total assignments need a coherent, recent NIGHT snapshot.
+ // Never use a guessed first catalogue lane or assume a manual target is full capacity.
+ const baseline=machine.baseline;
+ const planAt=Date.parse(line.planAt??""),capturedAt=Date.parse(baseline?.capturedAt??"");
+ if(!baseline||!Number.isFinite(planAt)||!Number.isFinite(capturedAt)||capturedAt>planAt||planAt-capturedAt>2*60*60*1000)return retain("no_nightly_baseline");
+ const before=safeSlotMap(baseline.slots);
+ if(!before)return retain("no_nightly_baseline");
+ const old=[...before.entries()].filter(([,s])=>s.productId===line.productId);
+ const current=[...live.entries()].filter(([,s])=>s.productId===line.productId);
+ if(!old.length||old.length!==current.length)return retain("layout_changed");
+ if(old.some(([code,s])=>{const next=live.get(code);return !next||next.productId!==s.productId||next.vmsProductId!==s.vmsProductId||next.capacity!==s.capacity;}))return retain("layout_changed");
+ // A SKU which gained/lost/changed lanes since assignment needs manual review.
+ const totalCapacity=old.reduce((sum,[,s])=>sum+Number(s.capacity),0);
+ const oldStock=old.reduce((sum,[,s])=>sum+Number(s.currentQty),0);
+ const liveStock=current.reduce((sum,[,s])=>sum+Number(s.currentQty),0);
+ return {desiredQty:Math.max(0,Math.min(totalCapacity,oldStock+line.plannedQty)-liveStock),reason:"live_baseline"};
+}
+export function buildMorningPickupRecommendations(lines:readonly MorningLine[],machines:ReadonlyMap<string,MorningMachine>,warehouse:ReadonlyMap<string,number>):MorningRecommendation[]{
+ const groups=new Map<string,number>(),counts=new Map<string,number>();
+ for(const line of lines){const key=JSON.stringify([line.machineId,line.productId]);groups.set(key,(groups.get(key)??0)+1);counts.set(line.id,(counts.get(line.id)??0)+1);}
+ const sorted=[...lines].sort((a,b)=>a.stopOrder-b.stopOrder||a.id.localeCompare(b.id));
+ const result=sorted.map(line=>{
+  const machine=machines.get(line.machineId);
+  const d=demand(line,machine,(groups.get(JSON.stringify([line.machineId,line.productId]))??0)>1||(counts.get(line.id)??0)>1);
+  return {id:line.id,stopId:line.stopId,machineId:line.machineId,productId:line.productId,plannedQty:line.plannedQty,desiredQty:d.desiredQty,pickupQty:0,reason:d.reason,warehouseLimited:false,readAt:machine?.readAt??null};
+ });
+ const remaining=new Map<string,number>();
+ for(const [id,qty] of warehouse)remaining.set(id,units(qty)?qty:0);
+ // Protect every stop's original requirement before distributing incremental
+ // overnight demand. The same warehouse units cannot be promised twice.
+ for(const row of result){
+  const available=remaining.get(row.productId)??0;
+  row.pickupQty=Math.min(available,Math.max(0,Math.min(row.plannedQty,row.desiredQty)));
+  remaining.set(row.productId,available-row.pickupQty);
+ }
+ for(const row of result){
+  const available=remaining.get(row.productId)??0;
+  const extra=Math.min(available,Math.max(0,row.desiredQty-row.pickupQty));
+  row.pickupQty+=extra;remaining.set(row.productId,available-extra);
+  row.warehouseLimited=row.pickupQty<row.desiredQty;
+ }
+ return result;
+}
+export function isFreshMorningRecommendation(reason:MorningReason){return reason==="live_target"||reason==="live_baseline";}
+export function morningPickupAllowed(state:{status:string;assigned:boolean;stopStatuses:string[];hasPickup:boolean;hasPrepared:boolean;hasChecklist:boolean}){
+ return state.assigned&&["assigned","in_progress"].includes(state.status)&&state.stopStatuses.length>0&&state.stopStatuses.every(s=>s==="pending")&&!state.hasPickup&&!state.hasPrepared&&!state.hasChecklist;
+}
