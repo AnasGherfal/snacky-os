@@ -9,6 +9,7 @@ import { MachineQuantityConfirmationCard } from "@/components/operator/MachineQu
 import { StopCompletionReadinessCard } from "@/components/operator/StopCompletionReadinessCard";
 import { RouteStopCashCard } from "@/components/operator/RouteStopCashCard";
 import { getStopCompletionReadiness } from "@/lib/operator-stop-readiness";
+import { RoutePhotoInspector } from "@/components/operator/RoutePhotoInspector";
 import { MachineStockQuickEditor } from "@/components/operator/MachineStockQuickEditor";
 import { groupMachineLayoutRows, unmappedMachineSelectionCodes } from "@/lib/xy-machine-layout-groups";
 import { mergeOperatorXyLiveLayout } from "@/lib/operator-xy-layout-reconciliation";
@@ -700,6 +701,7 @@ export default function MachineStopPage() {
   const [cleaningDone, setCleaningDone] = useState(false);
   const [finalPhotoName, setFinalPhotoName] = useState("");
   const [finalPhotoFile, setFinalPhotoFile] = useState<File | null>(null);
+  const [inspectorPhoto,setInspectorPhoto]=useState<File|null>(null);
   const [finalPhotoSaving, setFinalPhotoSaving] = useState(false);
   const [compressorSafetyInstalled, setCompressorSafetyInstalled] = useState(false);
   const [compressorProofReady, setCompressorProofReady] = useState(false);
@@ -1290,6 +1292,7 @@ export default function MachineStopPage() {
 
         const stopPayload = data as unknown as StopData;
         setStopData(stopPayload);
+        setInspectorPhoto(null);
         setFullProductCatalog(stopPayload.productCatalogDeferred === false ? stopPayload.productOptions : null);
         if (stopPayload.stopStatus === ROUTE_STOP_PICKED_STATUS) {
           markStopInProgress(routeId, stopId).then((result) => {
@@ -1540,6 +1543,7 @@ export default function MachineStopPage() {
 
   const saveFinalMachinePhotoImmediately = async (file: File) => {
     if (!stopData) return;
+    setInspectorPhoto(null);
     setFinalPhotoFile(file);
     setFinalPhotoName(file.name);
     setFinalPhotoSaving(true);
@@ -1547,6 +1551,8 @@ export default function MachineStopPage() {
     setError("");
     try {
       const preparedPhoto = await prepareProofPhoto(file);
+      // Reuse the same evidence image; prefer the higher-resolution original if supported.
+      setInspectorPhoto(SUPPORTED_PROOF_PHOTO_TYPES.has(file.type)&&file.size<=4*1024*1024?file:preparedPhoto);
       const photoFormData = new FormData();
       photoFormData.append("routeId", routeId);
       photoFormData.append("stopId", stopId);
@@ -3028,6 +3034,8 @@ export default function MachineStopPage() {
             </div>
           </div>
         </section>
+
+        <RoutePhotoInspector key={`${routeId}:${stopId}`} routeId={routeId} stopId={stopId} photo={inspectorPhoto} disabled={submitting||finalPhotoSaving}/>
 
         <section id="cleaning-checklist" className="scroll-mt-24 rounded-lg border border-slate-200 bg-white p-4 md:p-6">
           <h2 className="mb-4 text-lg font-semibold">{tr("Cleaning and final check", "التنظيف والفحص النهائي")}</h2>

@@ -1,0 +1,29 @@
+"use client";
+import {useEffect,useState} from "react";
+import {useLanguage} from "@/components/I18nProvider";
+import type {InspectorResult} from "@/lib/xy-photo-selection-inspector";
+type Result={results:InspectorResult[];rejected:number;photoQuality:string;xyReadAt:string;usage?:{inputTokens:number|null;outputTokens:number|null}};
+export function RoutePhotoInspector({routeId,stopId,photo,disabled}:{routeId:string;stopId:string;photo:File|null;disabled:boolean}){
+ const {locale}=useLanguage(),ar=locale==="ar",tr=(en:string,arabic:string)=>ar?arabic:en;
+ const endpoint=`/api/operator/routes/${routeId}/stops/${stopId}/photo-inspector`;
+ const [configured,setConfigured]=useState<boolean|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[analysis,setAnalysis]=useState<{photo:File;result:Result}|null>(null),[all,setAll]=useState(false);
+ const result=analysis?.photo===photo?analysis.result:null;
+ useEffect(()=>{let active=true;fetch(endpoint,{cache:"no-store"}).then(async r=>({r,p:await r.json()})).then(({r,p})=>{if(!active)return;if(!r.ok||!p.ok)throw Error(p.error||"Inspector unavailable.");setConfigured(p.configured===true);}).catch(e=>{if(active)setError(e.message||"Inspector unavailable.");});return()=>{active=false;};},[endpoint]);
+ async function analyze(){if(!photo||busy||!configured||disabled)return;setBusy(true);setAnalysis(null);setError("");try{
+ const form=new FormData();form.set("photo",photo);
+ const r=await fetch(endpoint,{method:"POST",body:form,cache:"no-store"});const p=await r.json();if(!r.ok||!p.ok)throw Error(p.error||"Analysis failed.");setAnalysis({photo,result:p});setAll(false);
+ }catch(e){setError(e instanceof Error?e.message:"Analysis failed.");}finally{setBusy(false);}}
+ const labels={match:tr("Possible match","مطابقة محتملة"),possible_mismatch:tr("Possible wrong product","احتمال منتج خاطئ"),needs_review:tr("Needs review","تحتاج مراجعة"),not_seen:tr("Not identified","لم يتم التعرف")};
+ return <section id="machine-photo-inspector" className="space-y-4 rounded-2xl border-2 border-emerald-300 bg-white p-4 sm:p-6" dir={ar?"rtl":"ltr"}>
+ <header><p className="text-xs font-bold text-emerald-800">SNACKY · AI</p><h2 className="mt-1 text-xl font-extrabold">{tr("Verify products from refill photo","التحقق من المنتجات بصورة التعبئة")}</h2><p className="mt-2 text-sm leading-6 text-slate-600">{tr("Use the final refill photo already taken above. Check visible selection labels and products against live XY. Correct discrepancies on the machine or in the existing selection editor, then recheck if needed. AI never changes inventory or machine settings by itself.","استخدم صورة التعبئة النهائية الملتقطة أعلاه لمقارنة أرقام الخانات والمنتجات الظاهرة مع XY. صحّح الاختلافات من الماكينة أو محرر الخانات ثم أعد الفحص عند الحاجة. الذكاء الاصطناعي لا يعدّل المخزون أو إعدادات الماكينة تلقائياً.")}</p></header>
+ {!photo?<p className="text-sm text-slate-600">{tr("Take a new refill photo above to analyze it. If you reopened this visit, the saved proof is preserved; take a new photo only for a fresh AI check.","التقط صورة تعبئة جديدة أعلاه للتحليل. إذا أعدت فتح الموقع فالإثبات السابق محفوظ؛ التقط صورة جديدة فقط لإجراء فحص جديد.")}</p>:null}
+ {configured===false?<p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{tr("AI connection unavailable. Continue the normal physical refill checks.","اتصال الذكاء الاصطناعي غير متاح. تابع فحوصات التعبئة المعتادة.")}</p>:null}
+ <button className="btn-primary w-full min-h-12" type="button" disabled={!photo||!configured||busy||disabled} onClick={()=>void analyze()}>{busy?tr("Analyzing…","جارٍ التحليل…"):tr("Analyze photo & compare with XY","تحليل الصورة ومقارنتها مع XY")}</button>
+ {error?<p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error}</p>:null}
+ {result?<div className="space-y-3" aria-live="polite"><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{Object.entries(labels).map(([key,label])=><div className="rounded-lg border p-3" key={key}><div className="text-xs text-slate-500">{label}</div><strong className="text-xl">{result.results.filter(r=>r.status===key).length}</strong></div>)}</div>
+ <p className="text-xs text-slate-600">{tr("Photo quality","جودة الصورة")}: {result.photoQuality} · XY: {new Date(result.xyReadAt).toLocaleString()} · {tr("Rejected detections","نتائج مرفوضة")}: {result.rejected}</p>
+ <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={all} onChange={e=>setAll(e.target.checked)}/>{tr("Show matching selections too","عرض الخانات المطابقة أيضاً")}</label>
+ {result.results.filter(r=>all||r.status!=="match").map(row=><article key={row.slotCode} className={`rounded-xl border p-3 ${row.status==="possible_mismatch"?"border-rose-300 bg-rose-50":"border-slate-200 bg-slate-50"}`}><div className="flex flex-wrap items-center justify-between gap-2"><strong dir="ltr">{row.slotCode}</strong><span className="text-xs font-bold">{labels[row.status]}</span></div><div className="mt-2 grid grid-cols-2 gap-3 text-sm"><div><p className="text-xs text-slate-500">XY</p><b>{row.xyProduct??"—"}</b><p>{tr("Stock","الكمية")}: {row.xyQuantity??"—"} · {row.xyPrice??"—"} LYD</p></div><div><p className="text-xs text-slate-500">{tr("Photo AI","الصورة")}</p><b>{row.detectedProduct??"—"}</b><p className="text-xs">{row.confidence??"—"}</p></div></div>{row.evidence?<p className="mt-2 text-xs text-slate-600">{row.evidence}</p>:null}</article>)}
+ <p className="text-xs text-slate-500">{tr("Review every suggestion against the real machine. Unidentified selections are not matches. Correct actual discrepancies before completing the visit; nothing was updated.","راجع كل اقتراح مع الماكينة الفعلية. الخانات غير المعروفة ليست مطابقة. صحّح الاختلافات قبل إنهاء الموقع؛ لم يتم تحديث أي شيء.")}{result.usage?` · Tokens: ${result.usage.inputTokens??"—"} / ${result.usage.outputTokens??"—"}`:""}</p></div>:null}
+ </section>;
+}
