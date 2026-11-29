@@ -47,7 +47,8 @@ test("operator records exact actual quantities by lane and server validates tota
   assert.match(operatorStop, /laneFilledQtys/);
   assert.match(operatorStop, /setLaneFilledQty/);
   assert.match(operatorStop, /slotQuantities: slotQuantitiesForItem/);
-  assert.match(operatorStop, /physicalLaneMaximum/);
+  assert.match(operatorStop, /actualLaneEntryLimit/);
+  assert.match(operatorStop, /pickedForStopQty/);
 
   const rows = buildMachineQuantityRows([{
     productId: "product-a",

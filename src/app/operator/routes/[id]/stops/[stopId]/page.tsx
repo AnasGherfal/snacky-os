@@ -12,6 +12,7 @@ import { StopCompletionReadinessCard } from "@/components/operator/StopCompletio
 import { RouteStopCashCard } from "@/components/operator/RouteStopCashCard";
 import { getStopCompletionReadiness } from "@/lib/operator-stop-readiness";
 import { RoutePhotoInspector } from "@/components/operator/RoutePhotoInspector";
+import { actualLaneEntryLimit } from "@/lib/morning-pickup-refresh";
 import { MachineStockQuickEditor } from "@/components/operator/MachineStockQuickEditor";
 import { groupMachineLayoutRows, unmappedMachineSelectionCodes } from "@/lib/xy-machine-layout-groups";
 import { mergeOperatorXyLiveLayout } from "@/lib/operator-xy-layout-reconciliation";
@@ -137,6 +138,7 @@ interface StopRefillItem {
     return_current_qty?: unknown;
   }>;
   assignedQty?: number;
+  pickedForStopQty?: number | null;
   parQty: number;
   availableQty?: number;
   filledQty: number | null;
@@ -1307,7 +1309,9 @@ export default function MachineStopPage() {
         stopPayload.refillItems?.forEach((item: StopRefillItem) => {
           const assignedQty = Number(item.assignedQty ?? item.parQty ?? 0);
           const hasSavedQty = item.filledQty !== null && item.filledQty !== undefined;
-          const initialTotal = hasSavedQty ? Number(item.filledQty ?? 0) : Math.min(assignedQty, item.availableQty ?? assignedQty);
+          // A smaller confirmed pickup must not become an assumed full nightly refill.
+          // Extra units still require an explicit actual physical count per lane.
+          const initialTotal = hasSavedQty ? Number(item.filledQty ?? 0) : Math.min(assignedQty, item.pickedForStopQty ?? assignedQty, item.availableQty ?? assignedQty);
           initialQtys[item.productId] = initialTotal;
           Object.assign(initialLaneQtys, distributeProductFillToLanes(item, initialTotal));
           if (item.notes) initialNotes[item.productId] = item.notes;
@@ -1380,6 +1384,25 @@ export default function MachineStopPage() {
     if (quantity > max) setError("Actual filled quantity cannot exceed what is available in the operator bag.");
   };
 
+  const laneActualMaximum = (item:StopRefillItem,allocation:NonNullable<StopRefillItem["slotAllocations"]>[number])=>{
+    const allocations=Array.isArray(item.slotAllocations)?item.slotAllocations:[];
+    const key=laneFillKey(item.productId,allocation);
+    const currentProductTotal=Number(filledQtys[item.productId]??0);
+    const bagRemaining=remainingBagQty(item.productId,currentProductTotal);
+    const otherLaneTotal=allocations.reduce((sum,row)=>{
+      const rowKey=laneFillKey(item.productId,row);
+      return rowKey===key?sum:sum+Math.max(0,Number(laneFilledQtys[rowKey]??0));
+    },0);
+    return actualLaneEntryLimit({
+      plannedAddition:plannedLaneAddition(allocation),plannedStart:laneStartingQty(allocation),
+      plannedCapacity:Math.max(0,Math.floor(Number(allocation.capacity??0))),
+      bagRemaining:Math.max(0,bagRemaining-otherLaneTotal),nightPlanQty:Number(item.assignedQty??item.parQty??0),
+      pickedForStopQty:item.pickedForStopQty??null,productId:item.productId,slotCode:allocation.slot_code,
+      isProductChange:allocation.substituted===true||allocation.transition_mode==="replace_now"||allocation.transition_mode==="empty_lane",
+      liveSlots:stopData?.machineLayout??[],
+    });
+  };
+
   const setLaneFilledQty = (
     item: StopRefillItem,
     allocation: NonNullable<StopRefillItem["slotAllocations"]>[number],
@@ -1387,23 +1410,17 @@ export default function MachineStopPage() {
   ) => {
     const allocations = Array.isArray(item.slotAllocations) ? item.slotAllocations : [];
     const key = laneFillKey(item.productId, allocation);
-    const currentProductTotal = Number(filledQtys[item.productId] ?? 0);
-    const maximumProductTotal = remainingBagQty(item.productId, currentProductTotal);
-    const otherLaneTotal = allocations.reduce((sum, row) => {
-      const rowKey = laneFillKey(item.productId, row);
-      return rowKey === key ? sum : sum + Math.max(0, Number(laneFilledQtys[rowKey] ?? 0));
-    }, 0);
-    const plannedMaximum = plannedLaneAddition(allocation);
-    const startingQty = laneStartingQty(allocation);
-    const capacity = Math.max(0, Math.floor(Number(allocation.capacity ?? 0)));
-    const physicalLaneMaximum = capacity > 0 ? Math.max(0, capacity - startingQty) : plannedMaximum;
-    const laneMaximum = Math.max(0, Math.min(physicalLaneMaximum || maximumProductTotal, maximumProductTotal - otherLaneTotal));
+    const otherLaneTotal=allocations.reduce((sum,row)=>{
+      const rowKey=laneFillKey(item.productId,row);
+      return rowKey===key?sum:sum+Math.max(0,Number(laneFilledQtys[rowKey]??0));
+    },0);
+    const laneMaximum=laneActualMaximum(item,allocation);
     const nextLaneQty = Math.max(0, Math.min(laneMaximum, Math.floor(Number(quantity) || 0)));
     const nextTotal = otherLaneTotal + nextLaneQty;
     setLaneFilledQtys((prev) => ({ ...prev, [key]: nextLaneQty }));
     setFilledQtys((prev) => ({ ...prev, [item.productId]: nextTotal }));
     if (quantity > laneMaximum) {
-      setError("Lane quantity cannot exceed its planned capacity or what is available in the operator bag.");
+      setError(tr("Actual addition exceeds the verified lane or bag limit.","الكمية المضافة تتجاوز حد الخانة المؤكد أو المتاح بالحقيبة."));
     }
   };
 
@@ -2669,10 +2686,14 @@ export default function MachineStopPage() {
                           ) : null}
                         </div>
                       </div>
-                      <Metric label={tr("Assigned", "المسند")} value={assignedQty} />
+                      <Metric label={tr("Night plan", "خطة الليل")} value={assignedQty} />
                       <Metric label={tr("Bag available", "المتاح في الحقيبة")} value={item.availableQty ?? 0} />
                       <Metric label={tr("Difference", "الفرق")} value={difference > 0 ? `+${difference}` : difference} tone={difference === 0 ? "neutral" : "warn"} />
                     </div>
+                    {item.pickedForStopQty!==null&&item.pickedForStopQty!==undefined?<div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950">
+                      <strong>{tr("Recorded pickup for this machine","الاستلام المسجل لهذه الماكينة")}: {item.pickedForStopQty}</strong>
+                      {item.pickedForStopQty!==assignedQty?<p className="mt-1 text-xs">{tr("Different from the night plan. Record the actual units placed in each selection; do not count all collected units as filled.","تختلف عن خطة الليل. سجّل ما وضعته فعلياً في كل خانة؛ لا تعتبر كل الوحدات المستلمة معبأة.")}</p>:null}
+                    </div>:null}
                     {item.hasExactLanePlan === false ? (
                       <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
                         {tr(
@@ -2702,12 +2723,12 @@ export default function MachineStopPage() {
                               <div key={key || laneIndex} className="rounded-lg border border-slate-200 bg-white p-3">
                                 <div className="mb-2 flex items-center justify-between gap-2">
                                   <div className="font-bold text-slate-900">{tr("Lane", "الخانة")} {String(allocation.slot_code ?? item.slotCode ?? "VMS")}</div>
-                                  <div className="text-xs text-slate-500">{before} + {laneActual} = <strong className="text-slate-900">{before + laneActual}</strong></div>
+                                  <div className="text-xs text-slate-500">{tr("Night stock","مخزون الليل")}: {before} · {tr("Actual added","المضاف فعلياً")}: <strong className="text-slate-900">{laneActual}</strong></div>
                                 </div>
                                 <div className="mb-2 text-xs text-slate-500">{tr("Planned add", "الإضافة المخططة")}: {planned}</div>
                                 <QuantityStepper
                                   value={laneActual}
-                                  max={planned || maxQty}
+                                  max={laneActualMaximum(item,allocation)}
                                   onChange={(quantity) => setLaneFilledQty(item, allocation, quantity)}
                                   disabled={unavailableProducts[item.productId]}
                                   inputLabel={`${item.productName} lane ${String(allocation.slot_code ?? "")} actual filled quantity`}
