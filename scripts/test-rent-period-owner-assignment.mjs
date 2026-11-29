@@ -35,7 +35,11 @@ test('rent period is clear in lists and detail pages',()=>{
   assert.match(workspace,/Rent period','فترة الإيجار/);
   assert.match(workspace,/rentPeriodLabel\(row\.data,ar\)/);
   assert.match(workspace,/rentPeriodLabel\(d,ar\)/);
-  assert.match(workspace,/Due \/ payment month','شهر الاستحقاق \/ الدفع/);
+  assert.match(workspace,/Due month','شهر الاستحقاق/);
+  assert.match(workspace,/Filters by due date, not by actual payment date or covered rent period/);
+  assert.match(workspace,/Actual paid date','تاريخ الدفع الفعلي/);
+  assert.match(workspace,/Reported, not verified/);
+  assert.match(workspace,/Paid history/);
 });
 
 test('owner admin sees a dedicated assignment and period editor',()=>{
