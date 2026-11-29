@@ -8,8 +8,8 @@ export default async function Page({searchParams}:{searchParams:Promise<CrmSearc
   const params=await searchParams;
   return <>
     <CrmQuickIssueAction/>
-    <Suspense fallback={null}><CrmLeadFocusOverview/></Suspense>
     <Suspense fallback={null}><CrmWorkspace section="work" searchParams={params}/></Suspense>
+    <Suspense fallback={null}><CrmLeadFocusOverview/></Suspense>
     <Suspense fallback={null}><CrmRelationshipOverview/></Suspense>
   </>;
 }
