@@ -54,6 +54,16 @@ function rentPeriodLabel(data:any,ar:boolean){
  const format=(value:string)=>new Intl.DateTimeFormat(ar?'ar-LY':'en',{month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(`${value}T00:00:00Z`));
  return start===end?format(start):`${format(start)} – ${format(end)}`;
 }
+function LocationRows({rows,ar}:{rows:any[];ar:boolean}){
+ const tr=(en:string,arabic:string)=>ar?arabic:en;
+ const agreements:Record<string,[string,string]>={fixed_rent:['Fixed rent','إيجار ثابت'],revenue_share:['Revenue share','نسبة من الإيراد'],free_service:['No rent','دون إيجار'],other:['Other / unknown','أخرى / غير معروف']};
+ return <div className="grid gap-3 lg:grid-cols-2">{rows.map(row=>{const d=row.data??{},rel=d.relationship??{},agreement=agreements[rel.agreement_type];return <article key={row.id} className="surface-card space-y-3">
+ <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><Link className="text-base font-semibold underline" href={crmHref('location',row.id)}>{row.title}</Link><p className="text-xs text-slate-500">{d.address||tr('Address not recorded','العنوان غير مسجّل')}</p></div><Badge status={row.status} ar={ar}/></div>
+ <dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-xs text-slate-500">{tr('Relationship owner','مسؤول العلاقة')}</dt><dd>{row.assigned_name||tr('Unassigned','غير مسند')}</dd></div><div><dt className="text-xs text-slate-500">{tr('Main contact','المسؤول في الموقع')}</dt><dd>{d.contact_name||tr('Not recorded','غير مسجّل')}</dd><div dir="ltr" className="text-start">{d.contact_phone??''}</div></div><div><dt className="text-xs text-slate-500">{tr('Next follow-up','المتابعة القادمة')}</dt><dd className={!row.due_date?'font-semibold text-amber-800':''}>{row.due_date||tr('Not scheduled','لم تُحدد')}</dd></div><div><dt className="text-xs text-slate-500">{tr('Agreement','الاتفاق')}</dt><dd>{agreement?.[ar?1:0]??tr('Not available','غير متاح')}{rel.agreement_type==='fixed_rent'&&d.rent_amount!==undefined?Number(d.rent_amount)>0?' · '+money(d.rent_amount):' · '+tr('Amount not set','المبلغ غير محدد'):''}</dd></div></dl>
+ <p className="text-sm"><span className="text-slate-500">{tr('Next action','الخطوة القادمة')}: </span>{row.next_action||tr('Not recorded','غير مسجّلة')}</p>
+ <ContactButtons row={row} ar={ar}/><div className="flex flex-wrap gap-2"><Link className="btn-primary" href={crmHref('location',row.id)}>{tr('Manage relationship','إدارة العلاقة')}</Link><Link className="btn-secondary" href={`/relationships/obligations?location_id=${row.id}&scope=all&window=all`}>{tr('Payments','الدفعات')}</Link><Link className="btn-secondary" href={`/issues?location_id=${row.id}&scope=all`}>{tr('Issues','المشاكل')}</Link></div>
+ </article>})}</div>;
+}
 function RentPaymentRows({rows,ar}:{rows:any[];ar:boolean}){
  const tr=(en:string,arabic:string)=>ar?arabic:en;
  return <div className="surface-card overflow-x-auto"><table className="w-full min-w-[780px] text-start text-sm">
@@ -82,7 +92,7 @@ export async function CrmWorkspace({section,id,searchParams={},create=false}:{se
  const crmTeamView=hasAnyRole(profile,['crm'])&&!hasAnyRole(profile,['owner','admin','supervisor']);
  const {locale}=await getServerI18n(),ar=locale==='ar',tr=(en:string,arabic:string)=>ar?arabic:en,db=await getAuthenticatedSupabaseServerClient();
  const filters:Record<string,string>={};for(const key of ['q','scope','window','status','location_id','machine_id','type','area','created_from','created_to','payment_month','assigned_to','offset','history_offset','agreement_type','open_issues','archived','practice']){const v=scalar(searchParams,key);if(v)filters[key]=v;}
- if(section==='work'){filters.scope=filters.scope||'mine';filters.window=filters.window||'attention';}
+ if(section==='work'){filters.scope=filters.scope||(hasAnyRole(profile,['owner','admin','supervisor'])?'all':'mine');filters.window=filters.window||'attention';}
  if(section==='obligation'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(filters.payment_month??'')){
   const [year,month]=(filters.payment_month as string).split('-').map(Number);
   filters.created_from=`${filters.payment_month}-01`;
@@ -172,7 +182,7 @@ if(issueIds.length&&db){
   ['leads_overdue','Overdue leads','جهات متأخرة','/locations-pipeline?window=overdue'],
   ['locations_today','Location follow-ups','متابعات المواقع','/relationships?window=today'],
   ['admin_today','Administrative tasks','مهام إدارية','/follow-ups?type=admin&window=today'],
-  ['rent_week','Rent / payments due soon','دفعات المواقع القريبة','/relationships/obligations?window=week'],
+  ['rent_week','Rent due soon or overdue','الإيجار المستحق قريباً أو المتأخر','/relationships/obligations?status=open&window=all'],
   ['meetings_today','Meetings today','مواعيد اليوم','/follow-ups?type=meeting&window=today'],
   ['recent_completed','Recently completed','أُنجز مؤخراً','/follow-ups?window=completed']
  ].filter(x=>context.staff||['issue_action','recent_completed'].includes(x[0]));
@@ -184,13 +194,13 @@ if(issueIds.length&&db){
   {section==='work'&&context.staff&&support?<CustomerSupportPanel data={support} ar={ar}/>:null}
   {!row&&!create&&section==='work'?<>
    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{workMetrics.slice(0,4).map(([key,en,arabic,href])=>
-    <Link key={key} href={`${href}&scope=mine`} className="block min-w-0 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+    <Link key={key} href={`${href}&scope=${filters.scope??'mine'}`} className="block min-w-0 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
       <span className="text-xs font-medium text-slate-600">{tr(en,arabic)}</span><strong className="mt-1 block text-2xl text-slate-950">{context.counts[key]??0}</strong>
     </Link>)}</div>
    {workMetrics.length>4?<details className="rounded-xl border border-slate-200 bg-white p-3">
     <summary className="cursor-pointer text-sm font-semibold text-slate-700">{tr('More work metrics','مؤشرات العمل الأخرى')} ({workMetrics.length-4})</summary>
     <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{workMetrics.slice(4).map(([key,en,arabic,href])=>
-      <Link key={key} href={`${href}&scope=mine`} className="block min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
+      <Link key={key} href={`${href}&scope=${filters.scope??'mine'}`} className="block min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
         <span className="text-xs font-medium text-slate-600">{tr(en,arabic)}</span><strong className="mt-1 block text-xl text-slate-950">{context.counts[key]??0}</strong>
       </Link>)}</div>
    </details>:null}
@@ -198,6 +208,8 @@ if(issueIds.length&&db){
   </>:null}
   {create?canCreate?<section className="surface-card"><CrmRecordForm kind={kind} context={context} userId={profile.id} ar={ar} machineReport={machineReport} defaultLocationId={section==='obligation'?filters.location_id:undefined}/></section>:<ErrorState title={tr('Not permitted','غير مسموح')} body={tr('Your role cannot create this record.','دورك لا يسمح بإنشاء هذا السجل.')}/>:null}
   {!row&&!create?<>
+   {section==='location'&&context.staff?<div className="flex flex-wrap gap-2" aria-label={tr('Location shortcuts','اختصارات المواقع')}><Link className="btn-secondary" href="/relationships?scope=all&window=all">{tr('All locations','كل المواقع')}</Link><Link className="btn-secondary" href="/relationships?scope=mine&window=all">{tr('My locations','مواقعي')}</Link><Link className="btn-secondary" href="/relationships?open_issues=true">{tr('Open issues','مشاكل مفتوحة')}</Link><Link className="btn-secondary" href="/relationships/obligations">{tr('Rent & payments','الإيجار والدفعات')}</Link></div>:null}
+   {section==='work'&&context.staff?<div className="flex flex-wrap gap-2" aria-label={tr('Work queue shortcuts','اختصارات العمل')}>{[['attention','Needs attention','يحتاج متابعة'],['today','Today','اليوم'],['overdue','Overdue','متأخر'],['week','This week','هذا الأسبوع'],['all','All work','كل العمل']].map(([window,en,arabic])=><Link key={window} className={filters.window===window?'btn-primary':'btn-secondary'} href={`/my-work?${new URLSearchParams({scope:filters.scope||'mine',window})}`}>{tr(en,arabic)}</Link>)}</div>:null}
    {section==='obligation'?<section className="surface-card space-y-3">
     <h2 className="font-semibold">{tr('Rent payments & history','دفعات الإيجار وسجلها')}</h2>
     <p className="text-sm text-slate-600">{tr('View obligations by location and due month. A paid report is distinct from a verified Finance expense. Historical records stay visible.','اعرض الاستحقاقات حسب الموقع وشهر الاستحقاق. تسجيل الدفع يختلف عن التحقق المالي من المصروف. تبقى السجلات التاريخية ظاهرة.')}</p>
@@ -208,7 +220,7 @@ if(issueIds.length&&db){
     <label className="text-sm">{tr('Search name, phone or notes','البحث بالاسم أو الهاتف أو الملاحظات')}<input name="q" defaultValue={filters.q} className="field-input mt-1" placeholder={tr('Search…','بحث…')}/></label>
     <label className="text-sm">{tr('Ownership','المسؤولية')}<select name="scope" defaultValue={filters.scope??'all'} className="field-input mt-1"><option value="mine">{tr('Mine','المسند إليّ')}</option><option value="all">{tr('All permitted records','كل السجلات المسموح بها')}</option></select></label>
     <label className="text-sm">{tr('When','الوقت')}<select name="window" defaultValue={filters.window??'all'} className="field-input mt-1">{[['all','All','الكل'],['attention','Needs attention','يحتاج متابعة'],['today','Today','اليوم'],['overdue','Overdue','متأخر'],['week','This week','هذا الأسبوع'],['completed','Completed','مكتمل']].map(([v,en,arabic])=><option key={v} value={v}>{tr(en,arabic)}</option>)}</select></label>
-    <details className="sm:col-span-2 lg:col-span-4" open={section!=='work'||workExtraFiltersSelected}>
+    <details className="sm:col-span-2 lg:col-span-4" open={workExtraFiltersSelected||Boolean(filters.location_id||filters.machine_id||filters.type||filters.area||filters.payment_month||filters.agreement_type||filters.open_issues)}>
      <summary className="cursor-pointer rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700">{tr('More filters','فلاتر إضافية')}</summary>
      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
      {['lead','issue','task','obligation'].includes(section)?<label className="text-sm">{tr('Status','الحالة')}<select name="status" defaultValue={filters.status??''} className="field-input mt-1"><option value="">{tr('All statuses','كل الحالات')}</option>{crmOptionRows(section==='obligation'?[['open','Unpaid','غير مدفوع'],['paid','Paid / reported','مدفوع / مسجّل'],['cancelled','Cancelled','ملغى'],['not_applicable','Not applicable','لا ينطبق']]:section==='lead'?leadStatuses:section==='issue'?issueStatuses:taskStatuses,ar).map(o=><option value={o.value} key={o.value}>{o.label}</option>)}</select></label>:null}
@@ -228,8 +240,8 @@ if(issueIds.length&&db){
     <div className="flex items-end gap-2"><button className="btn-primary">{tr('Apply','تطبيق')}</button><Link className="btn-secondary" href={listHref}>{tr('Reset','إعادة ضبط')}</Link></div>
    </form>
    {section==='management'?<section className="surface-card"><h2 className="font-semibold">{tr('Team activity — last 30 days','نشاط الفريق — آخر 30 يوماً')}</h2><p className="mt-2 text-xs text-slate-500">{tr('Activity since this connected workflow was introduced; practice records are excluded. Handled and overdue counts show the current position.','النشاط المسجّل منذ بدء العمل المترابط؛ تُستبعد سجلات التدريب. أعداد المسؤوليات والمتأخرات تمثل الوضع الحالي.')}</p><div className="mt-4 grid gap-3 lg:grid-cols-2">{context.performance?.map((p:any)=><div key={p.id} className="rounded-xl border p-4"><strong>{p.name}</strong><dl className="mt-3 grid grid-cols-2 gap-2 text-sm">{[['issues_handled','Current issues','المشاكل المسندة'],['issues_resolved','Resolved','تم حلها'],['average_resolution_hours','Average hours to resolve','متوسط ساعات الحل'],['leads_contacted','Leads contacted','جهات تم التواصل معها'],['proposals_sent','Proposals sent','العروض المرسلة'],['accepted','Accepted locations','الجهات المقبولة'],['tasks_completed','Tasks completed','المتابعات المكتملة'],['overdue_followups','Overdue follow-ups','المتابعات المتأخرة']].map(([key,en,arabic])=><div key={key}><dt className="text-xs text-slate-500">{tr(en,arabic)}</dt><dd className="font-semibold">{p[key]??'—'}</dd></div>)}</dl></div>)}</div></section>:null}
-   <div className="flex justify-between text-sm text-slate-600"><h2 className="font-semibold">{section==='work'?(crmTeamView?tr('CRM team work queue','قائمة عمل فريق علاقات العملاء'):tr('Your work queue','قائمة عملك')):crmNames[section][ar?1:0]}</h2><span>{context.total} {tr('records','سجل')}{section==='issue'?` · ${tr('Newest first','الأحدث أولاً')}`:''}</span></div>
-   {rows.length?section==='obligation'?<RentPaymentRows rows={rows} ar={ar}/>:<RecordRows rows={rows} ar={ar} staff={context.staff}/>:<EmptyState title={tr('No matching records','لا توجد سجلات مطابقة')} body={tr('No records match these filters. Resolved and completed records remain available through the status and date filters.','لا توجد سجلات بهذه المرشحات. تبقى السجلات المحلولة والمكتملة متاحة من مرشحات الحالة والتاريخ.')}/>}
+   <div className="flex justify-between text-sm text-slate-600"><h2 className="font-semibold">{section==='work'?(crmTeamView?tr('CRM team work queue','قائمة عمل فريق علاقات العملاء'):filters.scope==='all'?tr('All permitted work','كل العمل المسموح'):tr('Your work queue','قائمة عملك')):crmNames[section][ar?1:0]}</h2><span>{context.total} {tr('records','سجل')}{section==='issue'?` · ${tr('Newest first','الأحدث أولاً')}`:''}</span></div>
+   {rows.length?section==='obligation'?<RentPaymentRows rows={rows} ar={ar}/>:section==='location'&&context.staff?<LocationRows rows={rows} ar={ar}/>:<RecordRows rows={rows} ar={ar} staff={context.staff}/>:<EmptyState title={tr('No matching records','لا توجد سجلات مطابقة')} body={tr('No records match these filters. Resolved and completed records remain available through the status and date filters.','لا توجد سجلات بهذه المرشحات. تبقى السجلات المحلولة والمكتملة متاحة من مرشحات الحالة والتاريخ.')}/>}
    <div className="flex justify-between gap-2">{context.offset>0?<Link className="btn-secondary" href={`${listHref}?${new URLSearchParams({...filters,offset:String(Math.max(0,context.offset-40))})}`}>{tr('Previous','السابق')}</Link>:<span/>}{context.offset+40<context.total?<Link className="btn-secondary" href={`${listHref}?${new URLSearchParams({...filters,offset:String(context.offset+40)})}`}>{tr('Next','التالي')}</Link>:null}</div>
    <p className="text-xs text-slate-500">{tr('Refreshes while this page is open. No messages or payments are sent automatically.','تتحدّث البيانات أثناء فتح الصفحة. لا تُرسل رسائل أو دفعات تلقائياً.')}</p>
   </>:null}
