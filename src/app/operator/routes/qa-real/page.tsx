@@ -7,6 +7,7 @@ export const dynamic = "force-dynamic";
 
 /** Route-format QA with real machine/SKU snapshots, never any production writes. */
 export default async function OwnerRealMachineQaRoutePage() {
+  if (process.env.SNACKY_ENABLE_QA_LAB !== "true") redirect("/routes");
   const profile = await getCurrentProfile();
   if (!profile || profile.active_status !== "active" || !hasRole(profile, "owner")) {
     redirect("/unauthorized");

@@ -3,12 +3,11 @@ import { redirect } from "next/navigation";
 import { PaginationControls } from "@/components/PaginationControls";
 import { DataTable, EmptyState, ErrorState, MobileCardList, MobileField, MobileRecordCard, PageHeader, PrimaryButton, SecondaryButton, StatusBadge } from "@/components/ui";
 import { getAuthenticatedSupabaseServerClient, getCurrentProfile } from "@/lib/auth";
-import { canAccessPath, hasRole, isAdminRole } from "@/lib/authz";
+import { canAccessPath, isAdminRole } from "@/lib/authz";
 import { cleanSearchParams, getPagination, SearchParamsRecord } from "@/lib/pagination";
 import { isActiveRouteStatus, isCompletedRouteStatus, isTerminalRouteStatus, routeDisplayStatus } from "@/lib/route-workflow";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { getServerI18n } from "@/lib/i18n/server";
-import { OwnerQaRouteCard } from "@/components/operator/OwnerQaRouteCard";
 import { formatMachineDisplayName } from "@/lib/machine-site-display";
 import { loadRouteListSupport } from "@/lib/route-list-support";
 
@@ -199,7 +198,6 @@ export default async function RoutesPage({ searchParams }: { searchParams: Promi
           {canReviewInventory ? <SecondaryButton href="/routes/inventory-review">{locale === "ar" ? "مراجعة فروق المخزون" : "Review inventory differences"}</SecondaryButton> : null}
           <PrimaryButton href="/routes/new">{locale === "ar" ? "إنشاء جولة" : "Create route"}</PrimaryButton>
         </div>} />
-      {hasRole(profile, "owner") ? <OwnerQaRouteCard locale={locale} /> : null}
       {canReviewInventory && routeNotes.length > 0 ? (
         <section className="mb-5 rounded-xl border border-sky-200 bg-sky-50 p-4">
           <div className="mb-3 flex items-center justify-between gap-3">

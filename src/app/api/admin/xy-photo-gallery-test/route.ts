@@ -28,6 +28,7 @@ function outputText(payload: unknown): string {
 }
 
 export async function GET(request: Request) {
+  if (process.env.SNACKY_ENABLE_QA_LAB !== "true") return NextResponse.json({ok:false,error:"Testing area retired."},{status:410});
   const profile = await getCurrentProfile();
   if (!profile || profile.active_status !== "active" || !hasRole(profile, "owner")) {
     return json({ available: false }, 403);
@@ -47,6 +48,7 @@ export async function GET(request: Request) {
  * No account provisioning, credit purchase, automatic top-up or AI retry.
  */
 export async function POST(request: Request) {
+  if (process.env.SNACKY_ENABLE_QA_LAB !== "true") return NextResponse.json({ok:false,error:"Testing area retired."},{status:410});
   const profile = await getCurrentProfile();
   if (!profile || profile.active_status !== "active") {
     return json({ ok: false, error: "Sign in again to run the photo test." }, 401);
