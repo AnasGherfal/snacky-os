@@ -14,7 +14,9 @@ import {
 } from "@/lib/machine-quantity-confirmation";
 import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
-import { readXyMachineLayout, setXySlotProduct } from "@/lib/xy-vms-control";
+import { readXyMachineLayout } from "@/lib/xy-vms-control";
+import { compareFinalXyReadback,type FinalXySelection } from "@/lib/operator-xy-final-review";
+import { strictSameOrigin } from "@/lib/request-origin";
 import { verifyMachineQuantityRowsAgainstXy } from "@/lib/xy-quantity-verification";
 
 function clean(value: unknown) {
@@ -189,6 +191,7 @@ export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string; stopId: string }> },
 ) {
+  if (!strictSameOrigin(request)) return NextResponse.json({success:false,error:"Cross-origin request denied."},{status:403});
   const { id: routeId, stopId } = await params;
   if (!isUuid(routeId) || !isUuid(stopId)) return NextResponse.json({ success: false, code: "INVALID_ROUTE_SCOPE", error: "Invalid route or stop id." }, { status: 400 });
   const context = await loadContext(routeId, stopId);
@@ -243,7 +246,8 @@ export async function POST(
       return NextResponse.json({ success: true, installed: true, confirmed: true, confirmation: data });
     }
 
-    if (!["xy_api","xy_screenshot","machine_offline","sync_pending"].includes(mode)) {
+    if (["completed","reviewed","skipped","cancelled","canceled"].includes(clean(context.stop.status))) return NextResponse.json({success:false,error:"This stop is already closed."},{status:409});
+    if (!["xy_api","machine_readback","xy_screenshot","machine_offline","sync_pending"].includes(mode)) {
       return NextResponse.json({ success: false, code: "INVALID_MODE", error: "Choose direct XY verification, XY screenshots, or machine power off." }, { status: 400 });
     }
     const filledItemsError = validateFilledItems(payload.filledItems);
@@ -257,13 +261,45 @@ export async function POST(
     const offlineReason = mode === "machine_offline"
       ? offlineNote || "Machine has no electricity."
       : mode === "sync_pending"
-        ? "XY sync pending — actual refill totals saved; machine status and lane sync require verification."
+        ? offlineNote || "XY sync pending — actual refill totals saved; machine status and lane sync require verification."
         : null;
     const planRows = await loadPlanRows(context.admin, stopId, context.stop.machine_id);
     const sources = buildMachineQuantitySourcesFromPlan(planRows, payload.filledItems as MachineQuantityFilledItem[]);
     const rows = buildMachineQuantityRows(sources);
     const confirmationKey = machineQuantityConfirmationKey(rows);
 
+    let finalReadback: FinalXySelection[]|null=null;
+    if(mode==="machine_readback"){
+      const machineRelation=Array.isArray(context.stop.machine)?context.stop.machine[0]:context.stop.machine;
+      const vmsMachineId=clean(machineRelation?.vms_machine_id);
+      if(!vmsMachineId)return NextResponse.json({success:false,error:"XY machine mapping unavailable."},{status:409});
+      const [{data:hidden,error:hiddenError},{data:expected,error:expectedError},{data:pending,error:pendingError},{data:relabels,error:relabelError}]=await Promise.all([
+        context.admin.from("xy_hidden_machine_selections").select("slot_code").eq("machine_id",context.stop.machine_id),
+        context.admin.from("latest_vms_stock_by_slot").select("slot_code").eq("machine_id",context.stop.machine_id),
+        context.admin.from("xy_stop_quantity_syncs").select("id").eq("machine_id",context.stop.machine_id).eq("status","pending").limit(1),
+        context.admin.from("xy_pending_slot_changes").select("id").eq("machine_id",context.stop.machine_id).eq("status","pending").limit(1)
+      ]);
+      if(hiddenError||expectedError||pendingError||relabelError)return NextResponse.json({success:false,error:"Could not verify selection coverage or pending XY edits."},{status:503});
+      if(pending?.length||relabels?.length)return NextResponse.json({success:false,error:"Machine has pending XY edits. Wait for them to settle or record an unresolved exception."},{status:409});
+      const hiddenCodes=new Set((hidden??[]).map(row=>clean(row.slot_code).padStart(3,"0")));
+      const expectedCodes=(expected??[]).map(row=>clean(row.slot_code)).filter(code=>/^\d{1,3}$/.test(code)&&Number(code)>=1&&Number(code)<=60&&!hiddenCodes.has(code.padStart(3,"0")));
+      let layout;
+      try{layout=await readXyMachineLayout(vmsMachineId);}catch{return NextResponse.json({success:false,code:"XY_LIVE_UNAVAILABLE",error:"XY unavailable. Recheck or record an unresolved exception."},{status:503});}
+      const result=compareFinalXyReadback(payload.reviewedSelections,layout.filter(slot=>!hiddenCodes.has(clean(slot.slotCode).padStart(3,"0"))),expectedCodes);
+      if(!result.verified)return NextResponse.json({success:false,code:"XY_QUANTITY_MISMATCH",error:"Machine selections changed or are incomplete. Read the final machine again before leaving.",mismatches:result.problems},{status:409});
+      // Verify that the products actually reported as filled still exist in the current machine layout.
+      // Slot positions are intentionally NOT taken from the original route plan.
+      const filledIds=new Set((payload.filledItems as MachineQuantityFilledItem[]).filter(row=>Number(row.quantity)>0).map(row=>clean(row.productId)));
+      const vendorIds=result.rows.map(row=>row.vmsProductId).filter((id):id is string=>Boolean(id));
+      if(filledIds.size){
+        if(!vendorIds.length)return NextResponse.json({success:false,error:"No mapped sellable products in the final machine read."},{status:409});
+        const {data:mappings,error:mappingError}=await context.admin.from("vms_product_mappings").select("product_id,vms_product_id").in("vms_product_id",vendorIds);
+        if(mappingError)return NextResponse.json({success:false,error:"Could not verify filled product identities."},{status:503});
+        const present=new Set((mappings??[]).map(row=>clean(row.product_id)));
+        if([...filledIds].some(id=>!present.has(id)))return NextResponse.json({success:false,error:"A product reported as filled is not mapped to any final machine selection. Correct the actual refill record or report the discrepancy."},{status:409});
+      }
+      finalReadback=result.rows;
+    }
     if(mode==="xy_api"){
       const missingOriginalAssignments = planRows.filter((plan: MachineQuantityPlanRow & { original_exact_lane?: boolean }) => (
         plan.original_exact_lane !== true
@@ -290,78 +326,21 @@ export async function POST(
         return NextResponse.json({success:false,installed:true,code:"XY_LIVE_UNAVAILABLE",error:"Could not read the machine from XY right now. Wait and retry, upload screenshots, or use the power-off option."},{status:503});
       }
 
-      const liveBySlot=new Map(liveLayout.map((slot)=>[clean(slot.slotCode),slot]));
-      const pendingWrites=rows.filter((row)=>{
-        const slotCode=clean(row.slotCode);
-        const live=liveBySlot.get(slotCode);
-        return live?.currentQty===null||Number(live?.currentQty)!==Number(row.finalQty);
-      });
-
-      for(let offset=0;offset<pendingWrites.length;offset+=5){
-        const chunk=pendingWrites.slice(offset,offset+5);
-        const results=await Promise.all(chunk.map(async(row)=>{
-          const slotCode=clean(row.slotCode);
-          if(!slotCode||["VMS","VMS item"].includes(slotCode)){
-            return {row,ok:false,message:"This refill row does not have an exact XY lane."};
-          }
-          const live=liveBySlot.get(slotCode);
-          if(!live){
-            return {row,ok:false,message:`XY no longer reports lane ${slotCode}.`};
-          }
-          if(!live.vmsProductId){
-            return {row,ok:false,message:`XY lane ${slotCode} has no product mapping to preserve.`};
-          }
-          if(live.priceLyd===null||!Number.isFinite(Number(live.priceLyd))||Number(live.priceLyd)<=0){
-            return {row,ok:false,message:`XY lane ${slotCode} has no reliable selling price, so Snacky will not write its stock quantity.`};
-          }
-          try{
-            const write=await setXySlotProduct({
-              vmsMachineId,
-              slotCode,
-              vmsProductId:String(live.vmsProductId),
-              priceLyd:Number(live.priceLyd),
-              stockQty:Number(row.finalQty),
-            });
-            return {
-              row,
-              ok:write.accepted,
-              message:write.accepted?null:(write.message||`XY rejected the quantity update for lane ${slotCode}.`),
-              xyCode:write.code,
-            };
-          }catch(error){
-            return {row,ok:false,message:error instanceof Error?error.message:`Could not update XY lane ${slotCode}.`};
-          }
-        }));
-
-        const failed=results.find((result)=>!result.ok);
-        if(failed){
-          return NextResponse.json({
-            success:false,
-            installed:true,
-            code:"XY_QUANTITY_WRITE_FAILED",
-            error:failed.message||"XY rejected a machine quantity update. Any accepted lane updates are safe to retry.",
-            slotCode:failed.row.slotCode,
-            xyCode:"xyCode" in failed?failed.xyCode:null,
-          },{status:502});
-        }
+      // Legacy exact-lane verification is read-only. Do not write an old route plan into a machine.
+      const vendorIds=liveLayout.map(slot=>clean(slot.vmsProductId)).filter(Boolean);
+      const {data:mappings,error:mappingError}=await context.admin.from("vms_product_mappings").select("product_id,vms_product_id").in("vms_product_id",vendorIds);
+      if(mappingError)return NextResponse.json({success:false,error:"Could not verify product mappings."},{status:503});
+      const byVendor=new Map((mappings??[]).map(row=>[clean(row.vms_product_id),clean(row.product_id)]));
+      const liveBySlot=new Map(liveLayout.map(slot=>[clean(slot.slotCode),slot]));
+      if(rows.some(row=>byVendor.get(clean(liveBySlot.get(clean(row.slotCode))?.vmsProductId))!==row.productId)){
+        return NextResponse.json({success:false,code:"XY_PRODUCT_MISMATCH",error:"Product positions changed. Use the final machine review instead."},{status:409});
       }
-
-      let verification=verifyMachineQuantityRowsAgainstXy(rows,liveLayout);
-      for(const delayMs of [600,1200,2200]){
-        if(verification.verified) break;
-        await new Promise((resolve)=>setTimeout(resolve,delayMs));
-        try{
-          liveLayout=await readXyMachineLayout(vmsMachineId);
-        }catch{
-          continue;
-        }
-        verification=verifyMachineQuantityRowsAgainstXy(rows,liveLayout);
-      }
+      const verification=verifyMachineQuantityRowsAgainstXy(rows,liveLayout);
 
       if(!verification.verified){
         return NextResponse.json({
           success:false,installed:true,code:"XY_QUANTITY_MISMATCH",
-          error:"Snacky sent the refill quantities to XY, but XY has not reported every expected lane quantity yet. Retry safely or upload screenshots.",
+          error:"The live machine does not match the expected quantities. Update the physical machine and recheck; no old quantities were written.",
           mismatches:verification.mismatches,
         },{status:409});
       }
@@ -372,9 +351,11 @@ export async function POST(
       route_stop_id: stopId,
       machine_id: context.stop.machine_id,
       operator_id: context.route.operator_id ?? context.profile.team_member_id ?? null,
-      quantity_rows: rows,
+      // Preserve the existing refill-accounting rows and confirmation key. Store readback
+      // as separate metadata within the existing JSON evidence (not as a refill movement).
+      quantity_rows: finalReadback && rows.length ? rows.map((row,index)=>index===0?{...row,finalMachineReadback:{verifiedAt:now,selections:finalReadback}}:row) : rows,
       confirmation_key: confirmationKey,
-      verification_status: mode === "xy_api" ? "xy_api_verified" : mode === "xy_screenshot" ? "xy_screenshot_saved" : "offline_pending",
+      verification_status: (mode === "xy_api" || mode === "machine_readback") ? "xy_api_verified" : mode === "xy_screenshot" ? "xy_screenshot_saved" : "offline_pending",
       evidence_files: evidenceFiles,
       offline_reason: offlineReason,
       submitted_at: now,

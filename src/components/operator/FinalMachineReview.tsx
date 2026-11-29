@@ -1,0 +1,39 @@
+"use client";
+import {useState} from "react";
+import {groupMachineLayoutRows} from "@/lib/xy-machine-layout-groups";
+import {normalizeFinalXySelections,type FinalXyReviewDecision,type FinalXySelection} from "@/lib/operator-xy-final-review";
+type Row=FinalXySelection&{productName:string};
+export function FinalMachineReview({routeId,stopId,locale,expectedCodes,unsaved,disabled,onDecision}:{routeId:string;stopId:string;locale:"en"|"ar";expectedCodes:string[];unsaved:boolean;disabled:boolean;onDecision:(decision:FinalXyReviewDecision|null)=>void}){
+ const ar=locale==="ar",tr=(en:string,arabic:string)=>ar?arabic:en;
+ const [rows,setRows]=useState<Row[]>([]),[checked,setChecked]=useState<number[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[attempted,setAttempted]=useState(false),[exception,setException]=useState(""),[reviewed,setReviewed]=useState(false);
+ const shelves=groupMachineLayoutRows(rows).filter(row=>row.slots.length>0);
+ async function read(){
+  setBusy(true);setAttempted(true);setError("");setRows([]);setChecked([]);setReviewed(false);setException("");onDecision(null);
+  const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),20000);
+  try{
+   const response=await fetch(`/api/operator/routes/${routeId}/stops/${stopId}/xy-live-layout`,{cache:"no-store",signal:controller.signal});
+   const payload=await response.json();if(!response.ok||payload.ok!==true||payload.source!=="xy_live")throw Error(payload.error||tr("XY unavailable.","تعذر الاتصال بـ XY."));
+   const normalized=normalizeFinalXySelections(payload.slots);
+   const codes=new Set(normalized.rows.map(row=>row.slotCode));
+   const missing=expectedCodes.filter(code=>!codes.has(code.padStart(3,"0")));
+   if(normalized.problems.length||missing.length)throw Error(tr("Incomplete or invalid XY selection data. Check the machine or report an exception.","بيانات خانات XY ناقصة أو غير صحيحة. راجع الماكينة أو سجّل استثناء.")+" "+[...normalized.problems,...missing].slice(0,5).join(" · "));
+   const names=new Map<string,string>((payload.slots as {slotCode:string;productName:string}[]).map(row=>[String(row.slotCode).padStart(3,"0"),row.productName]));
+   setRows(normalized.rows.map(row=>({...row,productName:names.get(row.slotCode)||row.vmsProductId||tr("Unassigned","غير مخصصة")})));
+  }catch(cause){setError(cause instanceof Error?cause.message:tr("XY read failed.","فشلت قراءة XY."));}
+  finally{clearTimeout(timeout);setBusy(false);}
+ }
+ const allChecked=shelves.length>0&&shelves.every(row=>checked.includes(row.rowIndex));
+ function confirm(){if(!allChecked||unsaved||busy||disabled)return;setReviewed(true);onDecision({kind:"readback",selections:rows.map(({slotCode,vmsProductId,currentQty,capacity,priceLyd})=>({slotCode,vmsProductId,currentQty,capacity,priceLyd}))});}
+ return <section id="final-machine-review" className="scroll-mt-24 space-y-4 rounded-2xl border-2 border-emerald-200 bg-white p-4" dir={ar?"rtl":"ltr"}>
+ <div><h2 className="text-lg font-bold text-slate-950">{tr("Final machine stock & price check","الفحص النهائي لكميات وأسعار الماكينة")}</h2><p className="mt-1 text-sm leading-6 text-slate-600">{tr("Finish filling and updating the machine's own screen first. Then read XY and compare each shelf with the real products, counts and prices. Do not enter the same quantities again.","بعد التعبئة وتحديث الكميات والأسعار من شاشة الماكينة، اقرأ XY وقارن كل رف بالمنتجات والكميات والأسعار الفعلية. لا داعي لإدخال الكميات مرتين.")}</p></div>
+ {unsaved?<p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{tr("Save or correct unfinished phone selection edits before verifying the machine.","احفظ أو صحّح تعديلات الخانات المعلقة على الهاتف قبل التحقق من الماكينة.")}</p>:null}
+ <button type="button" className="btn-primary min-h-12 w-full" disabled={busy||disabled} onClick={()=>void read()}>{busy?tr("Reading XY…","جارٍ قراءة XY…"):tr("Read final machine quantities & prices","قراءة الكميات والأسعار النهائية")}</button>
+ {error?<p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{error}</p>:null}
+ {rows.length>0?<div className="space-y-3"><p className="text-sm font-semibold">{tr("Shelves checked","الرفوف التي تمت مراجعتها")}: {checked.length}/{shelves.length}</p>{shelves.map(shelf=><article key={shelf.rowIndex} className="rounded-xl border p-3">
+ <h3 className="font-semibold">{tr("Shelf","رف")} {shelf.rowIndex}</h3><div className="mt-2 divide-y">{shelf.slots.map(slot=><div key={slot.slotCode} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"><span><bdi className="font-bold">{slot.slotCode}</bdi> · {slot.productName}</span><span className={slot.currentQty===0?"font-semibold text-amber-900":"font-semibold text-slate-900"}><bdi>{slot.currentQty}/{slot.capacity}</bdi> · <bdi>{slot.priceLyd===null?"—":slot.priceLyd.toFixed(2)+" LYD"}</bdi></span></div>)}</div>
+ <label className="mt-2 flex min-h-12 items-center gap-3 rounded-lg bg-slate-50 p-3 text-sm font-semibold"><input type="checkbox" className="size-5" disabled={disabled} checked={checked.includes(shelf.rowIndex)} onChange={e=>{setReviewed(false);onDecision(null);setException("");setChecked(old=>e.target.checked?[...old.filter(n=>n!==shelf.rowIndex),shelf.rowIndex]:old.filter(n=>n!==shelf.rowIndex));}}/>{tr("Physical products, final quantities and prices match this shelf","المنتجات والكميات النهائية والأسعار الفعلية مطابقة لهذا الرف")}</label>
+ </article>)}
+ <button type="button" className="btn-primary w-full" disabled={!allChecked||unsaved||busy||disabled} onClick={confirm}>{reviewed?tr("Reviewed — rechecked on completion","تمت المراجعة — سيُعاد التحقق عند الإنهاء"):tr("Confirm final machine review","تأكيد مراجعة الماكينة النهائية")}</button></div>:null}
+ {attempted&&!busy?<details className="rounded-lg border border-amber-200 bg-amber-50 p-3"><summary className="cursor-pointer font-semibold text-amber-950">{tr("Cannot verify? Report an exception","تعذر التحقق؟ سجّل استثناء")}</summary><p className="mt-2 text-sm">{tr("Use only if the machine is offline, the read is incomplete, or an unresolved discrepancy prevents verification. Management will see this as pending, not verified.","استخدمه فقط عند انقطاع الاتصال أو نقص البيانات أو وجود اختلاف يتعذر حله. سيظهر للإدارة كمعلق وليس مؤكداً.")}</p><textarea className="field-input mt-2" maxLength={500} rows={2} value={exception} disabled={disabled} onChange={e=>{setException(e.target.value);onDecision(null);setReviewed(false);}} placeholder={tr("Reason and affected selections","السبب والخانات المتأثرة")}/><button type="button" className="btn-secondary mt-2 w-full" disabled={disabled||exception.trim().length<10} onClick={()=>{setReviewed(false);onDecision({kind:"exception",reason:exception.trim()});}}>{tr("Record unresolved issue for management","تسجيل مشكلة معلقة للإدارة")}</button></details>:null}
+ </section>;
+}
