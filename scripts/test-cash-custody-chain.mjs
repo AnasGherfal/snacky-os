@@ -87,7 +87,9 @@ test("cash count asks only for one combined total and derives its period automat
   assert.doesNotMatch(actions, /formData\.get\("period_start"\)|formData\.get\("period_end"\)/);
   assert.match(custodyForms, /name="total_amount_lyd"/);
   assert.doesNotMatch(custodyForms, /name="period_start"|name="period_end"|Cash period from|Cash period to/);
-  assert.match(custodyForms, /previous full cash-removal record/);
+  assert.match(custodyForms, /The original machine and removal date are preserved/);
+  assert.match(custodyForms, /Snacky records your count once; XY comparison can be done later/);
+  assert.match(custodyForms, /This saves to the existing removal and records the count date automatically/);
   assert.match(detailPage, /Automatic per machine from previous removal/);
   assert.doesNotMatch(custodyForms, /name="count_witness_id"|denominationFieldName|Count every denomination/);
   assert.doesNotMatch(custodyForms, /formType="cash-total-count"[\s\S]*name="evidence_file"/);
