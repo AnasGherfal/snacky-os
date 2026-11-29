@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useLanguage } from "@/components/I18nProvider";
+import { MachinePhotoInspector } from "@/components/testing-lab/MachinePhotoInspector";
 import { PhotoLibraryAiTest } from "@/components/testing-lab/PhotoLibraryAiTest";
 import { TrainingRouteClient } from "@/components/testing-lab/TrainingRouteClient";
 
@@ -37,6 +38,7 @@ export default function TestingLabClient() {
 
       <TrainingRouteClient />
 
+      <MachinePhotoInspector />
       <PhotoLibraryAiTest />
 
       <p className="rounded-xl border border-slate-200 bg-white p-4 text-xs leading-6 text-slate-600">
