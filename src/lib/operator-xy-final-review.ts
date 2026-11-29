@@ -32,3 +32,19 @@ export function compareFinalXyReadback(review:unknown,live:unknown,expectedCodes
  for(const row of b.rows)if(!reviewedByCode.has(row.slotCode))problems.push("Unreviewed selection "+row.slotCode);
  return {verified:a.rows.length>0&&b.rows.length>0&&problems.length===0,rows:b.rows,problems};
 }
+
+/** A conservative stock-risk check, never an inventory deduction or a guessed lane allocation.
+ * Sales/removals may explain a shortfall; these require a documented exception.
+ */
+export function findFilledProductShortfalls(
+ filled:readonly {productId:string;quantity:number}[],
+ selections:readonly {productId:string|null;currentQty:number}[],
+){
+ const added=new Map<string,number>(),live=new Map<string,number>();
+ for(const row of filled)if(row.productId&&integer(row.quantity)&&row.quantity>0)added.set(row.productId,(added.get(row.productId)??0)+row.quantity);
+ for(const row of selections)if(row.productId&&integer(row.currentQty))live.set(row.productId,(live.get(row.productId)??0)+row.currentQty);
+ return [...added].flatMap(([productId,filledQty])=>{
+  const finalQty=live.get(productId)??0;
+  return finalQty<filledQty?[{productId,filledQty,finalQty}]:[];
+ });
+}

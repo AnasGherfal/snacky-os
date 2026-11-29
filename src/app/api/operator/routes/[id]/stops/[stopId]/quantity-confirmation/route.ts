@@ -15,7 +15,7 @@ import {
 import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { readXyMachineLayout } from "@/lib/xy-vms-control";
-import { compareFinalXyReadback,type FinalXySelection } from "@/lib/operator-xy-final-review";
+import { compareFinalXyReadback,findFilledProductShortfalls,type FinalXySelection } from "@/lib/operator-xy-final-review";
 import { strictSameOrigin } from "@/lib/request-origin";
 import { verifyMachineQuantityRowsAgainstXy } from "@/lib/xy-quantity-verification";
 
@@ -295,8 +295,9 @@ export async function POST(
         if(!vendorIds.length)return NextResponse.json({success:false,error:"No mapped sellable products in the final machine read."},{status:409});
         const {data:mappings,error:mappingError}=await context.admin.from("vms_product_mappings").select("product_id,vms_product_id").in("vms_product_id",vendorIds);
         if(mappingError)return NextResponse.json({success:false,error:"Could not verify filled product identities."},{status:503});
-        const present=new Set((mappings??[]).map(row=>clean(row.product_id)));
-        if([...filledIds].some(id=>!present.has(id)))return NextResponse.json({success:false,error:"A product reported as filled is not mapped to any final machine selection. Correct the actual refill record or report the discrepancy."},{status:409});
+        const byVendor=new Map((mappings??[]).map(row=>[clean(row.vms_product_id),clean(row.product_id)]));
+        const shortfalls=findFilledProductShortfalls((payload.filledItems as MachineQuantityFilledItem[]).map(row=>({productId:clean(row.productId),quantity:Number(row.quantity)})),result.rows.map(row=>({productId:row.vmsProductId?byVendor.get(row.vmsProductId)||null:null,currentQty:row.currentQty})));
+        if(shortfalls.length)return NextResponse.json({success:false,code:"XY_FILLED_PRODUCT_SHORTFALL",error:"XY has fewer units than the recorded refill for one or more products. Check the machine or record a documented exception.",shortfalls},{status:409});
       }
       finalReadback=result.rows;
     }

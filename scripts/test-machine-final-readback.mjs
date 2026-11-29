@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {compareFinalXyReadback,normalizeFinalXySelections} from "../src/lib/operator-xy-final-review.ts";
+import {compareFinalXyReadback,normalizeFinalXySelections,findFilledProductShortfalls} from "../src/lib/operator-xy-final-review.ts";
 import {getStopCompletionReadiness} from "../src/lib/operator-stop-readiness.ts";
 const lane=(slotCode, vmsProductId, currentQty, priceLyd=3, capacity=20)=>({slotCode,vmsProductId,currentQty,priceLyd,capacity});
 test("machine-edited final 16 is not treated as adding 16 or writing old plan",()=>{
@@ -38,4 +38,11 @@ test("readback endpoint is read-only toward XY, keeps refill accounting intact a
  assert.match(page,/finalReviewDecision.kind==="readback"/);assert.match(page,/finalMachineReviewRequired: true/);
  assert.match(page,/if \(selections.length && finalReviewDecision.kind==="exception"\)/);
  assert.match(page,/offlineNote:finalReviewDecision.reason/);
+});
+
+test("a forgotten 3-to-16 update is flagged without guessing the sales history or placement",()=>{
+ const filled=[{productId:"water",quantity:13}];
+ assert.deepEqual(findFilledProductShortfalls(filled,[{productId:"water",currentQty:3}]),[{productId:"water",filledQty:13,finalQty:3}]);
+ assert.deepEqual(findFilledProductShortfalls(filled,[{productId:"water",currentQty:7},{productId:"water",currentQty:9}]),[]);
+ assert.deepEqual(findFilledProductShortfalls(filled,[{productId:"chips",currentQty:16}]),[{productId:"water",filledQty:13,finalQty:0}]);
 });
