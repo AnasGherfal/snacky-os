@@ -1,0 +1,36 @@
+name: Resolve patched Next.js lockfile
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/resolve-next-patch-lock.yml'
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve only approved patch versions, without executing package scripts
+        run: |
+          mkdir -p lock-review
+          cp package.json lock-review/package.before.json
+          cp package-lock.json lock-review/package-lock.before.json
+          node -e 'const fs=require("node:fs");const p=require("./package.json");p.dependencies.next="16.4.6";p.devDependencies["eslint-config-next"]="16.4.6";fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")'
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          cp package.json package-lock.json lock-review/
+      - name: Audit patched lockfile without installing application packages
+        run: |
+          npm install --global npm@11.19.1 --ignore-scripts --no-audit
+          node scripts/ci-npm-audit.mjs all lock-review/audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reviewed-next-patch-lock
+          path: lock-review/
+          retention-days: 3
