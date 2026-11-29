@@ -1,0 +1,101 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import {compareFinalXyReadback,normalizeFinalXySelections,findFilledProductShortfalls} from "../src/lib/operator-xy-final-review.ts";
+import {getStopCompletionReadiness} from "../src/lib/operator-stop-readiness.ts";
+const lane=(slotCode, vmsProductId, currentQty, priceLyd=3, capacity=20)=>({slotCode,vmsProductId,currentQty,priceLyd,capacity});
+test("machine-edited final 16 is not treated as adding 16 or writing old plan",()=>{
+ const readback=[lane("021","water",16)];
+ assert.equal(compareFinalXyReadback(readback,readback,["021"]).verified,true);
+ assert.equal(compareFinalXyReadback(readback,[lane("021","water",3)]).verified,false);
+});
+test("changed SKU and placement are allowed if the final physical review matches the fresh machine",()=>{
+ const final=[lane("021","chips",16,4),lane("022","water",8,2)];
+ assert.equal(compareFinalXyReadback(final,final,["021","022"]).verified,true);
+ assert.equal(compareFinalXyReadback(final,[lane("021","water",16,4),lane("022","chips",8,2)]).verified,false);
+ assert.equal(compareFinalXyReadback(final,[lane("021","chips",16,5),lane("022","water",8,2)]).verified,false);
+});
+test("a sale after review, omitted lane, duplicate, stale invalid or overflow stock never verifies",()=>{
+ const final=[lane("021","water",16),lane("022","chips",8)];
+ assert.equal(compareFinalXyReadback(final,[lane("021","water",15),final[1]]).verified,false);
+ assert.equal(compareFinalXyReadback([final[0]],[final[0]],["021","022"]).verified,false);
+ assert.equal(compareFinalXyReadback(final,[final[0]]).verified,false);
+ assert.equal(normalizeFinalXySelections([final[0],lane("21","water",16)]).problems.length,1);
+ for(const invalid of [lane("021","water",null),lane("021","water",21),lane("021",null,1),lane("021","water",3,0)])assert.ok(normalizeFinalXySelections([invalid]).problems.length);
+});
+test("final machine review required for the new stop flow but existing callers remain compatible",()=>{
+ const base={cleaningDone:true,savedPhoto:true,selectedPhoto:false,photoSaving:false,smartReturnRequired:0,smartReturnOutstanding:0,smartXyRequired:0,smartXyOutstanding:0,compressorInstalled:false,compressorProofReady:false,submitting:false};
+ assert.equal(getStopCompletionReadiness(base).canComplete,true);
+ assert.equal(getStopCompletionReadiness({...base,finalMachineReviewRequired:true}).canComplete,false);
+ assert.equal(getStopCompletionReadiness({...base,finalMachineReviewRequired:true,finalMachineReviewReady:true}).canComplete,true);
+});
+test("readback endpoint is read-only toward XY, keeps refill accounting intact and requires auth and direct read",()=>{
+ const api=fs.readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/quantity-confirmation/route.ts","utf8");
+ const page=fs.readFileSync("src/app/operator/routes/[id]/stops/[stopId]/page.tsx","utf8");
+ assert.match(api,/strictSameOrigin\(request\)/);assert.match(api,/canAccessOperatorRoute/);
+ assert.match(api,/compareFinalXyReadback/);assert.doesNotMatch(api,/setXySlotProduct\(/);
+ assert.match(api,/finalMachineReadback/);assert.match(api,/confirmation_key: confirmationKey/);
+ assert.match(page,/finalReviewDecision.kind==="readback"/);assert.match(page,/finalMachineReviewRequired: true/);
+ assert.match(page,/if \(selections.length && finalReviewDecision.kind==="exception"\)/);
+ assert.match(page,/offlineNote:finalReviewDecision.reason/);
+});
+
+test("a forgotten 3-to-16 update is flagged without guessing the sales history or placement",()=>{
+ const filled=[{productId:"water",quantity:13}];
+ assert.deepEqual(findFilledProductShortfalls(filled,[{productId:"water",currentQty:3}]),[{productId:"water",filledQty:13,finalQty:3}]);
+ assert.deepEqual(findFilledProductShortfalls(filled,[{productId:"water",currentQty:7},{productId:"water",currentQty:9}]),[]);
+ assert.deepEqual(findFilledProductShortfalls(filled,[{productId:"chips",currentQty:16}]),[{productId:"water",filledQty:13,finalQty:0}]);
+});
+
+// Exercise the actual authorization, readback and evidence persistence route using
+// local fake transport and storage. No production machine, credentials or DB used.
+import {stripTypeScriptTypes} from "node:module";
+import {strictSameOrigin} from "../src/lib/request-origin.ts";
+import * as quantity from "../src/lib/machine-quantity-confirmation.ts";
+import * as review from "../src/lib/operator-xy-final-review.ts";
+import * as verification from "../src/lib/xy-quantity-verification.ts";
+const routeId="11111111-1111-4111-8111-111111111111",stopId="22222222-2222-4222-8222-222222222222",machineId="33333333-3333-4333-8333-333333333333",productId="44444444-4444-4444-8444-444444444444",slotId="55555555-5555-4555-8555-555555555555";
+const scope={params:Promise.resolve({id:routeId,stopId})};
+const current=[lane("021","water",16,3,20)];
+const filledItems=[{productId,quantity:13,slotQuantities:[{machineSlotId:slotId,slotCode:"021",quantity:13}]}];
+const source=fs.readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/quantity-confirmation/route.ts","utf8");
+function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=false,xyFails=false,pending=false,expected=["021"],mapping=true}={}){
+ const saved=[],reads=[],calls=[];
+ const data={
+  routes:{id:routeId,operator_id:"operator",status:"in_progress"},
+  route_stops:{id:stopId,route_id:mismatch?"wrong-route":routeId,machine_id:machineId,status:stopStatus,machine:{vms_machine_id:"vendor-machine"}},
+  route_stop_items:[{product_id:productId,machine_slot_id:slotId,slot_code:"021",planned_quantity:13,slot_allocations:[{machine_slot_id:slotId,slot_code:"021",current_qty:3,final_take_qty:13}],product:{name:"Water"}}],
+  machine_slots:[{id:slotId,product_id:productId,slot_code:"021"}],
+  xy_hidden_machine_selections:[],
+  latest_vms_stock_by_slot:expected.map(slot_code=>({slot_code})),
+  xy_stop_quantity_syncs:pending?[{id:"pending"}]:[],
+  xy_pending_slot_changes:[],
+  vms_product_mappings:mapping?[{vms_product_id:"water",product_id:productId}]:[]
+ };
+ function from(table){
+  reads.push(table);let record;
+  const q={select(){return q},eq(){return q},limit(){return q},in(){return q},maybeSingle:async()=>({data:data[table]??null,error:null}),then(resolve){return Promise.resolve({data:data[table]??[],error:null}).then(resolve)},upsert(value){assert.equal(table,"route_stop_quantity_confirmations");saved.push(value);record=value;return q},single:async()=>({data:record,error:null})};return q;
+ }
+ const client={from};
+ const imports={NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},revalidatePath:()=>{},getAuthAccessToken:async()=>"local",getCurrentProfile:async()=>({id:"operator",team_member_id:"operator"}),canAccessOperatorRoute:()=>assigned,isOwnerAdminRole:()=>false,buildOperatorRouteAccessContext:async()=>({}),getSupabaseAdminClient:()=>client,getSupabaseServerClient:()=>client,readXyMachineLayout:async id=>{calls.push(id);if(xyFails)throw Error("offline");return live;},strictSameOrigin,...quantity,...review,...verification};
+ const code=stripTypeScriptTypes(source).replace(/^import[\s\S]*?;\s*$/gm,"").replace(/\bexport /g,"");
+ return {...new Function(...Object.keys(imports),code+"\nreturn {GET,POST};")(...Object.values(imports)),saved,reads,calls};
+}
+function request(payload,origin="https://snacky.example"){return new Request("https://snacky.example/quantity-confirmation",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(payload)});}
+const reviewedPayload={mode:"machine_readback",reviewedSelections:current,filledItems};
+test("actual endpoint persists verified digital readback separately from planned addition, no XY write",async()=>{
+ const h=harness();const r=await h.POST(request(reviewedPayload),scope);const body=await r.json();assert.equal(r.status,200,JSON.stringify(body));assert.equal(h.saved.length,1);assert.equal(h.saved[0].verification_status,"xy_api_verified");assert.equal(h.saved[0].quantity_rows[0].addedQty,13);assert.equal(h.saved[0].quantity_rows[0].finalMachineReadback.selections[0].currentQty,16);assert.deepEqual(h.calls,["vendor-machine"]);
+});
+test("actual endpoint rejects stale review, omitted lanes, unmapped filled products and pending XY writes",async()=>{
+ for(const options of [{live:[lane("021","water",15)]},{expected:["021","022"]},{mapping:false},{pending:true},{xyFails:true}]){
+  const h=harness(options);const r=await h.POST(request(reviewedPayload),scope);assert.ok(r.status>=400);assert.equal(h.saved.length,0);
+ }
+ const h=harness({live:[lane("021","water",3)]});const r=await h.POST(request({...reviewedPayload,reviewedSelections:[lane("021","water",3)]}),scope);assert.equal((await r.json()).code,"XY_FILLED_PRODUCT_SHORTFALL");assert.equal(h.saved.length,0);
+});
+test("actual endpoint permits documented offline pending evidence without claiming verification or touching XY",async()=>{
+ const h=harness({xyFails:true});const r=await h.POST(request({mode:"sync_pending",offlineNote:"Network unavailable at machine",filledItems}),scope);assert.equal(r.status,200);assert.equal(h.saved[0].verification_status,"offline_pending");assert.equal(h.saved[0].offline_reason,"Network unavailable at machine");assert.equal(h.calls.length,0);
+});
+test("actual endpoint rejects cross-site, foreign, closed and mismatched visits without mutation",async()=>{
+ for(const opts of [{assigned:false},{stopStatus:"completed"},{mismatch:true}]){const h=harness(opts);assert.ok((await h.POST(request(reviewedPayload),scope)).status>=400);assert.equal(h.saved.length,0);assert.equal(h.calls.length,0);}
+ const h=harness();assert.equal((await h.POST(request(reviewedPayload,"https://evil.example"),scope)).status,403);assert.equal(h.reads.length,0);
+});

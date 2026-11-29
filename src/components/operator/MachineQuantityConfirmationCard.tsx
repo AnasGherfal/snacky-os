@@ -233,7 +233,7 @@ export function MachineQuantityConfirmationCard({
           <h2 className="mt-1 text-lg font-semibold text-slate-950">{compactEvidenceOnly ? tr("Optional XY evidence", "إثبات XY الاختياري") : tr("Update machine quantities", "حدّث كميات الجهاز")}</h2>
           <p className="mt-1 text-sm leading-6 text-slate-700">{compactEvidenceOnly
             ? tr("Use the row/selection editor above to save final stock at Complete Stop. Photos are optional and are not needed to finish the route.", "استخدم محرر الصفوف والخانات أعلاه لحفظ الكميات النهائية عند إنهاء الموقع. الصور اختيارية وليست مطلوبة لإنهاء الجولة.")
-            : tr("After physically filling the machine, Snacky writes the confirmed lane quantities into XY and reads them back to verify the result. Screenshots remain available as a fallback.", "بعد تعبئة الجهاز فعلياً، يرسل سناكي كميات الخانات المؤكدة إلى XY ثم يقرأها من جديد للتحقق. تبقى صور الشاشة خياراً احتياطياً.")}</p>
+            : tr("After physically filling the machine, verify the current quantities in XY. Snacky never writes quantities from an old route plan. Screenshots remain available as a fallback.", "بعد تعبئة الجهاز فعلياً، تحقق من الكميات الحالية في XY. لا يرسل سناكي كميات خطة قديمة. تبقى صور الشاشة خياراً احتياطياً.")}</p>
         </div>
         <span className={ownerPending ? "shrink-0 rounded-full bg-amber-500 px-3 py-1 text-sm font-semibold text-white" : ready ? "shrink-0 rounded-full bg-emerald-600 px-3 py-1 text-sm font-semibold text-white" : "shrink-0 rounded-full bg-slate-700 px-3 py-1 text-sm font-semibold text-white"}>
           {ownerPending ? tr("Sync pending", "مزامنة معلقة") : ready ? tr("Saved", "تم الحفظ") : tr("Saved on completion", "يُحفظ عند الإنهاء")}
@@ -267,7 +267,7 @@ export function MachineQuantityConfirmationCard({
           {ownerPending
             ? tr("Actual quantities saved. This stop can be finished; XY synchronization is pending. Photos are optional.", "تم حفظ الكميات الفعلية. يمكنك إنهاء الموقع وستتم متابعة تحديث XY. الصور اختيارية.")
             : status==="xy_api_verified"
-              ? tr("Updated and verified directly with XY.", "تم تحديث الكميات والتحقق منها مباشرة عبر XY.")
+              ? tr("Verified directly with XY.", "تم التحقق مباشرة عبر XY.")
               : tr(`XY screenshot evidence saved (${evidenceFiles.length}).`, `تم حفظ إثبات صور شاشة XY (${evidenceFiles.length}).`)}
           {savedAt ? ` · ${new Date(savedAt).toLocaleString(locale === "ar" ? "ar-LY" : "en-US")}` : ""}
         </div>
@@ -287,7 +287,7 @@ export function MachineQuantityConfirmationCard({
       ) : null}
       {!compactEvidenceOnly && !ready && loaded && installed && !completed && canSyncDirectlyWithXy ? (
         <button type="button" className="btn-primary mt-4 w-full" disabled={saving} onClick={() => {setSaving(true);setError("");void saveMode("xy_api").catch((verifyError) => setError(verifyError instanceof Error ? verifyError.message : tr("Could not update and verify quantities with XY.", "تعذر تحديث الكميات والتحقق منها عبر XY."))).finally(() => setSaving(false));}}>
-          {saving ? tr("Updating XY...", "جارٍ تحديث XY...") : tr("Update & verify with XY", "حدّث وتحقق عبر XY")}
+          {saving ? tr("Reading XY...", "جارٍ قراءة XY...") : tr("Verify current XY quantities", "تحقق من كميات XY الحالية")}
         </button>
       ) : null}
 

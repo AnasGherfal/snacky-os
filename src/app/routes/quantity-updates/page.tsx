@@ -64,14 +64,14 @@ export default async function MachineQuantityUpdatesPage() {
     <>
       <PageHeader
         title={tr("Machine quantity updates", "تحديثات كميات الأجهزة")}
-        subtitle={tr("Power-off follow-ups and XY screenshots saved after machine refills.", "متابعات انقطاع الكهرباء وصور شاشة XY المحفوظة بعد تعبئة الأجهزة.")}
+        subtitle={tr("Unverified machine refills and recent XY evidence.", "التعبئات غير المؤكدة وأحدث إثباتات XY.")}
         breadcrumbs={[{ label: tr("Routes", "الجولات"), href: "/routes" }, { label: tr("Quantity updates", "تحديثات الكميات") }]}
       />
 
       <section className="mb-6">
         <div className="mb-3 flex items-center justify-between gap-3"><h2 className="text-lg font-semibold text-slate-950">{tr("Waiting for you", "بانتظارك")}</h2><StatusBadge status={pending.length ? "pending" : "complete"} label={`${pending.length}`} /></div>
         {!pending.length ? (
-          <EmptyState title={tr("No power-off updates pending", "لا توجد تحديثات معلقة بسبب الكهرباء")} body={tr("Every machine-system quantity update is complete.", "تم استكمال جميع تحديثات كميات أنظمة الأجهزة.")} />
+          <EmptyState title={tr("No pending quantity reviews", "لا توجد مراجعات كميات معلقة")} body={tr("No unresolved quantity confirmations in this loaded list.", "لا توجد تأكيدات كميات معلقة في القائمة المعروضة.")} />
         ) : (
           <div className="space-y-4">
             {pending.map((record) => {
@@ -103,6 +103,7 @@ export default async function MachineQuantityUpdatesPage() {
           <div className="space-y-3">
             {evidence.slice(0, 30).map((record) => {
               const machine = relationRecord(record.machine);
+              const readback = Array.isArray(record.quantity_rows) ? (record.quantity_rows[0] as {finalMachineReadback?:{verifiedAt:string;selections:Array<{slotCode:string;vmsProductId:string|null;currentQty:number;priceLyd:number|null}>}}|undefined)?.finalMachineReadback : undefined;
               const files = Array.isArray(record.evidence_files) ? record.evidence_files as MachineQuantityEvidenceFile[] : [];
               return (
                 <article key={record.id} className="rounded-xl border border-slate-200 bg-white p-4">
@@ -110,6 +111,7 @@ export default async function MachineQuantityUpdatesPage() {
                     <div><div className="font-semibold text-slate-950">{formatMachineDisplayName(machine, { includeArea: true })}</div><div className="mt-1 text-xs text-slate-500">{record.submitted_at ? new Date(record.submitted_at).toLocaleString(locale === "ar" ? "ar-LY" : "en-US") : "-"}</div></div>
                     <div className="flex flex-wrap gap-2"><StatusBadge status={record.verification_status} label={record.verification_status === "owner_completed" ? tr("Owner completed", "أكملها المالك") : record.verification_status==="xy_api_verified"?tr("Verified by XY","تم التحقق عبر XY"):tr("Operator screenshot", "صورة المشغّل")} /><Link href={`/routes/${record.route_id}`} className="btn-secondary">{tr("Open route", "فتح الجولة")}</Link></div>
                   </div>
+                  {readback?.selections?.length ? <details className="mt-3 rounded-lg border p-3"><summary className="cursor-pointer font-semibold text-sm">{tr("Verified machine readback","قراءة الماكينة المؤكدة")} · {readback.selections.length} {tr("selections","خانة")}</summary><div className="mt-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">{readback.selections.map(slot=><div key={slot.slotCode} className="rounded border p-2"><bdi>{slot.slotCode}</bdi> · <bdi>{slot.currentQty}</bdi> · <bdi>{slot.priceLyd??"—"} LYD</bdi></div>)}</div></details>:null}
                   <div className="mt-3 flex flex-wrap gap-2">
                     {files.map((file, index) => {
                       const href = evidenceUrl(file);
