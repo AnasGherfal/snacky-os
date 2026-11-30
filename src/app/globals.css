@@ -133,3 +133,9 @@ a.bg-slate-800 {
 .proof-image-scroll { flex:1 1 auto; min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain; padding:.5rem; background:#eef2f0; }
 .proof-image-fit { display:block; margin:auto; width:auto; height:auto; max-width:100%; max-height:calc(100dvh - 13rem - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)); object-fit:contain; }
 .proof-image-original { display:block; max-width:none; max-height:none; width:auto; height:auto; }
+
+/* Route planning's confirmation bar must sit above role navigation on phones. */
+@media (max-width: 639px) {
+  .route-builder-footer { padding-bottom: calc(.75rem + env(safe-area-inset-bottom,0px)); }
+  .workspace-content[data-mobile-nav='true'] .route-builder-footer { bottom: calc(4.5rem + env(safe-area-inset-bottom,0px)); padding-bottom: .75rem; }
+}
