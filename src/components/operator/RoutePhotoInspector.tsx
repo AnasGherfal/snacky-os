@@ -27,6 +27,7 @@ export function RoutePhotoInspector({routeId,stopId,proofReady,proofRevision,dis
  const actionable=unresolved.filter(row=>isPhotoCorrectionCandidate(row)&&!audit?.corrections[row.slotCode]&&!audit?.deferred);
  const actionableCodes=new Set(actionable.map(row=>row.slotCode));
  const manualReview=unresolved.filter(row=>!actionableCodes.has(row.slotCode));
+ const uncertainWrites=manualReview.filter(row=>["unverified","submitted","rejected"].includes(audit?.corrections[row.slotCode]??""));
  const reviewed=inspection?.results.filter(row=>row.status==="match"||audit?.corrections[row.slotCode]==="verified")??[];
  const working=busy||activeCorrection!==null||(proofReady&&!status&&!error);
  const blocking=working||Boolean(proofReady&&inspection&&unresolved.length>0&&!audit?.deferred);
@@ -144,6 +145,10 @@ export function RoutePhotoInspector({routeId,stopId,proofReady,proofRevision,dis
     <h3 className="font-semibold text-slate-900">{tr("Product corrections","تصحيحات المنتجات")} · <bdi>{actionable.length}</bdi></h3>
     <p className="text-xs leading-5 text-slate-600">{tr("Check each lane before approving. The photo cannot confirm the entire physical stock count.","راجع كل خانة قبل الاعتماد. لا تؤكد الصورة كامل الكمية الفعلية.")}</p>
     {actionable.map(renderSelection)}
+   </div>:null}
+   {uncertainWrites.length>0?<div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-950">
+    <p className="font-semibold">{tr("XY correction not verified","تصحيح XY غير مؤكد")} · <bdi>{uncertainWrites.map(row=>row.slotCode).join(", ")}</bdi></p>
+    <p className="mt-1 leading-5">{tr("Do not repeat these commands. Keep affected lanes disabled until the machine is checked and management is notified.","لا تكرر هذه الأوامر. أبقِ الخانات المعنية معطلة إلى حين فحص الماكينة وإبلاغ الإدارة.")}</p>
    </div>:null}
    {manualReview.length>0?<details className="workspace-disclosure border-amber-200">
     <summary><span className="min-w-0"><span className="block font-semibold text-amber-950">{tr("Manual review needed","تحتاج فحصاً يدوياً")} · <bdi>{manualReview.length}</bdi></span><span className="mt-1 block text-xs text-slate-600">{tr("Unidentified, uncertain or unverified selections","خانات غير معروفة أو غير مؤكدة")}</span></span></summary>
