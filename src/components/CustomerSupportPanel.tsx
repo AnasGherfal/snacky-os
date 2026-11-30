@@ -40,11 +40,10 @@ export function CustomerSupportPanel({data,ar}:{data:any;ar:boolean}){
    <div>
     <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr('CUSTOMER SUPPORT','خدمة العملاء')}</p>
     <h2 id="customer-support-heading" className="mt-1 text-xl font-semibold">{tr('Support queue','قائمة دعم العملاء')}</h2>
-    <p className="mt-1 text-sm text-slate-600">{tr('WhatsApp and calls stay fast; cases, operator work, approvals and outcomes stay in Snacky OS.','يبقى واتساب والاتصال للتواصل السريع، وتبقى الحالات وإجراءات المشغّل والموافقات والنتائج داخل نظام سناكي.')}</p>
+    <p className="mt-1 text-sm text-slate-600">{tr('Cases assigned directly to you. The complete permitted queue is in Customer Issues.','هذه البلاغات المسندة إليك مباشرة. القائمة الكاملة المسموح بها في بلاغات العملاء.')}</p>
    </div>
    <div className="flex flex-wrap gap-2">
-    <Link className="btn-primary" href="/issues/new">+ {tr('Quick issue','بلاغ عميل سريع')}</Link>
-    <Link className="btn-secondary" href="/issues?scope=mine">{tr('My cases','بلاغاتي')}</Link>
+    <Link className="btn-secondary" href="/issues">{tr('Open customer cases','فتح بلاغات العملاء')}</Link>
    </div>
   </div>
   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-7">
