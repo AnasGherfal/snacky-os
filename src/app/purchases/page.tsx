@@ -107,8 +107,8 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Pr
   return (
     <div dir={locale === "ar" ? "rtl" : "ltr"} className="min-w-0">
       <PageHeader
-        title={tr("Supplier purchases", "مشتريات الموردين")}
-        subtitle={tr("Review receipts, received stock and supplier payment balances. Use Mark paid to record a payment directly.", "راجع الفواتير والمخزون المستلم وأرصدة الموردين، وسجّل الدفعات مباشرة من القائمة.")}
+        title={tr("Supplier Stock Purchases", "مشتريات الموردين")}
+        subtitle={tr("Review receipts, stock and supplier balances. Use Mark paid to record a payment directly. Operator personal items are recorded separately in Operator Money.", "راجع الفواتير والمخزون وأرصدة الموردين وسجّل الدفعات مباشرة. مشتريات المشغّلين الشخصية مسجلة بشكل منفصل في حسابات المشغّلين.")}
         breadcrumbs={[
           { label: tr("Stock & Purchasing", "المخزون والمشتريات"), href: "/purchases" },
           { label: tr("Supplier purchases", "مشتريات الموردين") },
