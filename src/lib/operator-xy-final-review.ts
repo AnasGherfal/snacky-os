@@ -4,7 +4,12 @@ export type FinalXySelection = {slotCode:string;vmsProductId:string|null;current
 export type FinalXyReviewDecision = {kind:"readback";selections:FinalXySelection[]} | {kind:"exception";reason:string};
 const clean=(v:unknown)=>String(v??"").trim();
 function integer(v:unknown):v is number{return typeof v==="number"&&Number.isSafeInteger(v)&&v>=0;}
-export function normalizeFinalXySelections(input:unknown){
+/** XY can report unused motor channels as unassigned 255/255 stock.
+ * Exclude only that sentinel on an unconfigured channel, never an expected
+ * physical selection or an ordinary positive quantity with missing identity.
+ * Without a known machine layout, fail closed rather than guessing. */
+export function normalizeFinalXySelections(input:unknown, expectedCodes?:readonly string[]){
+ const expected=new Set((expectedCodes??[]).map(code=>clean(code).padStart(3,"0")));
  const problems:string[]=[];const rows:FinalXySelection[]=[];const seen=new Set<string>();
  if(!Array.isArray(input)||!input.length||input.length>120)return {rows,problems:["No reliable machine selections received."]};
  for(const value of input){
@@ -14,6 +19,7 @@ export function normalizeFinalXySelections(input:unknown){
   const slotCode=code.padStart(3,"0");if(seen.has(slotCode)){problems.push("Duplicate selection "+slotCode);continue;}seen.add(slotCode);
   const raw=clean(row.vmsProductId),vmsProductId=raw&&!["0","0000","null","undefined"].includes(raw.toLowerCase())?raw:null;
   const qty=row.currentQty,capacity=row.capacity,price=row.priceLyd;
+  if(expected.size>0&&!expected.has(slotCode)&&vmsProductId===null&&qty===255&&capacity===255)continue;
   if(!integer(qty)||!integer(capacity)||capacity<=0||qty>capacity){problems.push("Unreliable quantity or capacity: "+slotCode);continue;}
   if(vmsProductId===null&&qty!==0){problems.push("Stock without product identity: "+slotCode);continue;}
   if(vmsProductId!==null&&(typeof price!=="number"||!Number.isFinite(price)||price<=0)){problems.push("Unreliable selling price: "+slotCode);continue;}
@@ -22,7 +28,7 @@ export function normalizeFinalXySelections(input:unknown){
  return {rows:rows.sort((a,b)=>a.slotCode.localeCompare(b.slotCode)),problems};
 }
 export function compareFinalXyReadback(review:unknown,live:unknown,expectedCodes:readonly string[]=[]){
- const a=normalizeFinalXySelections(review),b=normalizeFinalXySelections(live);
+ const a=normalizeFinalXySelections(review),b=normalizeFinalXySelections(live,expectedCodes);
  const problems=[...a.problems,...b.problems];const liveByCode=new Map(b.rows.map(row=>[row.slotCode,row]));const reviewedByCode=new Map(a.rows.map(row=>[row.slotCode,row]));
  for(const code of expectedCodes){if(!liveByCode.has(code.padStart(3,"0")))problems.push("Missing configured selection "+code);}
  for(const row of a.rows){
