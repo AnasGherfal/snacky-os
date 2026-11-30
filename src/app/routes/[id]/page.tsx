@@ -1,3 +1,4 @@
+import {WorkspaceDisclosure} from "@/components/ui";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DataTable, EmptyState, ErrorState, PageHeader, SecondaryButton, SectionCard, StatusBadge } from "@/components/ui";
 import {
@@ -682,17 +683,9 @@ export default async function RouteDetailPage({ params, searchParams }: { params
         <PageHeader
           title={tr(locale, "Route details", "تفاصيل الجولة")}
           subtitle={tr(locale, `Route for ${routeRow.route_date}`, `جولة بتاريخ ${routeRow.route_date}`)}
-          breadcrumbs={[{ label: tr(locale, "Operations", "العمليات"), href: "/routes" }, { label: tr(locale, "Routes", "الجولات"), href: "/routes" }, { label: routeRow.route_date }]}
+          breadcrumbs={[{ label: tr(locale, "Routes", "الجولات"), href: "/routes" }, { label: routeRow.route_date }]}
           action={
             <div className="flex flex-wrap gap-2">
-              <SecondaryButton href="/routes">{tr(locale, "Back to routes", "العودة إلى الجولات")}</SecondaryButton>
-              {isOwnerAdminRole(profile) ? <SecondaryButton href={"/reports/route-distances?route=" + id}>{tr(locale, "Route KM", "مسافة الجولة")}</SecondaryButton> : null}
-              {isOwnerAdminRole(profile) && routeRow.status === "completed" ? <SecondaryButton href={`/finance/transactions/new?route=${id}`}>{tr(locale, "Record route expense", "تسجيل مصروف للجولة")}</SecondaryButton> : null}
-              {canReviewRouteInventory ? (
-                <SecondaryButton href={`/routes/inventory-review?route=${id}`}>
-                  {tr(locale, "Inventory review", "مراجعة المخزون")}{openRouteDiscrepancyCount ? ` (${openRouteDiscrepancyCount})` : ""}
-                </SecondaryButton>
-              ) : null}
               {canEditRouteItems ? (
                 <Link href={`/routes/${id}/edit`} className="btn-secondary">
                   {productsPendingAtStorage ? tr(locale, "Prepare products at storage", "تجهيز المنتجات في المخزن") : tr(locale, "Edit route items", "تعديل عناصر الجولة")}
@@ -707,6 +700,21 @@ export default async function RouteDetailPage({ params, searchParams }: { params
                 <Link href={`/operator/routes/${id}/pick-list?start=1`} className="btn-primary">
                   {routeRow.operator_id ? tr(locale, "Start Route", "بدء الجولة") : tr(locale, "Claim & Start", "استلام وبدء")}
                 </Link>
+              ) : null}
+              {canCountAndFinishRoute ? (
+                <Link href={`/operator/routes/${id}/leftovers`} className="btn-secondary">
+                  {tr(locale, "Count & finish route", "عدّ وإنهاء الجولة")}
+                </Link>
+              ) : null}              <details className="relative">
+                <summary className="btn-secondary cursor-pointer list-none [&::-webkit-details-marker]:hidden">{tr(locale,"More actions","إجراءات أخرى")} <span aria-hidden="true" className="ms-2">⌄</span></summary>
+                <div className="mt-2 flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-sm sm:absolute sm:end-0 sm:z-20 sm:w-64">
+                  <SecondaryButton href="/routes">{tr(locale,"Back to routes","العودة إلى الجولات")}</SecondaryButton>
+              {isOwnerAdminRole(profile) ? <SecondaryButton href={"/reports/route-distances?route=" + id}>{tr(locale, "Route KM", "مسافة الجولة")}</SecondaryButton> : null}
+              {isOwnerAdminRole(profile) && routeRow.status === "completed" ? <SecondaryButton href={`/finance/transactions/new?route=${id}`}>{tr(locale, "Record route expense", "تسجيل مصروف للجولة")}</SecondaryButton> : null}
+              {canReviewRouteInventory ? (
+                <SecondaryButton href={`/routes/inventory-review?route=${id}`}>
+                  {tr(locale, "Inventory review", "مراجعة المخزون")}{openRouteDiscrepancyCount ? ` (${openRouteDiscrepancyCount})` : ""}
+                </SecondaryButton>
               ) : null}
               {isAvailableRouteStatus(routeRow.status) ? (
                 <ConfirmDialog
@@ -725,11 +733,8 @@ export default async function RouteDetailPage({ params, searchParams }: { params
                   {tr(locale, "Count & cancel route", "عدّ وإلغاء الجولة")}
                 </Link>
               ) : null}
-              {canCountAndFinishRoute ? (
-                <Link href={`/operator/routes/${id}/leftovers`} className="btn-secondary">
-                  {tr(locale, "Count & finish route", "عدّ وإنهاء الجولة")}
-                </Link>
-              ) : null}
+                </div>
+              </details>
             </div>
           }
         />
@@ -855,6 +860,24 @@ export default async function RouteDetailPage({ params, searchParams }: { params
           </SectionCard>
         </div>
 
+        <section className="surface-card p-4">
+          <h2 className="text-lg font-semibold">{tr(locale, "Route stops", "مواقع الجولة")}</h2>
+          {!routeStops.length ? (
+            <EmptyState title={tr(locale, "No stops added yet", "لم تتم إضافة مواقع بعد")} body={tr(locale, "This route was created successfully, but it does not have machine stops yet.", "تم إنشاء هذه الجولة بنجاح، لكنها لا تحتوي بعد على مواقع أجهزة.")} />
+          ) : (
+            <DataTable headers={[tr(locale, "Order", "الترتيب"), tr(locale, "Machine", "الجهاز"), tr(locale, "Code", "الرمز"), tr(locale, "Stop status", "حالة الموقع")]}>
+              {routeStops.map((stop: any) => (
+                <tr key={stop.id}>
+                  <td>{stop.stop_order}</td>
+                  <td><Link href={`/machines/${stop.machine_id}`} className="link-secondary">{formatMachineDisplayName(machineById.get(stop.machine_id) ?? null, { includeArea: true })}</Link></td>
+                  <td>{machineById.get(stop.machine_id)?.machine_code ?? "-"}</td>
+                  <td><StatusBadge status={stop.status} label={routeStepLabel(locale, stop.status)} /></td>
+                </tr>
+              ))}
+            </DataTable>
+          )}
+        </section>
+
         <RouteCashPanel routeId={id} routeStatus={String(routeRow.status)} />
 
         <section className="surface-card p-4">
@@ -883,23 +906,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
           </div>
         </section>
 
-        <section className="surface-card p-4">
-          <h2 className="text-lg font-semibold">{tr(locale, "Route stops", "مواقع الجولة")}</h2>
-          {!routeStops.length ? (
-            <EmptyState title={tr(locale, "No stops added yet", "لم تتم إضافة مواقع بعد")} body={tr(locale, "This route was created successfully, but it does not have machine stops yet.", "تم إنشاء هذه الجولة بنجاح، لكنها لا تحتوي بعد على مواقع أجهزة.")} />
-          ) : (
-            <DataTable headers={[tr(locale, "Order", "الترتيب"), tr(locale, "Machine", "الجهاز"), tr(locale, "Code", "الرمز"), tr(locale, "Stop status", "حالة الموقع")]}>
-              {routeStops.map((stop: any) => (
-                <tr key={stop.id}>
-                  <td>{stop.stop_order}</td>
-                  <td><Link href={`/machines/${stop.machine_id}`} className="link-secondary">{formatMachineDisplayName(machineById.get(stop.machine_id) ?? null, { includeArea: true })}</Link></td>
-                  <td>{machineById.get(stop.machine_id)?.machine_code ?? "-"}</td>
-                  <td><StatusBadge status={stop.status} label={routeStepLabel(locale, stop.status)} /></td>
-                </tr>
-              ))}
-            </DataTable>
-          )}
-        </section>
+
 
 
         {isCompletedRouteStatus(routeRow.status) ? (
@@ -1050,6 +1057,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
         </section>
 
         {xyFinalQtyRows.length ? (
+          <WorkspaceDisclosure title={tr(locale,"Selection sync history","سجل مزامنة الخانات")} hint={tr(locale,`${xyFinalQtyRows.filter((row:any)=>row.status!=="verified").length} not verified`,`${xyFinalQtyRows.filter((row:any)=>row.status!=="verified").length} غير مؤكدة`)} open={xyFinalQtyRows.some((row:any)=>row.status!=="verified")}>
           <section className="surface-card border-emerald-200 p-4">
             <h2 className="text-lg font-semibold">{tr(locale, "Machine selection stock sync", "مزامنة كميات خانات الجهاز")}</h2>
             <p className="mt-1 text-sm text-slate-600">{tr(locale,
@@ -1083,9 +1091,11 @@ export default async function RouteDetailPage({ params, searchParams }: { params
               ))}
             </DataTable>
           </section>
+          </WorkspaceDisclosure>
         ) : null}
 
         {xyQueueRows.length ? (
+          <WorkspaceDisclosure title={tr(locale,"Pending XY changes","تغييرات XY المعلقة")} hint={tr(locale,`${xyQueueRows.filter((row:any)=>row.status!=="verified").length} require review`,`${xyQueueRows.filter((row:any)=>row.status!=="verified").length} للمراجعة`)} open={xyQueueRows.some((row:any)=>row.status!=="verified")}>
           <section className="surface-card border-amber-200 p-4">
             <h2 className="text-lg font-semibold">{tr(locale, "XY changes awaiting reconnect", "تغييرات XY التي تنتظر عودة الاتصال")}</h2>
             <p className="mt-1 text-sm text-slate-600">{tr(locale,
@@ -1113,8 +1123,10 @@ export default async function RouteDetailPage({ params, searchParams }: { params
               ))}
             </DataTable>
           </section>
+          </WorkspaceDisclosure>
         ) : null}
 
+        <WorkspaceDisclosure title={tr(locale,"Refill photo inspection audit","تدقيق صور التعبئة")} hint={photoInspectionEventsResult.error?tr(locale,"Audit unavailable","السجل غير متاح"):tr(locale,`${photoInspectionEvents.filter(event=>event.action==="xy_photo_inspection").length} saved inspections · open for outcomes`,`${photoInspectionEvents.filter(event=>event.action==="xy_photo_inspection").length} فحوصات محفوظة · عرض النتائج`)}>
         <section className="surface-card border-emerald-200 p-4">
           <h2 className="text-lg font-semibold">{tr(locale,"Refill photo inspection audit","تدقيق صور التعبئة")}</h2>
           <p className="mt-1 text-sm text-slate-600">{tr(locale,"Saved AI detections and operator-approved XY corrections. Possible matches are not physical verification. Earlier completed stops may have no AI record.","نتائج الذكاء الاصطناعي المحفوظة وتصحيحات XY المعتمدة من المشغّل. المطابقة المحتملة ليست تحققاً فعلياً. المواقع السابقة قد لا تحتوي على سجل للفحص.")}</p>
@@ -1150,6 +1162,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
             {photoInspectionEvents.length>=300?<p className="text-xs text-amber-800">{tr(locale,"Audit list reached its display limit; older events may not be shown.","بلغ السجل حد العرض؛ قد لا تظهر الأحداث الأقدم.")}</p>:null}
           </div>}
         </section>
+        </WorkspaceDisclosure>
 
         {smartRouteLaneRows.length ? (
           <section className="surface-card border-violet-200 p-4">
