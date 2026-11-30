@@ -9,6 +9,7 @@ import { formatInteger, formatLydOrDash, groupCount, latestObservedMonth, monthK
 import { safeSupabaseQuery } from "@/lib/safe-supabase-query";
 import { type VmsDashboardBatch } from "@/lib/vms-dashboard-source";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
+import { machineConnectionState, machineConnectionLabel } from "@/lib/machine-connection-state";
 
 export default async function MachinesDashboardPage() {
   await requireCurrentProfileForPath("/machines-dashboard");
@@ -78,7 +79,9 @@ export default async function MachinesDashboardPage() {
   const latestMonth = latestObservedMonth(sales);
   const completedRefills = refills.filter((row) => row.status === "completed" || row.completed_at);
   const historicalRefillCounts = groupCount(historicalRefills.filter((row) => row.machine_id), (row) => String(row.machine_id));
+  const now = new Date();
   const machineMetrics = machines.map((machine) => {
+    const connection = machineConnectionState(machine, now);
     const machineSales = sales.filter((row) => row.machine_id === machine.id);
     const latestMonthSales = latestMonth ? machineSales.filter((row) => monthKey(row.period_end) === latestMonth) : [];
     const revenue = machineSales.reduce((sum, row) => sum + salesAmount(row), 0);
@@ -105,9 +108,9 @@ export default async function MachinesDashboardPage() {
       openIssueCount: openIssues.get(String(machine.id)) ?? 0,
       cashVariance: cashVariance.get(String(machine.id)) ?? 0,
       profitAfterRent,
-      xyConnected:Boolean(machine.vms_machine_id),
-      xyOnline:String(machine.vms_online_status??"")==="1",
-      xyLastContact:machine.last_vms_status_at??machine.vms_last_synced_at??null,
+      xyState:connection.state,
+      xyBadge:machineConnectionLabel(connection.state,false),
+      xyLastContact:connection.reportedAt,
     };
   });
 
@@ -153,12 +156,15 @@ export default async function MachinesDashboardPage() {
           {!sales.length ? <EmptyState title="No machine sales yet" body="VMS sales snapshots are required for sales, NSM, and profit metrics." /> : null}
 
           <KpiSection title="XY machine health">
+            <p className="mb-3 text-sm text-slate-600">Status reports older than 30 minutes are outdated, not evidence that a machine is offline.</p>
+            {machinesResult.error?<p role="status" className="text-sm text-amber-900">Machine status data unavailable.</p>:null}
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {[
-                ["XY linked",machineMetrics.filter(row=>row.xyConnected).length],
-                ["XY online",machineMetrics.filter(row=>row.xyConnected&&row.xyOnline).length],
-                ["XY offline",machineMetrics.filter(row=>row.xyConnected&&!row.xyOnline).length],
-                ["No XY link",machineMetrics.filter(row=>!row.xyConnected).length],
+                ["XY linked",machineMetrics.filter(row=>row.xyState!=="unlinked").length],
+                ["XY online (reported)",machineMetrics.filter(row=>row.xyState==="online").length],
+                ["XY offline (reported)",machineMetrics.filter(row=>row.xyState==="offline").length],
+                ["XY report outdated / unknown",machineMetrics.filter(row=>["stale","unknown","never_reported"].includes(row.xyState)).length],
+                ["No XY link",machineMetrics.filter(row=>row.xyState==="unlinked").length],
               ].filter(([,value])=>Number(value)>0).map(([label,value])=><div key={String(label)} className="rounded-xl border border-slate-200 bg-white p-3"><div className="text-xs text-slate-500">{label}</div><strong className="mt-1 block text-2xl">{Number(value)}</strong></div>)}
             </div>
           </KpiSection>
@@ -198,7 +204,7 @@ export default async function MachinesDashboardPage() {
               {machineMetrics.map((row) => (
                 <tr key={row.id}>
                   <td><div className="font-medium text-slate-900">{row.name}</div><div className="text-xs text-slate-500">{row.code}</div></td>
-                  <td><StatusBadge status={row.status} /></td><td>{row.xyConnected?<div><StatusBadge status={row.xyOnline?"active":"offline"} label={row.xyOnline?"Online":"Offline"}/><div className="mt-1 text-xs text-slate-500">{row.xyLastContact?new Date(row.xyLastContact).toLocaleString("en-US"):"Never synced"}</div></div>:<span className="text-slate-400">No XY</span>}</td><td>{row.location}</td><td>{lyd(row.revenue)}</td><td>{sales.length ? lyd(row.nsm) : "-"}</td><td>{row.targetNsm > 0 ? lyd(row.targetNsm) : "-"}</td><td>{formatInteger(row.refillCount)}</td><td>{formatInteger(row.stockoutCount)}</td><td>{formatInteger(row.issueCount)}</td><td>{lyd(row.cashVariance)}</td><td>{formatLydOrDash(row.profitAfterRent)}</td>
+                  <td><StatusBadge status={row.status} /></td><td><div><StatusBadge status={row.xyBadge.status} label={row.xyBadge.label}/><div className="mt-1 text-xs text-slate-500">{row.xyLastContact?new Date(row.xyLastContact).toLocaleString("en-GB",{timeZone:"Africa/Tripoli"}):"No status report"}</div></div></td><td>{row.location}</td><td>{lyd(row.revenue)}</td><td>{sales.length ? lyd(row.nsm) : "-"}</td><td>{row.targetNsm > 0 ? lyd(row.targetNsm) : "-"}</td><td>{formatInteger(row.refillCount)}</td><td>{formatInteger(row.stockoutCount)}</td><td>{formatInteger(row.issueCount)}</td><td>{lyd(row.cashVariance)}</td><td>{formatLydOrDash(row.profitAfterRent)}</td>
                 </tr>
               ))}
             </DataTable>
