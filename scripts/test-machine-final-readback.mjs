@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {compareFinalXyReadback,normalizeFinalXySelections,findFilledProductShortfalls} from "../src/lib/operator-xy-final-review.ts";
+import {compareFinalXyReadback,normalizeFinalXySelections,prepareFinalXyReadback,findFilledProductShortfalls} from "../src/lib/operator-xy-final-review.ts";
 import {getStopCompletionReadiness} from "../src/lib/operator-stop-readiness.ts";
 const lane=(slotCode, vmsProductId, currentQty, priceLyd=3, capacity=20)=>({slotCode,vmsProductId,currentQty,priceLyd,capacity});
 test("machine-edited final 16 is not treated as adding 16 or writing old plan",()=>{
@@ -59,14 +59,14 @@ const scope={params:Promise.resolve({id:routeId,stopId})};
 const current=[lane("021","water",16,3,20)];
 const filledItems=[{productId,quantity:13,slotQuantities:[{machineSlotId:slotId,slotCode:"021",quantity:13}]}];
 const source=fs.readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/quantity-confirmation/route.ts","utf8");
-function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=false,xyFails=false,pending=false,expected=["021"],mapping=true,photoState=null}={}){
+function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=false,xyFails=false,pending=false,expected=["021"],hidden=[],mapping=true,photoState=null}={}){
  const saved=[],reads=[],calls=[];
  const data={
   routes:{id:routeId,operator_id:"operator",status:"in_progress"},
   route_stops:{id:stopId,route_id:mismatch?"wrong-route":routeId,machine_id:machineId,status:stopStatus,machine:{vms_machine_id:"vendor-machine"}},
   route_stop_items:[{product_id:productId,machine_slot_id:slotId,slot_code:"021",planned_quantity:13,slot_allocations:[{machine_slot_id:slotId,slot_code:"021",current_qty:3,final_take_qty:13}],product:{name:"Water"}}],
   machine_slots:[{id:slotId,product_id:productId,slot_code:"021"}],
-  xy_hidden_machine_selections:[],
+  xy_hidden_machine_selections:hidden.map(slot_code=>({slot_code})),
   latest_vms_stock_by_slot:expected.map(slot_code=>({slot_code})),
   xy_stop_quantity_syncs:pending?[{id:"pending"}]:[],
   xy_pending_slot_changes:[],
@@ -129,4 +129,37 @@ test("actual endpoint ignores unconfigured sentinel but rejects malformed expect
  const expected=harness({live:[...current,phantom],expected:["021","022"]});
  assert.equal((await expected.POST(request(reviewedPayload),scope)).status,409);
  assert.equal(expected.saved.length,0);
+});
+
+test("HTMall owner-confirmed absent channels do not block final review regardless of unassigned stock values",()=>{
+ const real=["001","003","005","007","009","021","024","025","027","028","029","030"].map(code=>lane(code,"water",3,3,16));
+ const absent=["002","004","006","008","010"];
+ const unassigned=absent.map((code,i)=>lane(code,i%2?"0000":null, i+1,null,16));
+ const prepared=prepareFinalXyReadback([...real,...unassigned],real.map(row=>row.slotCode),absent);
+ assert.deepEqual(prepared.problems,[]);
+ assert.deepEqual(prepared.ignoredCodes,absent);
+ assert.deepEqual(prepared.rows,real);
+ assert.equal(compareFinalXyReadback(real,prepared.rows,prepared.expectedCodes).verified,true);
+ // These same numbers on a different machine must remain real selections.
+ assert.equal(prepareFinalXyReadback([...real,...unassigned],real.map(row=>row.slotCode),[]).problems.length,5);
+ assert.ok(prepareFinalXyReadback([...real,lane("002","chips",3,3,16)],real.map(row=>row.slotCode),absent).problems.some(p=>p.includes("Previously absent selection now assigned")));
+ assert.ok(prepareFinalXyReadback([...real,lane("022",null,3,null,16)],real.map(row=>row.slotCode),absent).problems.length);
+ assert.ok(prepareFinalXyReadback(real,[...real.map(row=>row.slotCode),"023"],absent).problems.length);
+});
+test("server completion respects machine-specific exclusions without suppressing newly assigned product",async()=>{
+ const absent=["002","004","006","008","010"];
+ const placeholders=absent.map(code=>lane(code,null,2,null,16));
+ const good=harness({live:[...current,...placeholders],hidden:absent});
+ assert.equal((await good.POST(request(reviewedPayload),scope)).status,200);
+ const conflict=harness({live:[...current,lane("002","water",3)],hidden:absent});
+ assert.equal((await conflict.POST(request(reviewedPayload),scope)).status,409);
+ assert.equal(conflict.saved.length,0);
+});
+test("final review UI consumes the same server scope as completion instead of stale phone selections",()=>{
+ const api=fs.readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/xy-live-layout/route.ts","utf8");
+ const ui=fs.readFileSync("src/components/operator/FinalMachineReview.tsx","utf8");
+ assert.match(api,/finalReview: prepareFinalXyReadback\(slots/);
+ assert.match(source,/prepareFinalXyReadback\(layout/);
+ assert.match(ui,/payload\.finalReview/);
+ assert.doesNotMatch(ui,/normalizeFinalXySelections\(payload\.slots/);
 });
