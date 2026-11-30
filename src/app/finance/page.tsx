@@ -479,25 +479,25 @@ export default async function FinancePage({
       <p className="mb-3 text-xs text-slate-600">{tr("All posted activity since the reconciliation cutoff, independent of the selected reporting period.","جميع المعاملات المسجلة بعد تاريخ التسوية، بغض النظر عن فترة التقرير المحددة.")}</p>
       <section className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
-          label="Owner / Anas LYD"
+          label={tr("Owner / Anas LYD","حساب المالك — د.ل")}
           value={accountReadIncomplete ? "—" : formatFinanceMoney(balances.owner_lyd, "LYD")}
           note="Owner account. Not business profit."
           tone={balances.owner_lyd < 0 ? "negative" : "strong"}
         />
         <StatCard
-          label="Owner / Anas USD"
+          label={tr("Owner / Anas USD","حساب المالك — دولار")}
           value={accountReadIncomplete ? "—" : formatFinanceMoney(balances.owner_usd, "USD")}
           note="Owner account. Not business profit."
           tone={balances.owner_usd < 0 ? "negative" : "strong"}
         />
         <StatCard
-          label="Snacky LYD"
+          label={tr("Snacky LYD","حساب سناكي — د.ل")}
           value={accountReadIncomplete ? "—" : formatFinanceMoney(balances.snacky_lyd, "LYD")}
           note="Business LYD only"
           tone={balances.snacky_lyd < 0 ? "negative" : "strong"}
         />
         <StatCard
-          label="Snacky USD"
+          label={tr("Snacky USD","حساب سناكي — دولار")}
           value={accountReadIncomplete ? "—" : formatFinanceMoney(balances.snacky_usd, "USD")}
           note="Business USD only"
           tone={balances.snacky_usd < 0 ? "negative" : "strong"}
@@ -551,7 +551,7 @@ export default async function FinancePage({
         </section>
       ) : null}
 
-      {exchangeRate > 0 ? (
+      {!accountReadIncomplete && exchangeRate > 0 ? (
         <WorkspaceDisclosure title="Exchange rate" hint={`1 USD = ${exchangeRate} LYD`}>
           <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             Exchange rate note
@@ -566,49 +566,49 @@ export default async function FinancePage({
       <h2 className="mb-3 text-lg font-semibold text-slate-950">{tr("Performance for selected period","أداء الفترة المحددة")}</h2>
       <section className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
-          label={`LYD In ${periodRange.suffix}`}
+          label={tr(`LYD In ${periodRange.suffix}`,"داخل — د.ل")}
           value={accountReadIncomplete ? "—" : formatFinanceMoney(periodMoneyInLyd, "LYD")}
           note="Active LYD inflows only"
           tone="positive"
         />
         <StatCard
-          label={`LYD Out ${periodRange.suffix}`}
+          label={tr(`LYD Out ${periodRange.suffix}`,"خارج — د.ل")}
           value={accountReadIncomplete ? "—" : formatFinanceMoney(periodMoneyOutLyd, "LYD")}
           note="Active LYD outflows only"
           tone="negative"
         />
         <StatCard
-          label={`LYD Net ${periodRange.suffix}`}
+          label={tr(`LYD Net ${periodRange.suffix}`,"صافي — د.ل")}
           value={accountReadIncomplete ? "—" : formatFinanceMoney(periodNetLyd, "LYD")}
           note="LYD money in minus LYD money out"
           tone={periodNetLyd < 0 ? "negative" : "positive"}
         />
         <StatCard
-          label={`LYD Profit ${periodRange.suffix}`}
+          label={tr(`LYD Profit ${periodRange.suffix}`,"ربح تشغيلي — د.ل")}
           value={accountReadIncomplete ? "—" : formatFinanceMoney(periodProfitLyd, "LYD")}
           note="Operating profit: tagged salaries counted in their work month; cash stays on payment date. Owner transactions excluded."
           tone={periodProfitLyd < 0 ? "negative" : "positive"}
         />
         <StatCard
-          label={`USD In ${periodRange.suffix}`}
+          label={tr(`USD In ${periodRange.suffix}`,"داخل — دولار")}
           value={accountReadIncomplete ? "—" : formatFinanceMoney(periodMoneyInUsd, "USD")}
           note="Active USD inflows only"
           tone="positive"
         />
         <StatCard
-          label={`USD Out ${periodRange.suffix}`}
+          label={tr(`USD Out ${periodRange.suffix}`,"خارج — دولار")}
           value={accountReadIncomplete ? "—" : formatFinanceMoney(periodMoneyOutUsd, "USD")}
           note="Active USD outflows only"
           tone="negative"
         />
         <StatCard
-          label={`USD Net ${periodRange.suffix}`}
+          label={tr(`USD Net ${periodRange.suffix}`,"صافي — دولار")}
           value={accountReadIncomplete ? "—" : formatFinanceMoney(periodNetUsd, "USD")}
           note="USD money in minus USD money out"
           tone={periodNetUsd < 0 ? "negative" : "positive"}
         />
         <StatCard
-          label={`USD Profit ${periodRange.suffix}`}
+          label={tr(`USD Profit ${periodRange.suffix}`,"ربح تشغيلي — دولار")}
           value={accountReadIncomplete ? "—" : formatFinanceMoney(periodProfitUsd, "USD")}
           note="Operating profit: tagged salaries counted in their work month; cash stays on payment date. Owner transactions excluded."
           tone={periodProfitUsd < 0 ? "negative" : "positive"}
@@ -637,7 +637,7 @@ export default async function FinancePage({
             Only active ledger rows after that date affect running balances.
           </p>
         </div>
-        <form
+        {accountReadIncomplete ? <p role="status" className="mt-3 text-sm text-rose-900">{tr("Settings cannot be edited until their source values have been loaded.","لا يمكن تعديل الإعدادات حتى يتم تحميل قيمها الأصلية.")}</p> : <form
           action={updateFinanceSettings}
           className="mt-4 grid gap-4 md:grid-cols-3 xl:grid-cols-6 md:items-end"
         >
@@ -721,7 +721,7 @@ export default async function FinancePage({
           </FormField>
           <input type="hidden" name="default_currency" value={currency} />
           <button className="btn-primary">Save settings</button>
-        </form>
+        </form>}
       </WorkspaceDisclosure>
 
       <section className="mb-6 grid gap-4 md:grid-cols-3">
