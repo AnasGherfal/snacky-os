@@ -43,7 +43,7 @@ async function downloadThumbnail(url:string,signal:AbortSignal):Promise<LoadedIm
 
 async function contactSheet(rows:readonly Reference[]):Promise<string>{
  const height=Math.ceil(rows.length/COLUMNS)*(HEIGHT+LABEL_HEIGHT);
- const layers:sharp.OverlayOptions[]=[];
+ const layers:Array<{input:Buffer;left:number;top:number}>=[];
  for(const [i,row] of rows.entries()){
   const left=(i%COLUMNS)*WIDTH,top=Math.floor(i/COLUMNS)*(HEIGHT+LABEL_HEIGHT);
   layers.push({input:row.thumbnail,left,top});
