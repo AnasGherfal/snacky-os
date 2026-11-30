@@ -1,3 +1,4 @@
+import { WorkspaceDisclosure } from "@/components/ui";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -589,7 +590,7 @@ export default async function FinancePage({
       ) : null}
 
       {exchangeRate > 0 ? (
-        <section className="surface-card mb-6">
+        <WorkspaceDisclosure title="Exchange rate" hint={`1 USD = ${exchangeRate} LYD`}>
           <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             Exchange rate note
           </div>
@@ -597,7 +598,7 @@ export default async function FinancePage({
             USD conversion is available at 1 USD = {exchangeRate} LYD, but
             balances remain separated by account and currency.
           </div>
-        </section>
+        </WorkspaceDisclosure>
       ) : null}
 
       <section className="mb-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -666,11 +667,8 @@ export default async function FinancePage({
         </div>
       ) : null}
 
-      <section className="surface-card mb-6">
+      <WorkspaceDisclosure title="Finance Settings" hint="Opening balances, cutoff and exchange rate" open={Boolean(params.settingsError)}>
         <div className="flex flex-col gap-1 border-b border-slate-200 pb-4">
-          <h2 className="text-base font-semibold text-slate-900">
-            Finance Settings
-          </h2>
           <p className="text-sm text-slate-500">
             Opening balance is the reconciled account balance on {cutoffDate}.
             Only active ledger rows after that date affect running balances.
@@ -761,7 +759,7 @@ export default async function FinancePage({
           <input type="hidden" name="default_currency" value={currency} />
           <button className="btn-primary">Save settings</button>
         </form>
-      </section>
+      </WorkspaceDisclosure>
 
       <section className="mb-6 grid gap-4 md:grid-cols-3">
         <StatCard
