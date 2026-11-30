@@ -42,3 +42,27 @@ test("a confirmed pickup batch for one stop never locks later pending stops", ()
   assert.match(api, /pendingStopCount = stops\.filter/);
   assert.doesNotMatch(api, /confirmed = Boolean\(pickMovementsResult\.data\?\.length\)/);
 });
+
+
+test("presentation filtering does not narrow selected pickup scope, acknowledgement or quantities", () => {
+  const page = read("src/app/operator/routes/[id]/pick-list/page.tsx");
+  const helper = read("src/lib/route-pickup-checklist.ts");
+  assert.match(page, /filterPickupItemsForDisplay\(group\.items, pickupSearch, remainingOnly, checkedPickupItemSet\)/);
+  assert.match(page, /selectedGroups\.flatMap\(\(group\) => group\.items\.map/);
+  assert.match(page, /selectedPickupItemIds\.every\(\(id\) => checkedPickupItemSet\.has\(id\)\)/);
+  assert.match(page, /visibleItems\.map\(\(item\) =>/);
+  assert.match(page, /acknowledgedPickupLineIds: selectedPickupItemIds\.filter/);
+  assert.match(page, /const pickedItems = selectedGroups\.flatMap/);
+  assert.match(helper, /remainingOnly && checkedIds\.has\(item\.routeStopItemId\)/);
+  assert.doesNotMatch(helper, /\bcheckedIds\.(?:add|delete|clear)\(/);
+});
+test("route actions and machine list remain visible before history, stock and cash keep separate anchors", () => {
+  const page = read("src/app/operator/routes/[id]/page.tsx");
+  const position = text => page.indexOf(text);
+  assert.ok(position("<OperatorRouteNextActionCard") < position('id="route-machine-stops"'));
+  assert.ok(position('id="route-machine-stops"') < position('id="route-activity-record"'));
+  assert.ok(position('id="route-pickup-record"') < position('id="route-activity-record"'));
+  assert.ok(position('id="route-cash-record"') < position('id="route-activity-record"'));
+  assert.match(page, /<RouteCashPanel routeId=\{routeId\}/);
+  assert.match(page, /<RouteBagStockFlow routeId=\{routeId\}/);
+});
