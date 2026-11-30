@@ -51,7 +51,7 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Pr
   const supabase = await getAuthenticatedSupabaseServerClient();
 
   if (!supabase) {
-    return <ErrorState title="Purchases unavailable" body="Supabase is not configured, so Snacky OS cannot load purchases." />;
+    return <ErrorState title={tr("Purchases unavailable", "المشتريات غير متاحة")} body={tr("Snacky OS could not connect to the database.", "تعذر اتصال سناكي بقاعدة البيانات.")} />;
   }
 
   let purchaseQuery = supabase
@@ -70,7 +70,7 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Pr
 
   if (purchasesError) {
     console.error("[purchases] Failed to load purchases", purchasesError);
-    return <ErrorState title="Could not load purchases" body="Snacky OS could not load supplier purchase records from Supabase." action={<SecondaryButton href="/purchases">Retry</SecondaryButton>} />;
+    return <ErrorState title={tr("Could not load purchases", "تعذر تحميل المشتريات")} body={tr("Supplier purchase records could not be loaded.", "تعذر تحميل سجلات مشتريات الموردين.")} action={<SecondaryButton href={`/purchases${moduleQuery}`}>{tr("Retry", "إعادة المحاولة")}</SecondaryButton>} />;
   }
 
   const purchaseIds = (purchases ?? []).map((purchase: any) => String(purchase.id));
@@ -192,6 +192,7 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Pr
               const receiptTotal = purchase.manual_total_lyd === null || purchase.manual_total_lyd === undefined ? null : Number(purchase.manual_total_lyd);
               const displayTotal = receiptTotal ?? Number(purchase.total_amount ?? calculatedTotal);
               const difference = receiptTotal === null ? null : receiptTotal - calculatedTotal;
+              const receiptUrl = String(purchase.receipt_url ?? "").trim() || privateStorageObjectUrl(RECEIPT_IMAGE_BUCKET, purchase.receipt_storage_path);
               const payment = paymentByPurchase.get(String(purchase.id));
               const paymentStatus = paymentDataAvailable && payment ? payment.payment_status : "unknown";
 
