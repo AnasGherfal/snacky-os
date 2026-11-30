@@ -13,25 +13,29 @@ test('hourly XY scheduler refreshes machine status in the same invocation',()=>{
  assert.doesNotMatch(cron,/setInterval\s*\(|new\s+cron\b|\bschedule\s*\(/);
 });
 
-test('machine list shows XY online offline and last contact separately from Snacky status',()=>{
+test('machine list and detail use timestamp-aware XY health separately from operating status',()=>{
+ const connection=fs.readFileSync('src/lib/machine-connection-state.ts','utf8');
  assert.match(list,/XY status/);
- assert.match(list,/XY Online/);
- assert.match(list,/XY Offline/);
- assert.match(list,/last_vms_status_at/);
-});
-
-test('machine detail surfaces current XY connection health',()=>{
+ assert.match(list,/machineConnectionState\(m,now\)/);
+ assert.match(list,/machineConnectionLabel/);
+ assert.match(list,/StatusBadge status=\{m.status\}/);
  assert.match(detail,/XY connection/);
- assert.match(detail,/Machine is reporting online to XY/);
- assert.match(detail,/Machine is currently reported offline by XY/);
+ assert.match(detail,/machineConnectionState\(machine\)/);
  assert.match(detail,/vms_temperature_raw/);
+ assert.match(connection,/XY reported online/);
+ assert.match(connection,/XY reported offline/);
+ assert.match(connection,/last_vms_status_at/);
+ assert.match(connection,/XY status outdated/);
 });
 
-test('machine dashboard includes XY health while hiding zero health cards',()=>{
+test('machine dashboard shares connection health and never counts stale or missing reports as offline',()=>{
  assert.match(dashboard,/XY machine health/);
- assert.match(dashboard,/XY online/);
- assert.match(dashboard,/XY offline/);
+ assert.match(dashboard,/machineConnectionState\(machine, now\)/);
+ assert.match(dashboard,/row.xyState==="online"/);
+ assert.match(dashboard,/row.xyState==="offline"/);
+ assert.match(dashboard,/\["stale","unknown","never_reported"\]\.includes\(row.xyState\)/);
  assert.match(dashboard,/filter\(\(\[,value\]\)=>Number\(value\)>0\)/);
+ assert.doesNotMatch(dashboard,/last_vms_status_at\?\?machine.vms_last_synced_at/);
 });
 
 test('XY machine health uses merchant-scoped live machine list when detail API returns empty',()=>{
