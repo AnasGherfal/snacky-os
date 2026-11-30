@@ -125,3 +125,11 @@ a.bg-slate-800 {
  .workspace-disclosure-body { padding:.8rem; }
 }
 @media (prefers-reduced-motion: reduce) { .app-shell *, .app-shell *::before, .app-shell *::after { scroll-behavior:auto !important; } }
+
+/* Full-screen proof viewer uses the native modal top layer; no clipped shell overlay. */
+.proof-image-dialog { position:fixed; inset:0; margin:auto; width:calc(100% - 1.5rem); max-width:64rem; max-height:calc(100dvh - 1.5rem - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)); border:1px solid var(--snacky-border); border-radius:1rem; overflow:hidden; background:white; padding:0; }
+.proof-image-dialog[open] { display:flex; flex-direction:column; }
+.proof-image-dialog::backdrop { background:rgb(15 23 42 / .78); }
+.proof-image-scroll { flex:1 1 auto; min-height:0; min-width:0; overflow:auto; overscroll-behavior:contain; padding:.5rem; background:#eef2f0; }
+.proof-image-fit { display:block; margin:auto; width:auto; height:auto; max-width:100%; max-height:calc(100dvh - 13rem - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)); object-fit:contain; }
+.proof-image-original { display:block; max-width:none; max-height:none; width:auto; height:auto; }

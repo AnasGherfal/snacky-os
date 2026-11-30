@@ -32,3 +32,9 @@ test("UI shows warning rather than treating upload as image verification",()=>{
   assert.match(ui,/Proof saved/);
   assert.doesNotMatch(ui, /"Verified"<\/span>/);
 });
+
+test("proof viewer uses a labeled native modal with fit and original-size options",()=>{
+ const ui=fs.readFileSync("src/components/RouteCompletionImages.tsx","utf8");
+ const css=fs.readFileSync("src/app/globals.css","utf8");
+ assert.match(ui,/dialog\.showModal\(\)/);assert.match(ui,/aria-labelledby=\{titleId\}/);assert.match(ui,/onCancel=/);assert.match(ui,/Original size/);assert.match(ui,/Fit to screen/);assert.match(css,/\.proof-image-dialog\[open\]/);assert.match(css,/\.proof-image-scroll/);
+});
