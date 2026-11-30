@@ -4,6 +4,7 @@ import {canAccessOperatorRoute} from "@/lib/authz";
 import {buildOperatorRouteAccessContext} from "@/lib/operator-route-access";
 import {getSupabaseAdminClient,getSupabaseServerClient} from "@/lib/supabase-server";
 import {strictSameOrigin} from "@/lib/request-origin";
+import {isTerminalRouteStatus} from "@/lib/route-workflow";
 import {readXyMachineLayout} from "@/lib/xy-vms-control";
 import {resolvePhotoAiConnection,publicPhotoAiConnection,photoAiFailure} from "@/lib/photo-ai-connection";
 import {GALLERY_PHOTO_MAX_BYTES,GALLERY_PHOTO_MIME_TYPES} from "@/lib/xy-photo-gallery-test";
@@ -22,7 +23,7 @@ async function authorizedStop({params}:Params){
  const [{data:route,error:routeError},{data:stop,error:stopError}]=await Promise.all([client.from("routes").select("id,operator_id,status").eq("id",routeId).maybeSingle(),client.from("route_stops").select("id,route_id,machine_id,status").eq("id",stopId).maybeSingle()]);
  if(routeError||stopError||!route||!stop||stop.route_id!==routeId)return null;
  if(!canAccessOperatorRoute(await buildOperatorRouteAccessContext(client,profile),route.operator_id))return null;
- if(["completed","reviewed","skipped","cancelled","canceled"].includes(String(stop.status))||["completed","reviewed","cancelled","canceled"].includes(String(route.status)))return null;
+ if(["completed","reviewed","skipped","cancelled","canceled"].includes(String(stop.status))||isTerminalRouteStatus(route.status))return null;
  return {routeId,stopId,machineId:String(stop.machine_id),profile} satisfies PhotoScope;
 }
 const clean=(v:unknown)=>String(v??"").trim();

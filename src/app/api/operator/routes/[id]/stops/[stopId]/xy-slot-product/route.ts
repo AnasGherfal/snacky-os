@@ -225,16 +225,17 @@ export async function POST(
 
   if(photoCorrection){
     if(!photoRow||!photoProof||!photoCorrectionBaselineMatches(photoRow,beforeSlot,body.photoConfirmedQty)||beforeLayout.filter(row=>inspectorSlotCode(row.slotCode)===photoRow?.slotCode).length!==1||String(mapping.vms_product_id)!==photoRow.detectedVmsProductId)return NextResponse.json({success:false,error:"The product, count, price, capacity or confirmed mapping changed since the photo inspection. Do not overwrite the lane; check it manually."},{status:409});
-    const [{data:confirmedMappings,error:confirmedError},{data:hidden,error:hiddenError},{data:quantityPending,error:quantityError},{data:smartRows,error:smartError}]=await Promise.all([
-      admin.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").or(`product_id.eq.${productId},vms_product_id.eq.${String(mapping.vms_product_id).replace(/[^a-zA-Z0-9_-]/g,"")}`).limit(100),
+    const [{data:targetRows,error:confirmedError},{data:ownerRows,error:ownerError},{data:hidden,error:hiddenError},{data:quantityPending,error:quantityError},{data:smartRows,error:smartError}]=await Promise.all([
+      admin.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").eq("product_id",productId).limit(100),
+      admin.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").eq("vms_product_id",String(mapping.vms_product_id)).limit(100),
       admin.from("xy_hidden_machine_selections").select("slot_code").eq("machine_id",machine.id),
       admin.from("xy_stop_quantity_syncs").select("slot_code").eq("machine_id",machine.id).eq("status","pending"),
       admin.from("route_stop_items").select("slot_allocations").eq("route_stop_id",stopId).eq("source","smart_ai_plan")
     ]);
-    if(confirmedError||hiddenError||quantityError||smartError)return NextResponse.json({success:false,error:"Could not check pending writes and product mapping."},{status:503});
-    const targetMappings=(confirmedMappings??[]).filter(row=>String(row.product_id)===productId);
-    const owners=(confirmedMappings??[]).filter(row=>String(row.vms_product_id)===String(mapping.vms_product_id));
-    if((confirmedMappings??[]).length>=100||new Set(targetMappings.map(row=>String(row.vms_product_id))).size!==1||targetMappings.some(row=>String(row.vms_product_id)!==String(mapping.vms_product_id))||owners.some(row=>String(row.product_id)!==productId)||!owners.length||(hidden??[]).some(row=>inspectorSlotCode(row.slot_code)===photoRow?.slotCode)||(quantityPending??[]).some(row=>inspectorSlotCode(row.slot_code)===photoRow?.slotCode)||(smartRows??[]).some(row=>Array.isArray(row.slot_allocations)&&row.slot_allocations.some((a:{slot_code?:unknown;substituted?:unknown;transition_mode?:unknown})=>inspectorSlotCode(a.slot_code)===photoRow?.slotCode&&(a.substituted===true||a.transition_mode==="replace_now"))))return NextResponse.json({success:false,error:"Unclear mapping, hidden selection, pending quantity change or planned product swap. Use the normal approved machine workflow."},{status:409});
+    if(confirmedError||ownerError||hiddenError||quantityError||smartError)return NextResponse.json({success:false,error:"Could not check pending writes and product mapping."},{status:503});
+    const targetMappings=targetRows??[];
+    const owners=ownerRows??[];
+    if(targetMappings.length>=100||owners.length>=100||new Set(targetMappings.map(row=>String(row.vms_product_id))).size!==1||targetMappings.some(row=>String(row.vms_product_id)!==String(mapping.vms_product_id))||owners.some(row=>String(row.product_id)!==productId)||!owners.length||(hidden??[]).some(row=>inspectorSlotCode(row.slot_code)===photoRow?.slotCode)||(quantityPending??[]).some(row=>inspectorSlotCode(row.slot_code)===photoRow?.slotCode)||(smartRows??[]).some(row=>Array.isArray(row.slot_allocations)&&row.slot_allocations.some((a:{slot_code?:unknown;substituted?:unknown;transition_mode?:unknown})=>inspectorSlotCode(a.slot_code)===photoRow?.slotCode&&(a.substituted===true||a.transition_mode==="replace_now"))))return NextResponse.json({success:false,error:"Unclear mapping, hidden selection, pending quantity change or planned product swap. Use the normal approved machine workflow."},{status:409});
   }
   const currentStockQty = beforeSlot.currentQty;
   if (!smartRouteSwap && (currentStockQty === null || !Number.isSafeInteger(Number(currentStockQty)) || Number(currentStockQty) < 0)) {
@@ -449,7 +450,7 @@ export async function POST(
     expectedStockQty: targetStockQty,
   });
 
-  await admin.from("system_activity_logs").insert({
+  const {error:verificationAuditError}=await admin.from("system_activity_logs").insert({
     actor_user_id: profile.id,
     actor_team_member_id: profile.team_member_id,
     actor_name: profile.full_name,
@@ -484,6 +485,8 @@ export async function POST(
     },
     summary: `XY slot ${slotCode}: ${beforeSlot.productName ?? beforeSlot.vmsProductId ?? "empty"} → ${product.name}`,
   });
+
+  if(photoCorrection&&verificationAuditError)return NextResponse.json({success:false,verified:false,writeAccepted:true,error:"XY response was received, but the verification audit could not be saved. Do not resend; management must check the machine."},{status:503});
 
   if (!verification.verified) {
     // XY's acknowledgement confirms delivery of an instruction, NOT the lane's

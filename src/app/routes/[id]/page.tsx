@@ -323,6 +323,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
     adjustmentsResult,
     quantityConfirmationsResult,
     smartXyEventsResult,
+    photoInspectionEventsResult,
   ] = await Promise.all([
     machineIds.length ? supabase.from("machines").select("id, name, machine_code, location:locations(id, name)").in("id", machineIds) : Promise.resolve({ data: [] }),
     productIds.length ? supabase.from("products").select("id, name").in("id", productIds) : Promise.resolve({ data: [] }),
@@ -380,6 +381,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
       .contains("metadata", { route_id: id })
       .in("action", ["xy_slot_product_change", "xy_slot_product_change_unverified", "xy_slot_product_change_rejected"])
       .order("created_at", { ascending: true }),
+    supportClient.from("system_activity_logs").select("id,action,entity_id,metadata,summary,after_data,actor_name,created_at").contains("metadata",{route_id:id,source:"photo_inspector"}).order("created_at",{ascending:false}).limit(300),
   ]);
   if (routePayError) console.error("[routes:detail] Failed to load route pay breakdown", { id, error: routePayError });
   if (terminalReconciliationResult.error && !isMissingRouteInventoryReviewSchema(terminalReconciliationResult.error)) {
@@ -400,6 +402,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
   const routeAdjustments = adjustmentsResult.error ? [] : (adjustmentsResult.data ?? []);
   const routeQuantityConfirmations = quantityConfirmationsResult.error ? [] : (quantityConfirmationsResult.data ?? []);
   const smartXyEvents = smartXyEventsResult.error ? [] : (smartXyEventsResult.data ?? []);
+  const photoInspectionEvents=photoInspectionEventsResult.error?[]:(photoInspectionEventsResult.data??[]);
   const { data: queuedXyChanges, error: queuedXyError } = await supportClient
     .from("xy_pending_slot_changes")
     .select("id,machine_id,slot_code,target_product_id,target_stock_qty,status,last_error,attempt_count,verified_at,created_at")
@@ -1110,6 +1113,42 @@ export default async function RouteDetailPage({ params, searchParams }: { params
             </DataTable>
           </section>
         ) : null}
+
+        <section className="surface-card border-emerald-200 p-4">
+          <h2 className="text-lg font-semibold">{tr(locale,"Refill photo inspection audit","تدقيق صور التعبئة")}</h2>
+          <p className="mt-1 text-sm text-slate-600">{tr(locale,"Saved AI detections and operator-approved XY corrections. Possible matches are not physical verification. Earlier completed stops may have no AI record.","نتائج الذكاء الاصطناعي المحفوظة وتصحيحات XY المعتمدة من المشغّل. المطابقة المحتملة ليست تحققاً فعلياً. المواقع السابقة قد لا تحتوي على سجل للفحص.")}</p>
+          {photoInspectionEventsResult.error?<p className="mt-2 text-sm text-amber-800">{tr(locale,"Photo audit unavailable; status unknown.","سجل الفحص غير متاح؛ الحالة غير معروفة.")}</p>:<div className="mt-3 space-y-3">
+            {routeStops.map((stop:any)=>{
+              const events=photoInspectionEvents.filter(event=>(event.metadata as {route_stop_id?:string}|null)?.route_stop_id===stop.id);
+              const start=events.find(event=>event.action==="xy_photo_inspection_started");
+              const failure=events.find(event=>event.action==="xy_photo_inspection_failed");
+              const scan=events.find(event=>event.action==="xy_photo_inspection");
+              const scanData=scan?.after_data as {photoQuality?:string;results?:Array<{slotCode:string;status:string;xyProduct:string|null;detectedProduct:string|null;confidence:string|null;xyQuantity:number|null;xyPrice:number|null}>}|undefined;
+              const results=Array.isArray(scanData?.results)?scanData.results:[];
+              const currentEvents=scan?events.filter(event=>(event.metadata as {photo_inspection_id?:string}|null)?.photo_inspection_id===scan.id):[];
+              const deferred=currentEvents.find(event=>event.action==="xy_photo_inspection_deferred");
+              const outcomeFor=(slotCode:string)=>currentEvents.find(event=>(event.metadata as {slot_code?:string}|null)?.slot_code===slotCode&&["xy_slot_product_change","xy_slot_product_change_rejected","xy_slot_product_change_unverified","xy_photo_correction_approved"].includes(event.action));
+              const unresolved=results.filter(row=>row.status!=="match"&&outcomeFor(row.slotCode)?.action!=="xy_slot_product_change");
+              const verified=results.filter(row=>outcomeFor(row.slotCode)?.action==="xy_slot_product_change").length;
+              return <details key={stop.id} className="rounded-xl border border-slate-200 p-3">
+                <summary className="cursor-pointer font-semibold">{formatMachineDisplayName(machineById.get(stop.machine_id)??null,{includeArea:true})} · {scan?tr(locale,`${verified} verified · ${unresolved.length} to review`,`${verified} تصحيح مؤكد · ${unresolved.length} للمراجعة`):failure?tr(locale,"Analysis failed","فشل التحليل"):start?tr(locale,"Started; result unknown","بدأ الفحص؛ النتيجة غير مؤكدة"):tr(locale,"No saved inspection","لا يوجد فحص محفوظ")}</summary>
+                {scan?<div className="mt-2 space-y-2 text-sm">
+                  <p className="text-xs text-slate-500">{scan.created_at} · {scan.actor_name??"—"} · {tr(locale,"Photo quality","جودة الصورة")}: {scanData?.photoQuality??"—"}</p>
+                  {results.filter(row=>row.status!=="match").map(row=>{
+                    const outcome=outcomeFor(row.slotCode);
+                    return <div key={row.slotCode} className={`rounded-lg p-2 ${outcome?.action==="xy_slot_product_change"?"bg-emerald-50":"bg-amber-50"}`}>
+                      <bdi className="font-bold">{row.slotCode}</bdi> · {row.xyProduct??"—"} → {row.detectedProduct??tr(locale,"Unidentified","غير معروف")} · {outcome?.action==="xy_slot_product_change"?tr(locale,"Verified by XY","تم التحقق عبر XY"):outcome?.action==="xy_slot_product_change_rejected"?tr(locale,"Rejected","مرفوض"):outcome?tr(locale,"Submitted / not verified","أرسل / غير مؤكد"):tr(locale,"Manual review","مراجعة يدوية")}
+                      {outcome?<p className="text-xs text-slate-600">{outcome.actor_name??"—"} · {outcome.created_at}</p>:null}
+                    </div>;
+                  })}
+                  {deferred?<p className="rounded-lg bg-amber-100 p-2 text-amber-950">{tr(locale,"Operator review note","ملاحظة المشغّل")}: {String((deferred.after_data as {reason?:unknown}|null)?.reason??"—")}</p>:null}
+                  {results.length===0?<p>{tr(locale,"No reliable observations.","لا توجد نتائج موثوقة.")}</p>:null}
+                </div>:<p className="mt-2 text-xs text-slate-500">{failure?.summary??tr(locale,"No verified AI outcome is recorded for this stop.","لا توجد نتيجة فحص مؤكدة مسجلة لهذا الموقع.")}</p>}
+              </details>;
+            })}
+            {photoInspectionEvents.length>=300?<p className="text-xs text-amber-800">{tr(locale,"Audit list reached its display limit; older events may not be shown.","بلغ السجل حد العرض؛ قد لا تظهر الأحداث الأقدم.")}</p>:null}
+          </div>}
+        </section>
 
         {smartRouteLaneRows.length ? (
           <section className="surface-card border-violet-200 p-4">
