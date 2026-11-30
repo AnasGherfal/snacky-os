@@ -8,6 +8,7 @@ const titles: Record<StopReadinessKind, {en:string; ar:string}> = {
   "smart-return": { en: "Return replaced products", ar: "إرجاع المنتجات المستبدلة" },
   "smart-xy": { en: "Save Smart Route XY changes", ar: "حفظ تغييرات XY للجولة الذكية" },
   compressor: { en: "Compressor ON proof", ar: "إثبات تشغيل الضاغط" },
+  "photo-inspection": {en:"Photo product review (if available)",ar:"مراجعة المنتجات بالصورة (إن توفرت)"},
   "final-machine-review": {en:"Final machine quantities & prices",ar:"الكميات والأسعار النهائية للماكينة"},
   cash: { en: "Cash bag or documented exception", ar: "سحب النقدية أو تسجيل سبب التعذر" },
 };
@@ -69,7 +70,9 @@ export function StopCompletionReadinessCard({
                   : step.done
                     ? step.kind === "smart-xy"
                       ? tr("Change saved or safely queued; remote XY verification may still be pending.", "تم حفظ التغيير أو إضافته لقائمة التحديث؛ وقد يتأخر تأكيد XY.")
-                      : tr("Ready", "جاهز")
+                      : step.kind === "photo-inspection"
+                        ? tr("Review finished or manual check required; final machine check still applies.", "انتهت المراجعة أو يلزم فحص يدوي؛ يبقى فحص الماكينة النهائي مطلوباً.")
+                        : tr("Ready", "جاهز")
                     : tr("Action needed — tap to review", "مطلوب إكماله — اضغط للمراجعة")}
               </span>
             </span>

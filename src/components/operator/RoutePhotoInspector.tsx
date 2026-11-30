@@ -8,7 +8,6 @@ type Audit={inspection:PhotoInspection|null;attempts:number;pending:boolean;fail
 type Status={ok:boolean;configured:boolean;proofPath:string|null;audit:Audit|null};
 type ReviewState={blocking:boolean;working:boolean};
 type LaneApproval={checked:boolean;price:string};
-const DEFAULT_REVIEW:ReviewState={blocking:false,working:false};
 
 export function RoutePhotoInspector({routeId,stopId,proofReady,proofRevision,disabled,onReviewState,onCorrected}:{routeId:string;stopId:string;proofReady:boolean;proofRevision:number;disabled:boolean;onReviewState:(state:ReviewState)=>void;onCorrected:()=>void}){
  const {locale}=useLanguage(),ar=locale==="ar",tr=(en:string,arabic:string)=>ar?arabic:en;
@@ -24,10 +23,9 @@ export function RoutePhotoInspector({routeId,stopId,proofReady,proofRevision,dis
  const inspection=status?.audit?.inspection??null;
  const audit=status?.audit;
  const unresolved=inspection?.results.filter(row=>row.status!=="match"&&audit?.corrections[row.slotCode]!=="verified")??[];
- const working=busy||activeCorrection!==null;
+ const working=busy||activeCorrection!==null||(proofReady&&!status&&!error);
  const blocking=working||Boolean(proofReady&&inspection&&unresolved.length>0&&!audit?.deferred);
  useEffect(()=>{onReviewState({blocking,working});},[blocking,working,onReviewState]);
- useEffect(()=>()=>onReviewState(DEFAULT_REVIEW),[onReviewState]);
 
  const requestAnalysis=useCallback(async(retry:boolean,auto:boolean)=>{
   if(running.current)return;
@@ -52,7 +50,10 @@ export function RoutePhotoInspector({routeId,stopId,proofReady,proofRevision,dis
  // The server also deduplicates by exact proof path; remounts cannot bill it again.
  useEffect(()=>{
   if(!proofReady||disabled)return;
-  void requestAnalysis(false,true);
+  // Schedule the asynchronous inspection after React commits the saved proof.
+  // Cancel an unstarted request if the proof or the visit changes.
+  const timer=window.setTimeout(()=>{void requestAnalysis(false,true);},0);
+  return ()=>window.clearTimeout(timer);
  },[proofReady,proofRevision,disabled,requestAnalysis]);
 
  async function correct(row:InspectorResult){

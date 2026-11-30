@@ -1296,7 +1296,7 @@ export default function MachineStopPage() {
 
         const stopPayload = data as unknown as StopData;
         setStopData(stopPayload);
-        setPhotoReviewState({blocking:false,working:false});
+        setPhotoReviewState({blocking:Boolean(stopPayload.hasCompletionPhoto),working:Boolean(stopPayload.hasCompletionPhoto)});
         setFullProductCatalog(stopPayload.productCatalogDeferred === false ? stopPayload.productOptions : null);
         if (stopPayload.stopStatus === ROUTE_STOP_PICKED_STATUS) {
           markStopInProgress(routeId, stopId).then((result) => {
@@ -1581,6 +1581,7 @@ export default function MachineStopPage() {
       }
 
       setPersistedMachinePhotoReady(true);
+      setPhotoReviewState({blocking:true,working:true});
       setInspectorRevision(previous=>previous+1);
       setStopData((current) => current ? { ...current, hasCompletionPhoto: true } : current);
       setFinalPhotoFile(null);
@@ -1904,10 +1905,13 @@ export default function MachineStopPage() {
     submitting,
     cashRequired,
     cashReady,
+    photoReviewRequired: Boolean(persistedMachinePhotoReady||stopData.hasCompletionPhoto),
+    photoReviewReady: !photoReviewState.blocking,
+    photoReviewWorking: photoReviewState.working,
     finalMachineReviewRequired: true,
     finalMachineReviewReady: Boolean(finalReviewDecision && (finalReviewDecision.kind==="exception" || !unsavedSelectionEdits)),
   });
-  const canSubmitStop = stopReadiness.canComplete && !photoReviewState.blocking;
+  const canSubmitStop = stopReadiness.canComplete;
 
   return (
     <>
@@ -3112,6 +3116,7 @@ export default function MachineStopPage() {
           <p aria-live="polite" className={stopReadiness.remainingCount > 0 ? "text-sm font-semibold text-amber-900" : "text-sm font-semibold text-emerald-800"}>
             {submitting ? tr("Saving actual stock and completing stop…", "جارٍ حفظ المخزون الفعلي وإنهاء الموقع…")
               : finalPhotoSaving ? tr("Saving machine photo…", "جارٍ حفظ صورة الجهاز…")
+              : photoReviewState.working ? tr("Checking refill photo…","جارٍ فحص صورة التعبئة…")
               : stopReadiness.remainingCount > 0
                 ? tr(String(stopReadiness.remainingCount) + " check(s) remaining.", "متبقي " + stopReadiness.remainingCount + " من الفحوصات.")
                 : tr("Ready. Actual quantities save on Complete Stop.", "جاهز. تُحفظ الكميات الفعلية عند إنهاء الموقع.")}

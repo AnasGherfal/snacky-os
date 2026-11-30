@@ -2,7 +2,7 @@
  * Stock, proof and cash commit remain authoritative on the server.
  * No additional XY screenshot or manual quantity-save step is introduced.
  */
-export type StopReadinessKind = "cleaning" | "photo" | "smart-return" | "smart-xy" | "compressor" | "cash" | "final-machine-review";
+export type StopReadinessKind = "cleaning" | "photo" | "smart-return" | "smart-xy" | "compressor" | "cash" | "final-machine-review" | "photo-inspection";
 export type StopReadinessStep = {
   kind: StopReadinessKind;
   anchor: string;
@@ -23,6 +23,9 @@ export type StopReadinessInput = {
   submitting: boolean;
   cashRequired?: boolean;
   cashReady?: boolean;
+  photoReviewRequired?: boolean;
+  photoReviewReady?: boolean;
+  photoReviewWorking?: boolean;
   finalMachineReviewRequired?: boolean;
   finalMachineReviewReady?: boolean;
 };
@@ -58,9 +61,10 @@ export function getStopCompletionReadiness(input: StopReadinessInput) {
       done: input.compressorProofReady,
     });
   }
+  if(input.photoReviewRequired)steps.push({kind:"photo-inspection",anchor:"machine-photo-inspector",done:Boolean(input.photoReviewReady)&&!input.photoReviewWorking});
   if(input.finalMachineReviewRequired)steps.push({kind:"final-machine-review",anchor:"final-machine-review",done:Boolean(input.finalMachineReviewReady)});
   const missing = steps.filter(step => !step.done);
-  const busy = input.submitting || input.photoSaving;
+  const busy = input.submitting || input.photoSaving || Boolean(input.photoReviewWorking);
   return {
     steps,
     missing,
