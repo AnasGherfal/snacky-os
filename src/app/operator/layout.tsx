@@ -31,7 +31,6 @@ export default async function OperatorLayout({ children }: { children: ReactNode
       </div>
     ) : null}
     <nav aria-label={ar ? "عمل اليوم" : "Today’s Work"} dir={ar ? "rtl" : "ltr"} className="mb-4 flex flex-wrap gap-2">
-      <Link className="btn-secondary min-h-11" prefetch={false} href="/operator/routes">{ar ? 'جولاتي' : 'My routes'}</Link>
       <Link className="btn-secondary min-h-11" prefetch={false} href="/operator/issues">{ar ? 'أعطال الماكينات' : 'Machine issues'}</Link>
       <Link className="btn-secondary min-h-11" prefetch={false} href="/operator/daily-duties">{ar ? 'واجبات التعبئة' : 'Required refills'}</Link>
 

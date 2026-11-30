@@ -1,6 +1,6 @@
+import { WorkspaceDisclosure } from "@/components/ui";
 ﻿import Link from "next/link";
 import { EmptyState, ErrorState, PageHeader, PrimaryButton, SecondaryButton, SectionCard, StatusBadge } from "@/components/ui";
-import { NotificationCenter } from "@/components/NotificationCenter";
 import { getAuthenticatedSupabaseServerClient, getCurrentProfile } from "@/lib/auth";
 import { canExecuteRoutes, canManageOperations } from "@/lib/authz";
 import { loadAccessibleOperatorIds } from "@/lib/operator-route-access";
@@ -87,9 +87,9 @@ export default async function OperatorPage() {
     <>
       <div className="space-y-6">
         <PageHeader
-          title={tr("Operator", "المشغّل")}
-          subtitle={tr("Assigned refill routes and daily execution workflow.", "جولات التعبئة المسندة وخطوات العمل اليومي.")}
-          action={<div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end"><div className="hidden md:block"><NotificationCenter label="Notifications" /></div><PrimaryButton href="/operator/routes">{tr("All my routes", "كل جولاتي")}</PrimaryButton><SecondaryButton href="/cash-handling/deposit">{tr("Deposit cash bags", "إيداع أكياس النقدية")}</SecondaryButton></div>}
+          title={tr("Today’s routes", "جولات اليوم")}
+          subtitle={tr("Pick up stock, complete visits and return remaining products.", "استلم المخزون وأكمل الزيارات وأعد المنتجات المتبقية.")}
+          action={<div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end"><PrimaryButton href="/operator/routes">{tr("All my routes", "كل جولاتي")}</PrimaryButton><SecondaryButton href="/cash-handling/deposit">{tr("Deposit cash bags", "إيداع أكياس النقدية")}</SecondaryButton></div>}
         />
 
         {featuredRoute && featuredSummary ? (
@@ -117,16 +117,14 @@ export default async function OperatorPage() {
                 {tr("Open route", "فتح الجولة")}
               </Link>
             </div>
-            <p className="px-4 py-3 text-xs leading-5 text-slate-600">
-              {tr("Existing assignments and pickup safeguards remain unchanged.", "التكليفات الحالية وضوابط استلام المخزون لم تتغير.")}
-            </p>
+
           </section>
         ) : null}
 
         <SectionCard>
           <div className="p-4">
             <h2 className="text-base font-semibold text-slate-900">{tr("Route snapshot", "ملخص الجولات")}</h2>
-            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <div className="mt-3 grid grid-cols-3 gap-2">
               <div className="rounded-lg border border-slate-200 bg-white p-3">
                 <div className="text-xs font-semibold text-slate-500">{tr("Open assigned", "المسندة المفتوحة")}</div>
                 <div className="mt-1 text-2xl font-semibold text-slate-900">{activeAssignedRoutes.length}</div>
@@ -147,7 +145,7 @@ export default async function OperatorPage() {
           <EmptyState title="No assigned routes" body="Assigned routes for today and upcoming dates will appear here." />
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
-            {routes.map((route) => {
+            {routes.filter(route=>route.id!==featuredRoute?.id).map((route) => {
               const item = routeQueueItem(route, todayTripoli, true);
               return (
                 <Link key={route.id} href={`/operator/routes/${route.id}`} className="block rounded-lg border border-slate-200 bg-white p-4 transition hover:shadow-md">
@@ -191,9 +189,9 @@ export default async function OperatorPage() {
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-semibold text-slate-900">{tr("Recent completed routes", "الجولات المكتملة مؤخراً")}</h2>
-                  <p className="mt-1 text-sm text-slate-500">Completed routes stay visible here for quick history and follow-up.</p>
+                  <p className="mt-1 text-sm text-slate-500">{tr("Recent work history","سجل العمل الأخير")}</p>
                 </div>
-                <SecondaryButton href="/operator/routes">View all routes</SecondaryButton>
+                <SecondaryButton href="/operator/routes">{tr("View all routes","كل الجولات")}</SecondaryButton>
               </div>
               <div className="mt-4 space-y-3">
               {completedAssignedRoutes.map((route) => {
@@ -226,18 +224,15 @@ export default async function OperatorPage() {
           </SectionCard>
         ) : null}
 
-        <SectionCard>
-          <div className="p-4">
-            <h2 className="text-base font-semibold text-slate-900">{tr("Route workflow", "خطوات الجولة")}</h2>
+        <WorkspaceDisclosure title={tr("Route workflow", "خطوات الجولة")}>
             <div className="mt-3 grid gap-3 text-sm text-slate-600 md:grid-cols-5">
-              {["Pick stock", "Visit stops", "Fill machines", "Record cash", "Return leftovers"].map((step) => (
+              {[tr("Pick stock","استلم المخزون"),tr("Visit stops","زر المواقع"),tr("Fill machines","عبّئ الماكينات"),tr("Record cash","سجّل النقد"),tr("Return leftovers","أعد المتبقي")].map((step) => (
                 <div key={step} className="rounded-lg border border-slate-200 bg-white p-3 font-medium text-slate-800">
                   {step}
                 </div>
               ))}
             </div>
-          </div>
-        </SectionCard>
+        </WorkspaceDisclosure>
       </div>
     </>
   );
