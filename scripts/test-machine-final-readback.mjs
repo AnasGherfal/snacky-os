@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {compareFinalXyReadback,normalizeFinalXySelections,prepareFinalXyReadback,findFilledProductShortfalls} from "../src/lib/operator-xy-final-review.ts";
+import {classifyXyLane,normalizeXyLiveSelection} from "../src/lib/xy-vms-data.ts";
 import {getStopCompletionReadiness} from "../src/lib/operator-stop-readiness.ts";
 const lane=(slotCode, vmsProductId, currentQty, priceLyd=3, capacity=20)=>({slotCode,vmsProductId,currentQty,priceLyd,capacity});
 test("machine-edited final 16 is not treated as adding 16 or writing old plan",()=>{
@@ -162,4 +163,30 @@ test("final review UI consumes the same server scope as completion instead of st
  assert.match(source,/prepareFinalXyReadback\(layout/);
  assert.match(ui,/payload\.finalReview/);
  assert.doesNotMatch(ui,/normalizeFinalXySelections\(payload\.slots/);
+});
+
+test("all HTMall unassigned XY channels are excluded automatically, not one shelf at a time",()=>{
+ const configured=["001","003","005","007","009","011","013","015","017","019","021","024","025","027","028","029","030"];
+ const real=configured.map(code=>lane(code,"water",3,3,16));
+ const rawChannels=["002","004","006","008","010","012","014","016","018","020","022","023","026"].map((hdbh,i)=>({hdbh,spbh:i%2?"0000":"",spmc:"",hdkc:i+1,hdrl:16}));
+ const placeholders=rawChannels.map(raw=>({...normalizeXyLiveSelection(raw),vendorUnassigned:classifyXyLane(raw).kind==="placeholder"&&!normalizeXyLiveSelection(raw).productName}));
+ const prepared=prepareFinalXyReadback([...real,...placeholders],configured,[]);
+ assert.deepEqual(prepared.problems,[]);
+ assert.deepEqual(prepared.rows,real);
+ assert.deepEqual(prepared.ignoredCodes,rawChannels.map(row=>row.hdbh));
+ // Another machine may really have 012: a missing identity remains an error.
+ assert.ok(prepareFinalXyReadback([...real,...placeholders],[...configured,"012"],[]).problems.length);
+ // A newly configured live lane is included, irrespective of prior numbering.
+ const added=lane("012","water",1,3,16);
+ assert.ok(prepareFinalXyReadback([...real,added],configured,[]).rows.some(row=>row.slotCode==="012"));
+ assert.ok(prepareFinalXyReadback([...real,lane("012",null,1,null,16)],configured,[]).problems.length);
+ assert.ok(prepareFinalXyReadback(placeholders,[],[]).problems.length);
+});
+test("completion ignores raw classified unassigned channels without a manual hide list",async()=>{
+ const ph=["012","014","016","018","020"].map(code=>({...lane(code,null,5,null,16),vendorUnassigned:true}));
+ const h=harness({live:[...current,...ph]});
+ assert.equal((await h.POST(request(reviewedPayload),scope)).status,200);
+ const bad=harness({live:[...current,...ph],expected:["021","012"]});
+ assert.equal((await bad.POST(request(reviewedPayload),scope)).status,409);
+ assert.equal(bad.saved.length,0);
 });
