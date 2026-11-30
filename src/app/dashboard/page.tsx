@@ -2,6 +2,8 @@ import { WorkspaceDisclosure } from "@/components/ui";
 import Link from "next/link";
 import { DashboardPriorityFocus } from "@/components/DashboardPriorityFocus";
 import { splitDashboardActions } from "@/lib/dashboard-action-priority";
+import { currentLibyaCashMonth } from "@/lib/cash-current-period";
+import { tripoliBusinessDate } from "@/lib/finance-workspace-period";
 import { KpiSection } from "@/components/KpiDashboard";
 import { RefillForecastDashboard } from "@/components/RefillForecastDashboard";
 import { StatCard } from "@/components/StatCard";
@@ -572,8 +574,10 @@ async function getDashboardData() {
   const supabase = getSupabaseAdminClient() ?? await getAuthenticatedSupabaseServerClient();
   if (!supabase) return { data: null };
 
-  const today = dateOnlyUtc(new Date());
-  const weekStart = weekStartUtc(new Date());
+  const now = new Date();
+  const today = tripoliBusinessDate(now);
+  const weekStart = weekStartUtc(new Date(`${today}T12:00:00Z`));
+  const cashMonth = currentLibyaCashMonth(now);
   const monthStart = monthStartUtc(today);
   const forecastClock = refillForecastClock();
   const errors: DashboardErrors = {};
@@ -621,20 +625,23 @@ async function getDashboardData() {
     }),
     safeDashboardCount({
       key: "cashWaiting",
-      label: "cash_collections collected_pending_count",
+      label: "cash_collections current-month custody waiting",
       promise: supabase
         .from("cash_collections")
         .select("id", { count: "exact", head: true })
-        .eq("review_status", "collected_pending_count"),
+        .in("custody_status", ["removed", "in_storage"])
+        .gte("collected_at", cashMonth.startTimestamp),
       errors,
     }),
     safeDashboardCount({
       key: "cashVariance",
-      label: "cash_collections variance_review",
+      label: "cash_collections current-month reconciliation review",
       promise: supabase
         .from("cash_collections")
         .select("id", { count: "exact", head: true })
-        .eq("review_status", "variance_review"),
+        .eq("reconciliation_status", "variance_review")
+        .neq("custody_status", "voided")
+        .gte("collected_at", cashMonth.startTimestamp),
       errors,
     }),
     safeDashboardCount({
@@ -1074,7 +1081,7 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
             note={t("Unresolved issues that can stop sales or filling")}
           />
           <StatCard
-            label={t("Cash waiting to be counted")}
+            label={localize("Cash awaiting count — this month","النقد بانتظار العد — هذا الشهر")}
             value={errors.cashWaiting ? "-" : data.cashWaitingCount.toLocaleString("en-US")}
             note={errors.cashVariance ? t("Variance review unavailable") : localize(`${data.varianceReviewCount} in variance review`, `${data.varianceReviewCount} قيد مراجعة الفروقات`)}
           />

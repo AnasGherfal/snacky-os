@@ -1,4 +1,6 @@
-import { WorkspaceDisclosure } from "@/components/ui";
+import { WorkspaceDisclosure, MobileCardList, MobileRecordCard, MobileField } from "@/components/ui";
+import { resolveFinancePeriod, recentFinanceRows } from "@/lib/finance-workspace-period";
+import { getServerI18n } from "@/lib/i18n/server";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -52,6 +54,7 @@ type FinanceSearchParams = {
 type FinanceRow = {
   id: string;
   transaction_date: string;
+  created_at?: string | null;
   metadata?: { service_month?: unknown } | null;
   direction: "money_in" | "money_out";
   transaction_kind: string;
@@ -92,64 +95,6 @@ function financeAllowed(
       activeStatus: profile.active_status,
     })
   );
-}
-
-function ymd(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function addMonths(date: Date, months: number) {
-  return new Date(date.getFullYear(), date.getMonth() + months, 1);
-}
-
-function resolvePeriod(params: FinanceSearchParams) {
-  const now = new Date();
-  const period =
-    params.period === "last_month" ||
-    params.period === "this_year" ||
-    params.period === "custom"
-      ? params.period
-      : "this_month";
-  if (period === "last_month") {
-    const start = addMonths(now, -1);
-    const end = new Date(now.getFullYear(), now.getMonth(), 0);
-    return {
-      period,
-      label: "Last Month",
-      suffix: "Last Month",
-      start: ymd(start),
-      end: ymd(end),
-    };
-  }
-  if (period === "this_year") {
-    return {
-      period,
-      label: "This Year",
-      suffix: "This Year",
-      start: ymd(new Date(now.getFullYear(), 0, 1)),
-      end: ymd(now),
-    };
-  }
-  if (period === "custom") {
-    const fallbackStart = ymd(new Date(now.getFullYear(), now.getMonth(), 1));
-    return {
-      period,
-      label: "Custom Range",
-      suffix: "Custom Range",
-      start: params.date_from || fallbackStart,
-      end: params.date_to || ymd(now),
-    };
-  }
-  return {
-    period,
-    label: "This Month",
-    suffix: "This Month",
-    start: ymd(new Date(now.getFullYear(), now.getMonth(), 1)),
-    end: ymd(now),
-  };
 }
 
 function amount(row: FinanceRow) {
@@ -208,7 +153,7 @@ function StatCard({
         {label}
       </div>
       <div
-        className={`mt-2 text-2xl font-semibold tracking-tight ${valueClass}`}
+        className={`mt-2 break-words text-lg font-semibold tabular-nums tracking-tight sm:text-2xl ${valueClass}`}
       >
         {value}
       </div>
@@ -225,8 +170,11 @@ export default async function FinancePage({
   const profile = await getCurrentProfile();
   if (!financeAllowed(profile)) redirect("/unauthorized");
 
+  const { locale } = await getServerI18n();
+  const tr = (en: string, ar: string) => locale === "ar" ? ar : en;
   const params = await searchParams;
-  const periodRange = resolvePeriod(params);
+  const periodRange = resolveFinancePeriod(params);
+  if (!periodRange.valid) return <ErrorState title={tr("Invalid date range","نطاق تاريخ غير صحيح")} body={tr("Enter valid dates with the start on or before the end. No financial total was calculated.","اختر تواريخ صحيحة بحيث لا تكون البداية بعد النهاية. لم يتم حساب أي إجمالي مالي.")} action={<SecondaryButton href="/finance">{tr("Back to finance","العودة للمالية")}</SecondaryButton>} />;
   const supabase = await getAuthenticatedSupabaseServerClient();
   if (!supabase) {
     return (
@@ -279,6 +227,7 @@ export default async function FinancePage({
     />;
   }
 
+  const accountReadIncomplete = Boolean(settingsResult.error || openingBalancesResult.error);
   const settings = settingsResult.error ? null : (settingsResult.data as any);
   const rows = (transactionsResult.data as FinanceRow[]).filter(
     (row) => row.transaction_date && isVisibleFinanceLedgerRow(row),
@@ -346,7 +295,7 @@ export default async function FinancePage({
   const physicalCashAndBank = cashBankCount
     ? Number(cashBankCount.cash_on_hand_lyd) + Number(cashBankCount.bank_lyd)
     : null;
-  const cashVsLedgerDifference = physicalCashAndBank === null
+  const cashVsLedgerDifference = physicalCashAndBank === null || accountReadIncomplete
     ? null
     : Math.round((physicalCashAndBank - balances.snacky_lyd) * 100) / 100;
   const exchangeRate = Number(settings?.exchange_rate_usd_to_lyd ?? 0);
@@ -384,7 +333,7 @@ export default async function FinancePage({
       (financeProfitRecognitionDate(row) ?? row.transaction_date) < periodRange.start), "LYD", "money_out",
   ));
   const reviewCount = rows.filter((row) => row.needs_review).length;
-  const latestRows = rows.slice(0, 10);
+  const latestRows = recentFinanceRows(rows);
   const reviewGroups = buildFinanceReviewGroups(
     rows
       .filter((row) => row.needs_review)
@@ -412,29 +361,36 @@ export default async function FinancePage({
   );
   const periodLinks = [
     {
-      label: "This month",
+      label: tr("This month","هذا الشهر"),
       href: "/finance?period=this_month",
       key: "this_month",
     },
     {
-      label: "Last month",
+      label: tr("Last month","الشهر الماضي"),
       href: "/finance?period=last_month",
       key: "last_month",
     },
-    { label: "This year", href: "/finance?period=this_year", key: "this_year" },
+    { label: tr("This year","هذه السنة"), href: "/finance?period=this_year", key: "this_year" },
   ];
 
   return (
     <>
       <PageHeader
-        title="Finance"
-        subtitle={`Actual balances from reconciled opening records dated ${cutoffDate} plus Snacky OS transactions after that date.`}
+        title={tr("Finance","المالية")}
+        subtitle={tr(`Ledger balances from reconciled opening records dated ${cutoffDate} and subsequent transactions.`, `أرصدة السجل المالي من الأرصدة الافتتاحية بتاريخ ${cutoffDate} والمعاملات اللاحقة.`)}
         action={<div className="flex flex-wrap gap-2">
           {profile && hasAnyRole(profile, ["owner"]) ? <SecondaryButton href="/finance/liquidity">Owner cash &amp; debts / السيولة</SecondaryButton> : null}
           <PrimaryButton href="/finance/transactions/new">Manual money in/out</PrimaryButton>
         </div>}
       />
 
+      <nav aria-label={tr("Finance workspaces","مساحات العمل المالية")} className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+        <Link href={`/finance/transactions?date_from=${periodRange.start}&date_to=${periodRange.end}&sort=transaction_date`} className="btn-secondary">{tr("Period transactions","معاملات الفترة")}</Link>
+        <Link href="/cash-collections" className="btn-secondary">{tr("Machine cash","نقد الماكينات")}</Link>
+        <Link href="/finance/rent" className="btn-secondary">{tr("Posted rent","الإيجار المسجل مالياً")}</Link>
+        <Link href="/purchases?module=finance" className="btn-secondary">{tr("Supplier purchases","مشتريات الموردين")}</Link>
+      </nav>
+      {accountReadIncomplete ? <div role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-900">{tr("Opening balances or financial settings could not be verified. Account and period totals are hidden until the source is available.","تعذر التحقق من الأرصدة الافتتاحية أو الإعدادات المالية. تم إخفاء الأرصدة وإجماليات الفترة حتى تتاح البيانات.")}</div> : null}
       {profile && hasAnyRole(profile, ["owner"]) ? (
         <div role="note" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
           <strong>Ledger balance is not freely spendable cash.</strong>
@@ -465,10 +421,10 @@ export default async function FinancePage({
         <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
           <div>
             <div className="text-sm font-semibold text-slate-900">
-              Cash flow period
+              {tr("Cash flow period","فترة التدفق النقدي")}
             </div>
             <div className="mt-1 text-sm text-slate-500">
-              {periodRange.label}: {periodRange.start} to {periodRange.end}
+              {tr(periodRange.label, periodRange.period==="last_month"?"الشهر الماضي":periodRange.period==="this_year"?"هذه السنة":periodRange.period==="custom"?"فترة مخصصة":"هذا الشهر")}: <bdi>{periodRange.start} – {periodRange.end}</bdi>
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -491,6 +447,8 @@ export default async function FinancePage({
           <input type="hidden" name="period" value="custom" />
           <input
             name="date_from"
+            aria-label={tr("Start date","تاريخ البداية")}
+            required
             type="date"
             defaultValue={
               periodRange.period === "custom" ? periodRange.start : ""
@@ -499,6 +457,8 @@ export default async function FinancePage({
           />
           <input
             name="date_to"
+            aria-label={tr("End date","تاريخ النهاية")}
+            required
             type="date"
             defaultValue={
               periodRange.period === "custom" ? periodRange.end : ""
@@ -510,33 +470,35 @@ export default async function FinancePage({
               periodRange.period === "custom" ? "btn-primary" : "btn-secondary"
             }
           >
-            Apply custom range
+            {tr("Apply custom range","تطبيق الفترة")}
           </button>
         </form>
       </section>
 
-      <section className="mb-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <h2 className="mb-3 text-lg font-semibold text-slate-950">{tr("Current account balances","أرصدة الحسابات الحالية")}</h2>
+      <p className="mb-3 text-xs text-slate-600">{tr("All posted activity since the reconciliation cutoff, independent of the selected reporting period.","جميع المعاملات المسجلة بعد تاريخ التسوية، بغض النظر عن فترة التقرير المحددة.")}</p>
+      <section className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
-          label="Owner / Anas LYD"
-          value={formatFinanceMoney(balances.owner_lyd, "LYD")}
+          label={tr("Owner / Anas LYD","حساب المالك — د.ل")}
+          value={accountReadIncomplete ? "—" : formatFinanceMoney(balances.owner_lyd, "LYD")}
           note="Owner account. Not business profit."
           tone={balances.owner_lyd < 0 ? "negative" : "strong"}
         />
         <StatCard
-          label="Owner / Anas USD"
-          value={formatFinanceMoney(balances.owner_usd, "USD")}
+          label={tr("Owner / Anas USD","حساب المالك — دولار")}
+          value={accountReadIncomplete ? "—" : formatFinanceMoney(balances.owner_usd, "USD")}
           note="Owner account. Not business profit."
           tone={balances.owner_usd < 0 ? "negative" : "strong"}
         />
         <StatCard
-          label="Snacky LYD"
-          value={formatFinanceMoney(balances.snacky_lyd, "LYD")}
+          label={tr("Snacky LYD","حساب سناكي — د.ل")}
+          value={accountReadIncomplete ? "—" : formatFinanceMoney(balances.snacky_lyd, "LYD")}
           note="Business LYD only"
           tone={balances.snacky_lyd < 0 ? "negative" : "strong"}
         />
         <StatCard
-          label="Snacky USD"
-          value={formatFinanceMoney(balances.snacky_usd, "USD")}
+          label={tr("Snacky USD","حساب سناكي — دولار")}
+          value={accountReadIncomplete ? "—" : formatFinanceMoney(balances.snacky_usd, "USD")}
           note="Business USD only"
           tone={balances.snacky_usd < 0 ? "negative" : "strong"}
         />
@@ -589,7 +551,7 @@ export default async function FinancePage({
         </section>
       ) : null}
 
-      {exchangeRate > 0 ? (
+      {!accountReadIncomplete && exchangeRate > 0 ? (
         <WorkspaceDisclosure title="Exchange rate" hint={`1 USD = ${exchangeRate} LYD`}>
           <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             Exchange rate note
@@ -601,57 +563,58 @@ export default async function FinancePage({
         </WorkspaceDisclosure>
       ) : null}
 
-      <section className="mb-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <h2 className="mb-3 text-lg font-semibold text-slate-950">{tr("Performance for selected period","أداء الفترة المحددة")}</h2>
+      <section className="mb-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
-          label={`LYD In ${periodRange.suffix}`}
-          value={formatFinanceMoney(periodMoneyInLyd, "LYD")}
+          label={tr(`LYD In ${periodRange.suffix}`,"داخل — د.ل")}
+          value={accountReadIncomplete ? "—" : formatFinanceMoney(periodMoneyInLyd, "LYD")}
           note="Active LYD inflows only"
           tone="positive"
         />
         <StatCard
-          label={`LYD Out ${periodRange.suffix}`}
-          value={formatFinanceMoney(periodMoneyOutLyd, "LYD")}
+          label={tr(`LYD Out ${periodRange.suffix}`,"خارج — د.ل")}
+          value={accountReadIncomplete ? "—" : formatFinanceMoney(periodMoneyOutLyd, "LYD")}
           note="Active LYD outflows only"
           tone="negative"
         />
         <StatCard
-          label={`LYD Net ${periodRange.suffix}`}
-          value={formatFinanceMoney(periodNetLyd, "LYD")}
+          label={tr(`LYD Net ${periodRange.suffix}`,"صافي — د.ل")}
+          value={accountReadIncomplete ? "—" : formatFinanceMoney(periodNetLyd, "LYD")}
           note="LYD money in minus LYD money out"
           tone={periodNetLyd < 0 ? "negative" : "positive"}
         />
         <StatCard
-          label={`LYD Profit ${periodRange.suffix}`}
-          value={formatFinanceMoney(periodProfitLyd, "LYD")}
+          label={tr(`LYD Profit ${periodRange.suffix}`,"ربح تشغيلي — د.ل")}
+          value={accountReadIncomplete ? "—" : formatFinanceMoney(periodProfitLyd, "LYD")}
           note="Operating profit: tagged salaries counted in their work month; cash stays on payment date. Owner transactions excluded."
           tone={periodProfitLyd < 0 ? "negative" : "positive"}
         />
         <StatCard
-          label={`USD In ${periodRange.suffix}`}
-          value={formatFinanceMoney(periodMoneyInUsd, "USD")}
+          label={tr(`USD In ${periodRange.suffix}`,"داخل — دولار")}
+          value={accountReadIncomplete ? "—" : formatFinanceMoney(periodMoneyInUsd, "USD")}
           note="Active USD inflows only"
           tone="positive"
         />
         <StatCard
-          label={`USD Out ${periodRange.suffix}`}
-          value={formatFinanceMoney(periodMoneyOutUsd, "USD")}
+          label={tr(`USD Out ${periodRange.suffix}`,"خارج — دولار")}
+          value={accountReadIncomplete ? "—" : formatFinanceMoney(periodMoneyOutUsd, "USD")}
           note="Active USD outflows only"
           tone="negative"
         />
         <StatCard
-          label={`USD Net ${periodRange.suffix}`}
-          value={formatFinanceMoney(periodNetUsd, "USD")}
+          label={tr(`USD Net ${periodRange.suffix}`,"صافي — دولار")}
+          value={accountReadIncomplete ? "—" : formatFinanceMoney(periodNetUsd, "USD")}
           note="USD money in minus USD money out"
           tone={periodNetUsd < 0 ? "negative" : "positive"}
         />
         <StatCard
-          label={`USD Profit ${periodRange.suffix}`}
-          value={formatFinanceMoney(periodProfitUsd, "USD")}
+          label={tr(`USD Profit ${periodRange.suffix}`,"ربح تشغيلي — دولار")}
+          value={accountReadIncomplete ? "—" : formatFinanceMoney(periodProfitUsd, "USD")}
           note="Operating profit: tagged salaries counted in their work month; cash stays on payment date. Owner transactions excluded."
           tone={periodProfitUsd < 0 ? "negative" : "positive"}
         />
       </section>
-      {(salaryAllocatedIntoPeriodLyd > 0 || earlierSalaryPaidInPeriodLyd > 0) ? (
+      {!accountReadIncomplete && (salaryAllocatedIntoPeriodLyd > 0 || earlierSalaryPaidInPeriodLyd > 0) ? (
         <div className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
           <strong>Payroll work month vs payment date:</strong>
           {salaryAllocatedIntoPeriodLyd > 0 ? (
@@ -674,7 +637,7 @@ export default async function FinancePage({
             Only active ledger rows after that date affect running balances.
           </p>
         </div>
-        <form
+        {accountReadIncomplete ? <p role="status" className="mt-3 text-sm text-rose-900">{tr("Settings cannot be edited until their source values have been loaded.","لا يمكن تعديل الإعدادات حتى يتم تحميل قيمها الأصلية.")}</p> : <form
           action={updateFinanceSettings}
           className="mt-4 grid gap-4 md:grid-cols-3 xl:grid-cols-6 md:items-end"
         >
@@ -758,7 +721,7 @@ export default async function FinancePage({
           </FormField>
           <input type="hidden" name="default_currency" value={currency} />
           <button className="btn-primary">Save settings</button>
-        </form>
+        </form>}
       </WorkspaceDisclosure>
 
       <section className="mb-6 grid gap-4 md:grid-cols-3">
@@ -811,13 +774,16 @@ export default async function FinancePage({
         </section>
       ) : null}
 
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-semibold text-slate-950">{tr("Recent transactions — all dates","آخر المعاملات — جميع التواريخ")}</h2><Link href="/finance/transactions?sort=transaction_date" className="btn-secondary">{tr("Open ledger","فتح السجل")}</Link></div>
       {!latestRows.length ? (
         <EmptyState
           title="No finance transactions yet"
           body="Import the historical finance file or add a manual money in/out transaction."
         />
       ) : (
-        <DataTable
+        <>
+        <MobileCardList>{latestRows.map(row=><MobileRecordCard key={row.id}><div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><p className="break-words font-semibold text-slate-950">{row.description || row.transaction_type || row.transaction_kind}</p><bdi className="text-xs text-slate-500">{row.transaction_date}</bdi></div><bdi className={`text-lg font-bold ${amount(row)<0?"text-rose-700":"text-emerald-800"}`}>{formatFinanceMoney(amount(row),row.currency??currency)}</bdi></div><div className="mt-3 grid grid-cols-2 gap-3"><MobileField label={tr("Kind","النوع")}>{row.transaction_kind.replaceAll("_"," ")}</MobileField><MobileField label={tr("Review","المراجعة")}><StatusBadge status={row.needs_review?"needs_review":row.review_status}/></MobileField></div><Link href={`/finance/transactions/${row.id}`} className="btn-secondary mt-3 w-full">{tr("View transaction","عرض المعاملة")}</Link></MobileRecordCard>)}</MobileCardList>
+        <DataTable className="hidden md:block"
           headers={[
             "Date",
             "Direction",
@@ -848,6 +814,7 @@ export default async function FinancePage({
             </tr>
           ))}
         </DataTable>
+        </>
       )}
       <div className="mt-4">
         <Link href="/finance/transactions" className="link-secondary">
