@@ -3120,7 +3120,7 @@ export default function MachineStopPage() {
         </section>
 
         <FinalMachineReview key={finalReviewKey} routeId={routeId} stopId={stopId} locale={locale === "ar" ? "ar" : "en"}
-          expectedCodes={(stopData.machineLayout??[]).filter(row=>hasXyAssignedProduct(row.vmsProductId)).map(row=>row.slotCode).filter(code=>/^\d{1,3}$/.test(code)&&Number(code)>=1&&Number(code)<=60)}
+
           filledProducts={stopData.refillItems.map(item=>({productId:item.productId,productName:item.productName,quantity:filledQtys[item.productId]??0}))}
           unsaved={unsavedSelectionEdits} disabled={submitting}
           onDecision={decision=>setFinalMachineReview(decision?{key:finalReviewKey,decision}:null)}/>
