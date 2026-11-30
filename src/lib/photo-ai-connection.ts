@@ -61,8 +61,11 @@ export function publicPhotoAiConnection(connection: PhotoAiConnection | null) {
   };
 }
 
-export function photoAiFailure(status: number, provider: PhotoAiConnection["provider"]) {
+export function photoAiFailure(status: number, provider: PhotoAiConnection["provider"], response?:unknown) {
   const gateway = provider === "vercel_gateway";
+  const payload=response&&typeof response==="object"?response as {error?:{code?:unknown;type?:unknown};code?:unknown;type?:unknown}:null;
+  const providerCodes=[payload?.error?.code,payload?.error?.type,payload?.code,payload?.type];
+  if(gateway&&status===403&&providerCodes.includes("customer_verification_required"))return {code:"PHOTO_AI_ACCOUNT_VERIFICATION_REQUIRED",error:"AI Gateway account verification is required. Check the owning Vercel team and its payment verification. No photo was analyzed or billing changed."};
   if (status === 402) return {
     code: "PHOTO_AI_CREDITS_REQUIRED",
     error: gateway
