@@ -981,7 +981,7 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
         `${data.cashWaitingCount} cash pickup${data.cashWaitingCount === 1 ? "" : "s"} still need finance counting.`,
         `${data.cashWaitingCount} عملية تحصيل نقد لا تزال بحاجة إلى العد.`,
       ),
-      href: "/cash-collections?status=waiting",
+      href: "/cash-collections?status=collected_pending_count",
       cta: t("Open cash queue"),
     });
   }
