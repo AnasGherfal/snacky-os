@@ -1,4 +1,5 @@
 import "server-only";
+import sharp from "sharp";
 import {NextResponse} from "next/server";
 import {getCurrentProfile} from "@/lib/auth";
 import {hasRole} from "@/lib/authz";
@@ -34,6 +35,24 @@ export async function postOwnerPhotoInspection(request:Request){
  if(!connection)return json({ok:false,code:"PHOTO_AI_NOT_CONFIGURED",error:"No server-side AI credential is configured in Railway."},503);
  const db=getSupabaseAdminClient();if(!db)return json({ok:false,error:"Database unavailable."},503);
  let form:FormData;try{form=await request.formData();}catch{return json({ok:false,error:"Invalid photo submission."},400);}
+ if(form.get("action")==="probe"){
+  // Owner explicitly requests one small synthetic image call. No employee
+  // photograph, machine data, database mutation or real product is included.
+  try{
+   const sample=await sharp({create:{width:96,height:96,channels:3,background:"#d51c24"}}).png().toBuffer();
+   const response=await fetch(connection.url,{method:"POST",redirect:"error",cache:"no-store",signal:AbortSignal.timeout(20000),headers:{"Content-Type":"application/json",Authorization:`Bearer ${connection.token}`},body:JSON.stringify({
+    model:connection.model,store:false,max_output_tokens:200,
+    input:[{role:"user",content:[{type:"input_text",text:"Identify the solid color in this synthetic test image. Return only the requested JSON."},{type:"input_image",image_url:"data:image/png;base64,"+sample.toString("base64"),detail:"low"}]}],
+    text:{format:{type:"json_schema",name:"photo_connection_probe",strict:true,schema:{type:"object",additionalProperties:false,required:["color"],properties:{color:{type:"string",enum:["red","green","blue","unknown"]}}}}}
+   })});
+   const raw=await response.json().catch(()=>null);
+   if(!response.ok)return json({ok:false,httpStatus:response.status,...photoAiFailure(response.status,connection.provider,raw)},503);
+   let parsed:{color?:unknown};try{parsed=JSON.parse(outputText(raw));}catch{return json({ok:false,error:"Provider responded but did not return valid structured vision output."},502);}
+   if(parsed.color!=="red")return json({ok:false,error:"Provider responded, but failed the synthetic visual check."},502);
+   return json({ok:true,probeOnly:true,connectionVerified:true,provider:connection.provider,model:connection.model,checkedAt:new Date().toISOString()});
+  }catch{return json({ok:false,error:"AI connection test could not complete. No machine data sent."},503);}
+ }
+ if(form.get("action")!==null)return json({ok:false,error:"Unknown inspection action."},400);
  const machineId=clean(form.get("machineId"));const file=form.get("photo");
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(machineId)||!(file instanceof File)||!GALLERY_PHOTO_MIME_TYPES.has(file.type)||file.size<1||file.size>GALLERY_PHOTO_MAX_BYTES)return json({ok:false,error:"Choose a machine and one clear JPEG, PNG or WEBP under 4MB."},400);
  try{
