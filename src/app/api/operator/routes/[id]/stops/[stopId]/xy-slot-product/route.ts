@@ -8,7 +8,7 @@ import { resolveXyProductChangeQuantity } from "@/lib/xy-product-change-quantity
 import {strictSameOrigin} from "@/lib/request-origin";
 import {isTerminalRouteStatus} from "@/lib/route-workflow";
 import {inspectorSlotCode,isPhotoCorrectionCandidate,photoCorrectionBaselineMatches,type InspectorResult} from "@/lib/xy-photo-selection-inspector";
-import {currentCompletionPhoto,photoAuditState,photoEventId,writePhotoAudit,PHOTO_CORRECTION_APPROVED,type PhotoScope} from "@/lib/route-photo-inspection-audit";
+import {currentCompletionPhoto,photoAuditState,photoEventId,writePhotoAudit,PHOTO_CORRECTION_APPROVED,PHOTO_CORRECTION_VERIFIED,PHOTO_CORRECTION_UNVERIFIED,PHOTO_CORRECTION_REJECTED,type PhotoScope} from "@/lib/route-photo-inspection-audit";
 
 function isUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -356,6 +356,9 @@ export async function POST(
   });
 
   if (!write.accepted) {
+    if(photoCorrection&&photoProof&&photoRow){
+      try{await writePhotoAudit(admin,photoScope,{action:PHOTO_CORRECTION_REJECTED,proofPath:photoProof,inspectionId:photoInspectionId,slotCode:photoRow.slotCode,summary:"XY rejected photo-approved correction",before:beforeSlot,after:{accepted:false,code:write.code??null}});}catch{return NextResponse.json({success:false,verified:false,error:"Correction was not verified and audit failed. Do not resend; check XY."},{status:503});}
+    }
     await admin.from("system_activity_logs").insert({
       actor_user_id: profile.id,
       actor_team_member_id: profile.team_member_id,
@@ -486,7 +489,13 @@ export async function POST(
     summary: `XY slot ${slotCode}: ${beforeSlot.productName ?? beforeSlot.vmsProductId ?? "empty"} → ${product.name}`,
   });
 
-  if(photoCorrection&&verificationAuditError)return NextResponse.json({success:false,verified:false,writeAccepted:true,error:"XY response was received, but the verification audit could not be saved. Do not resend; management must check the machine."},{status:503});
+  if(photoCorrection){
+    try{
+      if(!photoProof||!photoRow)throw Error("No photo scope");
+      await writePhotoAudit(admin,photoScope,{action:verification.verified?PHOTO_CORRECTION_VERIFIED:PHOTO_CORRECTION_UNVERIFIED,proofPath:photoProof,inspectionId:photoInspectionId,slotCode:photoRow.slotCode,summary:verification.verified?"Photo-approved product, count and price verified by XY":"XY acknowledged photo-approved correction but readback did not verify",before:beforeSlot,after:{verified:verification.verified,state:verification.state??null}});
+    }catch{return NextResponse.json({success:false,verified:false,writeAccepted:true,error:"XY response was received, but the verification audit could not be saved. Do not resend; management must check the machine."},{status:503});}
+    if(verificationAuditError)console.warn("[photo-correction] Legacy activity log unavailable; signed verification saved");
+  }
 
   if (!verification.verified) {
     // XY's acknowledgement confirms delivery of an instruction, NOT the lane's

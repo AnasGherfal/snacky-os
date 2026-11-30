@@ -7,6 +7,7 @@ import {
 } from "@/components/routes/AdminMissedPickupRecorder";
 import { getAuthenticatedSupabaseServerClient, getCurrentProfile } from "@/lib/auth";
 import { canAccessPath, canExecuteRoutes, isAdminRole, isOwnerAdminRole } from "@/lib/authz";
+import {isSignedPhotoAuditEvent} from "@/lib/route-photo-inspection-audit";
 import { lyd } from "@/lib/format";
 import { moneyLabel } from "@/lib/payroll";
 import { formatMachineDisplayName } from "@/lib/machine-site-display";
@@ -381,7 +382,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
       .contains("metadata", { route_id: id })
       .in("action", ["xy_slot_product_change", "xy_slot_product_change_unverified", "xy_slot_product_change_rejected"])
       .order("created_at", { ascending: true }),
-    supportClient.from("system_activity_logs").select("id,action,entity_id,metadata,summary,after_data,actor_name,created_at").contains("metadata",{route_id:id,source:"photo_inspector"}).order("created_at",{ascending:false}).limit(300),
+    supportClient.from("system_activity_logs").select("id,action,entity_id,entity_type,actor_user_id,before_data,metadata,summary,after_data,actor_name,created_at").contains("metadata",{route_id:id,source:"photo_inspector"}).order("created_at",{ascending:false}).limit(300),
   ]);
   if (routePayError) console.error("[routes:detail] Failed to load route pay breakdown", { id, error: routePayError });
   if (terminalReconciliationResult.error && !isMissingRouteInventoryReviewSchema(terminalReconciliationResult.error)) {
@@ -402,7 +403,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
   const routeAdjustments = adjustmentsResult.error ? [] : (adjustmentsResult.data ?? []);
   const routeQuantityConfirmations = quantityConfirmationsResult.error ? [] : (quantityConfirmationsResult.data ?? []);
   const smartXyEvents = smartXyEventsResult.error ? [] : (smartXyEventsResult.data ?? []);
-  const photoInspectionEvents=photoInspectionEventsResult.error?[]:(photoInspectionEventsResult.data??[]);
+  const photoInspectionEvents=photoInspectionEventsResult.error?[]:(photoInspectionEventsResult.data??[]).filter(event=>isSignedPhotoAuditEvent(event));
   const { data: queuedXyChanges, error: queuedXyError } = await supportClient
     .from("xy_pending_slot_changes")
     .select("id,machine_id,slot_code,target_product_id,target_stock_qty,status,last_error,attempt_count,verified_at,created_at")
@@ -1127,17 +1128,17 @@ export default async function RouteDetailPage({ params, searchParams }: { params
               const results=Array.isArray(scanData?.results)?scanData.results:[];
               const currentEvents=scan?events.filter(event=>(event.metadata as {photo_inspection_id?:string}|null)?.photo_inspection_id===scan.id):[];
               const deferred=currentEvents.find(event=>event.action==="xy_photo_inspection_deferred");
-              const outcomeFor=(slotCode:string)=>currentEvents.find(event=>(event.metadata as {slot_code?:string}|null)?.slot_code===slotCode&&["xy_slot_product_change","xy_slot_product_change_rejected","xy_slot_product_change_unverified","xy_photo_correction_approved"].includes(event.action));
-              const unresolved=results.filter(row=>row.status!=="match"&&outcomeFor(row.slotCode)?.action!=="xy_slot_product_change");
-              const verified=results.filter(row=>outcomeFor(row.slotCode)?.action==="xy_slot_product_change").length;
+              const outcomeFor=(slotCode:string)=>currentEvents.find(event=>(event.metadata as {slot_code?:string}|null)?.slot_code===slotCode&&["xy_photo_correction_verified","xy_photo_correction_rejected","xy_photo_correction_unverified","xy_photo_correction_approved"].includes(event.action));
+              const unresolved=results.filter(row=>row.status!=="match"&&outcomeFor(row.slotCode)?.action!=="xy_photo_correction_verified");
+              const verified=results.filter(row=>outcomeFor(row.slotCode)?.action==="xy_photo_correction_verified").length;
               return <details key={stop.id} className="rounded-xl border border-slate-200 p-3">
                 <summary className="cursor-pointer font-semibold">{formatMachineDisplayName(machineById.get(stop.machine_id)??null,{includeArea:true})} · {scan?tr(locale,`${verified} verified · ${unresolved.length} to review`,`${verified} تصحيح مؤكد · ${unresolved.length} للمراجعة`):failure?tr(locale,"Analysis failed","فشل التحليل"):start?tr(locale,"Started; result unknown","بدأ الفحص؛ النتيجة غير مؤكدة"):tr(locale,"No saved inspection","لا يوجد فحص محفوظ")}</summary>
                 {scan?<div className="mt-2 space-y-2 text-sm">
                   <p className="text-xs text-slate-500">{scan.created_at} · {scan.actor_name??"—"} · {tr(locale,"Photo quality","جودة الصورة")}: {scanData?.photoQuality??"—"}</p>
                   {results.filter(row=>row.status!=="match").map(row=>{
                     const outcome=outcomeFor(row.slotCode);
-                    return <div key={row.slotCode} className={`rounded-lg p-2 ${outcome?.action==="xy_slot_product_change"?"bg-emerald-50":"bg-amber-50"}`}>
-                      <bdi className="font-bold">{row.slotCode}</bdi> · {row.xyProduct??"—"} → {row.detectedProduct??tr(locale,"Unidentified","غير معروف")} · {outcome?.action==="xy_slot_product_change"?tr(locale,"Verified by XY","تم التحقق عبر XY"):outcome?.action==="xy_slot_product_change_rejected"?tr(locale,"Rejected","مرفوض"):outcome?tr(locale,"Submitted / not verified","أرسل / غير مؤكد"):tr(locale,"Manual review","مراجعة يدوية")}
+                    return <div key={row.slotCode} className={`rounded-lg p-2 ${outcome?.action==="xy_photo_correction_verified"?"bg-emerald-50":"bg-amber-50"}`}>
+                      <bdi className="font-bold">{row.slotCode}</bdi> · {row.xyProduct??"—"} → {row.detectedProduct??tr(locale,"Unidentified","غير معروف")} · {outcome?.action==="xy_photo_correction_verified"?tr(locale,"Verified by XY","تم التحقق عبر XY"):outcome?.action==="xy_photo_correction_rejected"?tr(locale,"Rejected","مرفوض"):outcome?tr(locale,"Submitted / not verified","أرسل / غير مؤكد"):tr(locale,"Manual review","مراجعة يدوية")}
                       {outcome?<p className="text-xs text-slate-600">{outcome.actor_name??"—"} · {outcome.created_at}</p>:null}
                     </div>;
                   })}
