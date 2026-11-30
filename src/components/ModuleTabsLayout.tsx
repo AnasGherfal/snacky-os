@@ -40,7 +40,7 @@ export function ModuleTabsLayout({ children, profile }: { children: ReactNode; p
   return (
     <>
       {tabGroup && !isFocusedWorkFormPath(pathname) && visibleTabs.length > 1 ? (
-        <div className="mb-6">
+        <div className="mb-4">
           <ModuleTabs
             tabs={visibleTabs}
             currentPath={pathname}

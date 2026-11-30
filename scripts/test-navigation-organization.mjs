@@ -39,8 +39,8 @@ test("daily workflows have consistent primary tab order", () => {
 });
 
 test("secondary tabs are reachable through More and do not prefetch everything", () => {
-  assert.match(tabs, /const primaryTabs = tabs\.slice\(0, 4\)/);
-  assert.match(tabs, /const extraTabs = tabs\.slice\(primaryTabs\.length\)/);
+  assert.match(tabs, /const primaryTabs = tabs\.filter\(tab => !tab\.advanced && !tab\.action\)\.slice\(0, 4\)/);
+  assert.match(tabs, /const extraTabs = tabs\.filter\(tab => !primaryTabs\.includes\(tab\)\)/);
   assert.match(tabs, /renderMoreItems\(primaryMoreItems\)/);
   assert.match(tabs, /aria-current=\{active \? "page"/);
   assert.doesNotMatch(tabs, /tabs\.forEach\(\(tab\) => router\.prefetch/);
@@ -96,7 +96,7 @@ test("advanced pages stay searchable but never compete with everyday work",()=>{
   for(const href of ["/routes/new","/cash-handling","/machines/status","/operations-health","/restock-priority/purchase-list"]) {
     assert.ok(config.includes(`href: "${href}"`),`Useful work ${href} must remain discoverable`);
   }
-  assert.match(tabs,/const advancedMoreItems = extraTabs\.filter/);
+  assert.match(tabs,/const advancedMoreItems = menuItems\.filter/);
   assert.match(tabs,/const activeAdvanced =/);
   assert.match(tabs,/open=\{activeAdvanced \? true : undefined\}/);
   assert.match(tabs,/Find a page/);
