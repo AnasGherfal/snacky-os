@@ -38,7 +38,7 @@ test("dashboard and cash queue use current custody stages and the same operating
  const dashboard=fs.readFileSync("src/app/dashboard/page.tsx","utf8");
  const cash=fs.readFileSync("src/app/cash-collections/page.tsx","utf8");
  assert.match(dashboard,/\.in\("custody_status", \["removed", "in_storage"\]\)[\s\S]*?\.gte\("collected_at", cashMonth\.startTimestamp\)/);
- assert.match(dashboard,/href: "\/cash-collections\?status=waiting"/);
+ assert.match(dashboard,/href: "\/cash-collections\?status=collected_pending_count"/);
  assert.match(cash,/status === "waiting"\) return query\.in\("custody_status", \["removed", "in_storage"\]\)/);
  assert.match(cash,/rawStatus === "collected_pending_count" \? "waiting"/);
  assert.match(cash,/query\.lt\("collected_at", effectiveDateTo\)/);
