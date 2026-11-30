@@ -50,7 +50,7 @@ function FocusListClient({rows,ar,userId,today,assignees,manager,labelsEnabled=f
  const locked=!ready||busy||Boolean(pending)||stale||done;
  const selectedNames=items.map(x=>rows.find(r=>r.id===x.id)?.title).filter(Boolean);
  return <>
-  {manager?<section className={styles.focusControls} aria-label={tr('Set lead focus','تحديد تركيز الجهات')}>
+  {manager?<section className={styles.focusControls} data-crm-refresh-hold={Boolean(items.length||pending||busy)} aria-label={tr('Set lead focus','تحديد تركيز الجهات')}>
    <div className={styles.focusHeading}><strong>{items.length?tr(`${items.length} selected`,`تم تحديد ${items.length}`):tr('Choose this week’s places','اختر جهات التركيز')}</strong><span>{tr('Select up to 20 places. Focus is separate from stage.','حدّد حتى 20 جهة. التركيز مستقل عن المرحلة.')}</span></div>
    {items.length||pending?<form onSubmit={event=>{event.preventDefault();void submit(pending?.action??'set');}}>
     <p className={styles.selectionNames}>{selectedNames.join(ar?'، ':', ')}{selectedNames.length<items.length?tr(' · Includes records from the saved request',' · يشمل سجلات من الطلب المحفوظ'):''}</p>
