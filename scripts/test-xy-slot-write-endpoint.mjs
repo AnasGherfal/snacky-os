@@ -37,9 +37,10 @@ test('XY slot product writes use the Swagger slot-product/price endpoint',()=>{
 });
 
 test('product change and swap both share the corrected fail-closed writer',()=>{
- assert.match(productRoute,/setXySlotProduct/);
+ assert.match(productRoute,/setXySlotProduct\(\{[\s\S]{0,260}stockQty: targetStockQty/);
  assert.match(productRoute,/XY_WRITE_REJECTED/);
- assert.equal((productRoute.match(/stockQty:/g)??[]).length,1);
+ assert.equal((productRoute.match(/setXySlotProduct\\\(/g)??[]).length,1);
+ assert.match(productRoute,/setXySlotProduct\\(\{[\s\S]{0,260}stockQty: targetStockQty/);
  assert.equal((productRoute.match(/expectedStockQty:/g)??[]).length,1);
  assert.equal((swapRoute.match(/setXySlotProduct\(/g)??[]).length,3);
  assert.equal((swapRoute.match(/stockQty:/g)??[]).length,3);

@@ -59,7 +59,7 @@ const scope={params:Promise.resolve({id:routeId,stopId})};
 const current=[lane("021","water",16,3,20)];
 const filledItems=[{productId,quantity:13,slotQuantities:[{machineSlotId:slotId,slotCode:"021",quantity:13}]}];
 const source=fs.readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/quantity-confirmation/route.ts","utf8");
-function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=false,xyFails=false,pending=false,expected=["021"],mapping=true}={}){
+function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=false,xyFails=false,pending=false,expected=["021"],mapping=true,photoState=null}={}){
  const saved=[],reads=[],calls=[];
  const data={
   routes:{id:routeId,operator_id:"operator",status:"in_progress"},
@@ -77,7 +77,7 @@ function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=f
   const q={select(){return q},eq(){return q},limit(){return q},in(){return q},maybeSingle:async()=>({data:data[table]??null,error:null}),then(resolve){return Promise.resolve({data:data[table]??[],error:null}).then(resolve)},upsert(value){assert.equal(table,"route_stop_quantity_confirmations");saved.push(value);record=value;return q},single:async()=>({data:record,error:null})};return q;
  }
  const client={from};
- const imports={NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},revalidatePath:()=>{},getAuthAccessToken:async()=>"local",getCurrentProfile:async()=>({id:"operator",team_member_id:"operator"}),canAccessOperatorRoute:()=>assigned,isOwnerAdminRole:()=>false,buildOperatorRouteAccessContext:async()=>({}),getSupabaseAdminClient:()=>client,getSupabaseServerClient:()=>client,readXyMachineLayout:async id=>{calls.push(id);if(xyFails)throw Error("offline");return live;},strictSameOrigin,...quantity,...review,...verification};
+ const imports={NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},revalidatePath:()=>{},getAuthAccessToken:async()=>"local",getCurrentProfile:async()=>({id:"operator",team_member_id:"operator"}),canAccessOperatorRoute:()=>assigned,isOwnerAdminRole:()=>false,buildOperatorRouteAccessContext:async()=>({}),getSupabaseAdminClient:()=>client,getSupabaseServerClient:()=>client,readXyMachineLayout:async id=>{calls.push(id);if(xyFails)throw Error("offline");return live;},strictSameOrigin,currentCompletionPhoto:async()=>photoState?"current-proof":null,photoAuditState:async()=>photoState,...quantity,...review,...verification};
  const code=stripTypeScriptTypes(source).replace(/^import[\s\S]*?;\s*$/gm,"").replace(/\bexport /g,"");
  return {...new Function(...Object.keys(imports),code+"\nreturn {GET,POST};")(...Object.values(imports)),saved,reads,calls};
 }
@@ -99,3 +99,5 @@ test("actual endpoint rejects cross-site, foreign, closed and mismatched visits 
  for(const opts of [{assigned:false},{stopStatus:"completed"},{mismatch:true}]){const h=harness(opts);assert.ok((await h.POST(request(reviewedPayload),scope)).status>=400);assert.equal(h.saved.length,0);assert.equal(h.calls.length,0);}
  const h=harness();assert.equal((await h.POST(request(reviewedPayload,"https://evil.example"),scope)).status,403);assert.equal(h.reads.length,0);
 });
+
+test("known photo mismatch cannot bypass explicit review on final quantity confirmation",async()=>{const state={inspection:{results:[{slotCode:"021",status:"possible_mismatch"}]},deferred:false,corrections:{}};const h=harness({photoState:state});const r=await h.POST(request(reviewedPayload),scope);assert.equal(r.status,409);assert.equal((await r.json()).code,"PHOTO_REVIEW_REQUIRED");assert.equal(h.saved.length,0);const reviewed=harness({photoState:{...state,deferred:true}});assert.equal((await reviewed.POST(request(reviewedPayload),scope)).status,200);});
