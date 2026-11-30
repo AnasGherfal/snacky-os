@@ -6,12 +6,17 @@ import {
   DataTable,
   EmptyState,
   ErrorState,
+  MobileCardList,
+  MobileRecordCard,
+  MobileField,
   PageHeader,
   SecondaryButton,
   StatusBadge,
 } from "@/components/ui";
 import { getAuthenticatedSupabaseServerClient, getCurrentProfile } from "@/lib/auth";
 import { canViewFinancials } from "@/lib/authz";
+import { validBusinessDateRange } from "@/lib/finance-workspace-period";
+import { getServerI18n } from "@/lib/i18n/server";
 import {
   formatFinanceMoney,
   isBalanceAffectingTransaction,
@@ -93,7 +98,12 @@ export async function FilteredFinancePage(config: FinanceFilteredPageConfig) {
     );
   }
 
+  const {locale}=await getServerI18n();
+  const tr=(en:string,ar:string)=>locale==="ar"?ar:en;
   const params = cleanSearchParams(config.searchParams ?? {});
+  const dateFrom=typeof params.date_from==="string"?params.date_from:"";
+  const dateTo=typeof params.date_to==="string"?params.date_to:"";
+  if(!validBusinessDateRange(dateFrom,dateTo))return <ErrorState title={tr("Invalid date range","نطاق تاريخ غير صحيح")} body={tr("Choose valid start and end dates.","اختر تواريخ بداية ونهاية صحيحة.")} action={<SecondaryButton href={config.basePath}>{tr("Reset dates","إعادة ضبط التواريخ")}</SecondaryButton>}/>;
   const { page, pageSize, from, to } = getPagination(params);
   const result = await loadFinanceLedgerRows({
     label: `filtered finance page ${config.basePath}`,
@@ -101,9 +111,12 @@ export async function FilteredFinancePage(config: FinanceFilteredPageConfig) {
       let query = supabase
         .from(FINANCE_TRANSACTIONS_TABLE)
         .select(columns.join(", "), { count: "exact" })
-        .order("transaction_date", { ascending: false });
+        .order("transaction_date", { ascending: false })
+        .order("id", { ascending: false });
       if (level !== "legacy") query = query.eq("transaction_status", "active");
       if (config.applyQuery) query = config.applyQuery(query, level);
+      if(dateFrom)query=query.gte("transaction_date",dateFrom);
+      if(dateTo)query=query.lte("transaction_date",dateTo);
       return query.range(from, to);
     },
   });
@@ -131,6 +144,7 @@ export async function FilteredFinancePage(config: FinanceFilteredPageConfig) {
         </>
       );
     }
+    return <ErrorState title={tr("Finance records unavailable","السجلات المالية غير متاحة")} body={tr("The ledger query failed. No empty result or zero total is assumed.","تعذر تحميل السجل. لا يُفترض أن النتيجة فارغة أو أن الإجمالي صفر.")} action={<SecondaryButton href={config.basePath}>{tr("Retry","إعادة المحاولة")}</SecondaryButton>}/>;
   }
 
   const rows = result.data
@@ -172,15 +186,24 @@ export async function FilteredFinancePage(config: FinanceFilteredPageConfig) {
         </div>
       ) : null}
 
-      <section className="mb-6 grid gap-4 sm:grid-cols-3">
+      <section className="surface-card mb-4">
+        <form method="get" action={config.basePath} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+          <input type="hidden" name="pageSize" value={pageSize}/>
+          <label className="min-w-0 text-sm"><span className="mb-1 block font-semibold">{tr("From date","من تاريخ")}</span><input name="date_from" type="date" defaultValue={dateFrom} className="field-input"/></label>
+          <label className="min-w-0 text-sm"><span className="mb-1 block font-semibold">{tr("To date","إلى تاريخ")}</span><input name="date_to" type="date" defaultValue={dateTo} className="field-input"/></label>
+          <div className="flex gap-2"><button type="submit" className="btn-primary flex-1">{tr("Filter","تصفية")}</button><Link href={config.basePath} className="btn-secondary">{tr("Reset","مسح")}</Link></div>
+        </form>
+      </section>
+      <p className="mb-3 text-xs text-slate-600">{tr("Amounts below are subtotals of the visible page only, not totals for the entire period.","المبالغ أدناه إجماليات الصفحة المعروضة فقط، وليست إجمالي الفترة بالكامل.")}</p>
+      <section className="mb-6 grid gap-3 sm:grid-cols-3">
         <div className="surface-card">
-          <div className="text-sm text-slate-500">Rows shown</div>
+          <div className="text-sm text-slate-500">{tr("Rows shown","السجلات المعروضة")}</div>
           <div className="mt-1 text-3xl font-semibold text-slate-900">
             {rows.length}
           </div>
         </div>
         <div className="surface-card">
-          <div className="text-sm text-slate-500">Balance-impact LYD</div>
+          <div className="text-sm text-slate-500">{tr("Page subtotal — LYD","إجمالي الصفحة — د.ل")}</div>
           <div
             className={`mt-1 text-3xl font-semibold ${totals.LYD < 0 ? "text-rose-700" : "text-emerald-700"}`}
           >
@@ -188,7 +211,7 @@ export async function FilteredFinancePage(config: FinanceFilteredPageConfig) {
           </div>
         </div>
         <div className="surface-card">
-          <div className="text-sm text-slate-500">Balance-impact USD</div>
+          <div className="text-sm text-slate-500">{tr("Page subtotal — USD","إجمالي الصفحة — دولار")}</div>
           <div
             className={`mt-1 text-3xl font-semibold ${totals.USD < 0 ? "text-rose-700" : "text-emerald-700"}`}
           >
@@ -201,7 +224,8 @@ export async function FilteredFinancePage(config: FinanceFilteredPageConfig) {
         <EmptyState title={config.emptyTitle} body={config.emptyBody} />
       ) : (
         <>
-          <DataTable
+          <MobileCardList>{rows.map(row=><MobileRecordCard key={row.id}><div className="flex flex-wrap justify-between gap-2"><div className="min-w-0"><p className="break-words font-semibold text-slate-950">{categoryLabel(row)}</p><bdi className="text-xs text-slate-500">{row.transaction_date}</bdi></div><bdi className={`text-lg font-bold ${signedAmount(row)<0?"text-rose-700":"text-emerald-800"}`}>{formatFinanceMoney(signedAmount(row),row.currency??"LYD")}</bdi></div><p className="mt-3 break-words text-sm">{row.description??row.notes??"—"}</p><div className="mt-3 grid grid-cols-2 gap-2"><MobileField label={tr("Payment","الدفع")}>{row.payment_method?String(row.payment_method).replaceAll("_"," "):"—"}</MobileField><MobileField label={tr("Review","المراجعة")}><StatusBadge status={row.needs_review?"needs_review":row.review_status}/></MobileField></div><Link href={`/finance/transactions/${row.id}`} className="btn-secondary mt-3 w-full">{tr("View transaction","عرض المعاملة")}</Link></MobileRecordCard>)}</MobileCardList>
+          <DataTable className="hidden md:block"
             headers={[
               "Date",
               "Direction",
