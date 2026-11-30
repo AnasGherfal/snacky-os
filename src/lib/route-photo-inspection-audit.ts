@@ -74,5 +74,8 @@ export async function photoAuditState(db:DB,scope:PhotoScope,proofPath:string){
   else if(e.action===PHOTO_CORRECTION_REJECTED)corrections[slot]="rejected";
   else if(e.action===PHOTO_CORRECTION_APPROVED)corrections[slot]="submitted";
  }
- return {inspection,attempts,pending,failed:!inspection&&!pending&&Boolean(failure),deferred:related.some(e=>e.action===PHOTO_INSPECTION_DEFERRED),corrections};
+ const failureData=failure?.after_data as {code?:unknown;httpStatus?:unknown}|null|undefined;
+ const failureCode=typeof failureData?.code==="string"&&/^PHOTO_AI_[A-Z_]+$/.test(failureData.code)?failureData.code:null;
+ const providerStatus=typeof failureData?.httpStatus==="number"&&failureData.httpStatus>=400&&failureData.httpStatus<=599?failureData.httpStatus:null;
+ return {inspection,attempts,pending,failed:!inspection&&!pending&&Boolean(failure),failureCode,providerStatus,deferred:related.some(e=>e.action===PHOTO_INSPECTION_DEFERRED),corrections};
 }
