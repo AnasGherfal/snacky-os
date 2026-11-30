@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import Link from 'next/link';
+import type {ReactNode} from 'react';
 import { redirect } from 'next/navigation';
 import { getAuthenticatedSupabaseServerClient,getCurrentProfile } from '@/lib/auth';
 import { getSupabaseAdminClient } from '@/lib/supabase-server';
@@ -66,7 +67,20 @@ function LocationRows({rows,ar}:{rows:any[];ar:boolean}){
 }
 function RentPaymentRows({rows,ar}:{rows:any[];ar:boolean}){
  const tr=(en:string,arabic:string)=>ar?arabic:en;
- return <div className="surface-card overflow-x-auto"><table className="w-full min-w-[780px] text-start text-sm">
+ return <>
+ <div className="grid gap-3 md:hidden">{rows.map(row=>{const d=row.data??{},paid=row.status==='paid';const status=paid?tr('Paid','مدفوع'):row.status==='open'?row.overdue?tr('Overdue / unpaid','متأخر / غير مدفوع'):tr('Unpaid','غير مدفوع'):crmStatus(row.status,ar);
+ return <article key={row.id} className={`surface-card space-y-3 ${row.overdue&&!paid?'border-rose-200':''}`}>
+  <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><Link className="block break-words font-bold text-slate-950 hover:underline" href={crmHref('obligation',row.id)}>{row.location_name||row.title}</Link><p className="mt-1 text-xs text-slate-600">{row.title}</p></div><span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${paid?'border-emerald-200 bg-emerald-50 text-emerald-900':row.overdue?'border-rose-200 bg-rose-50 text-rose-900':'border-slate-200 bg-slate-50 text-slate-700'}`}>{status}</span></div>
+  <div className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3">
+   <div className="min-w-0"><p className="text-xs text-slate-600">{tr('Amount','المبلغ')}</p><bdi className="block break-words text-lg font-bold text-slate-950">{money(d.amount_lyd)}</bdi></div>
+   <div className="min-w-0"><p className="text-xs text-slate-600">{tr('Due date','الاستحقاق')}</p><bdi className="font-semibold">{row.due_date??'—'}</bdi></div>
+   <div className="min-w-0"><p className="text-xs text-slate-600">{tr('Rent period','فترة الإيجار')}</p><p className="break-words text-sm font-medium">{rentPeriodLabel(d,ar)}</p></div>
+   <div className="min-w-0"><p className="text-xs text-slate-600">{tr('Actual paid date','تاريخ الدفع الفعلي')}</p><bdi className="text-sm font-medium">{paid?(d.payment_date??tr('Not recorded','غير مسجّل')):'—'}</bdi></div>
+  </div>
+  {paid?<p className={`text-xs font-semibold ${!d.is_historical&&!d.finance_verified_at?'text-amber-800':'text-slate-600'}`}>{d.is_historical?tr('Historical record','سجل تاريخي'):d.finance_verified_at?tr('Finance verified','تم التحقق المالي'):tr('Reported, not verified','مسجّل، غير متحقق مالياً')}</p>:null}
+  <Link className={row.can_edit&&row.status==='open'&&!d.is_historical?'btn-primary w-full':'btn-secondary w-full'} href={crmHref('obligation',row.id)}>{row.can_edit&&row.status==='open'&&!d.is_historical?tr('Record payment','تسجيل الدفع'):tr('View record','عرض السجل')}</Link>
+ </article>})}</div>
+ <div className="surface-card hidden overflow-x-auto md:block"><table className="w-full min-w-[780px] text-start text-sm">
  <thead><tr className="border-b text-xs text-slate-600">{[['Location / record','الموقع / السجل'],['Rent period','فترة الإيجار'],['Amount','المبلغ'],['Due date','الاستحقاق'],['Payment status','حالة الدفع'],['Actual paid date','تاريخ الدفع الفعلي'],['Action','الإجراء']].map(([en,arabic])=><th key={en} scope="col" className="p-3 text-start">{tr(en,arabic)}</th>)}</tr></thead>
  <tbody>{rows.map(row=>{const d=row.data??{};const paid=row.status==='paid';return <tr key={row.id} className="border-b last:border-0">
  <td className="p-3"><Link className="font-semibold underline" href={crmHref('obligation',row.id)}>{row.location_name||row.title}</Link><p className="mt-1 text-xs text-slate-500">{row.title}</p></td>
@@ -74,19 +88,19 @@ function RentPaymentRows({rows,ar}:{rows:any[];ar:boolean}){
  <td className="p-3"><span className={paid?'font-semibold text-emerald-800':row.overdue?'font-semibold text-rose-800':'font-semibold text-slate-800'}>{paid?tr('Paid','مدفوع'):row.status==='open'?row.overdue?tr('Overdue / unpaid','متأخر / غير مدفوع'):tr('Unpaid','غير مدفوع'):crmStatus(row.status,ar)}</span>{paid?<p className="mt-1 text-xs text-slate-600">{d.is_historical?tr('Historical record','سجل تاريخي'):d.finance_verified_at?tr('Finance verified','تم التحقق المالي'):tr('Reported, not verified','مسجّل، غير متحقق مالياً')}</p>:null}</td>
  <td className="p-3 whitespace-nowrap">{paid?(d.payment_date??tr('Not recorded','غير مسجّل')):'—'}</td>
  <td className="p-3"><Link className="btn-secondary whitespace-nowrap" href={crmHref('obligation',row.id)}>{row.can_edit&&row.status==='open'&&!d.is_historical?tr('Record payment','تسجيل الدفع'):tr('View record','عرض السجل')}</Link></td>
- </tr>})}</tbody></table></div>;
+ </tr>})}</tbody></table></div></>;
 }
 function RecordRows({rows,ar,staff}:{rows:any[];ar:boolean;staff:boolean}){
  const tr=(en:string,arabic:string)=>ar?arabic:en;
  return <div className="space-y-3">{rows.map(row=><article className={`rounded-xl border bg-white p-4 ${row.overdue?'border-rose-200':'border-slate-200'}`} key={`${row.kind}:${row.id}`}>
-  <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><p className="text-xs font-semibold text-slate-500">{crmNames[row.kind as CrmSection]?.[ar?1:0]??row.kind}{row.is_practice?` · ${tr('PRACTICE','تدريب')}`:''}{row.data?.is_historical?` · ${tr('HISTORICAL','تاريخي')}`:''}</p><Link href={crmHref(row.kind,row.id)} className="mt-1 block break-words font-semibold text-slate-950 hover:underline">{row.title}</Link><p className="mt-1 text-sm text-slate-600">{row.location_name??row.machine_name??''}</p></div><Badge status={row.operational_status??row.status} ar={ar} overdue={row.overdue}/></div>
-  <div className="mt-3 grid gap-2 text-sm sm:grid-cols-3"><div><span className="text-xs text-slate-500">{tr('Next action','الخطوة القادمة')}</span><p>{row.data?.is_historical?tr('Historical record — no current action','سجل تاريخي — لا يتطلب إجراء حالياً'):(row.next_action||tr('Not scheduled','لم تُحدد'))}</p></div><div><span className="text-xs text-slate-500">{tr('Due','الموعد')}</span><p dir="ltr" className="text-start">{row.due_date??'—'} {row.due_time?.slice(0,5)??''}</p></div><div><span className="text-xs text-slate-500">{row.issue_assignee?.label??tr('Assigned to','المسؤول')}</span><p>{row.issue_assignee?.name??row.assigned_name??tr('Unassigned','غير معيّن')}</p></div></div>
+  <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><p className="text-xs font-semibold text-slate-500">{crmNames[row.kind as CrmSection]?.[ar?1:0]??row.kind}{row.is_practice?` · ${tr('PRACTICE','تدريب')}`:''}{row.data?.is_historical?` · ${tr('HISTORICAL','تاريخي')}`:''}</p><Link href={crmHref(row.kind,row.id)} className="mt-1 block break-words font-semibold text-slate-950 hover:underline">{row.title}</Link><p className="mt-1 text-sm text-slate-600">{row.location_name??row.machine_name??''}</p></div><div className="flex flex-wrap items-center gap-1.5"><Badge status={row.operational_status??row.status} ar={ar}/>{row.overdue?<Badge status={row.status} ar={ar} overdue/>:null}</div></div>
+  <div className="mt-3 grid gap-2 rounded-lg bg-slate-50 p-3 text-sm sm:grid-cols-3"><div className="min-w-0"><span className="text-xs text-slate-500">{tr('Next action','الخطوة القادمة')}</span><p className="break-words font-semibold text-slate-950">{row.data?.is_historical?tr('Historical record — no current action','سجل تاريخي — لا يتطلب إجراء حالياً'):(row.next_action||tr('Not scheduled','لم تُحدد'))}</p></div><div><span className="text-xs text-slate-500">{tr('Due','الموعد')}</span><p dir="ltr" className="text-start">{row.due_date??'—'} {row.due_time?.slice(0,5)??''}</p></div><div><span className="text-xs text-slate-500">{row.issue_assignee?.label??tr('Assigned to','المسؤول')}</span><p>{row.issue_assignee?.name??row.assigned_name??tr('Unassigned','غير معيّن')}</p>{row.recorded_owner_name?<p className="mt-1 text-xs text-slate-600">{tr('Record owner','مسؤول السجل')}: {row.recorded_owner_name}</p>:null}</div></div>
   {row.kind==='obligation'?<div className="mt-3 text-sm"><p className="font-semibold">{money(row.data.amount_lyd)} · {tr('Rent period','فترة الإيجار')}: {rentPeriodLabel(row.data,ar)}</p><p className="mt-1 text-xs text-slate-600">{row.data?.is_historical?tr('Historical paid record — no Finance action','سجل دفع تاريخي — لا يتطلب إجراءً مالياً'):row.data.finance_verified_at?tr('Finance verified','تم التحقق المالي'):row.status==='paid'?tr('Payment reported — Finance not verified','الدفع مسجّل — بانتظار التحقق المالي'):tr('Administrative follow-up','متابعة إدارية')}</p></div>:null}
-  {staff&&['lead','issue','contact'].includes(row.kind)?<div className="mt-3"><ContactButtons row={row} ar={ar}/></div>:null}
+  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">{staff&&['lead','issue','contact'].includes(row.kind)?<ContactButtons row={row} ar={ar}/>:null}<Link href={crmHref(row.kind,row.id)} className="btn-secondary min-h-11 ms-auto">{tr('Open record','فتح السجل')}</Link></div>
  </article>)}</div>;
 }
 
-export async function CrmWorkspace({section,id,searchParams={},create=false}:{section:CrmSection;id?:string;searchParams?:CrmSearchParams;create?:boolean}){
+export async function CrmWorkspace({section,id,searchParams={},create=false,priorityContent}:{section:CrmSection;id?:string;searchParams?:CrmSearchParams;create?:boolean;priorityContent?:ReactNode}){
  const profile=await getCurrentProfile();
  if(!profile||profile.active_status!=='active'||!hasAnyRole(profile,['owner','admin','supervisor','crm','operator']))redirect('/unauthorized');
  const crmTeamView=hasAnyRole(profile,['crm'])&&!hasAnyRole(profile,['owner','admin','supervisor']);
@@ -151,15 +165,17 @@ if(issueIds.length&&db){
  }
  const crmMemberIds=new Set((context.directory??[]).filter((p:any)=>p.role==='crm').map((p:any)=>String(p.id)));
  const rows=(context.rows??[]).map((r:any)=>{
- const ownerName=crmTeamView&&crmMemberIds.has(String(r.assigned_to))?tr('CRM team','فريق علاقات العملاء'):(r.assigned_name??context.directory.find((p:any)=>p.id===r.assigned_to)?.name);
- return {...r,assigned_name:ownerName,
+ const recordedOwner=r.assigned_name??context.directory.find((p:any)=>p.id===r.assigned_to)?.name;
+ const teamOwned=crmTeamView&&crmMemberIds.has(String(r.assigned_to));
+ const ownerName=teamOwned?tr('CRM team','فريق علاقات العملاء'):recordedOwner;
+ return {...r,assigned_name:ownerName,recorded_owner_name:teamOwned?recordedOwner:null,
   issue_assignee:r.kind==='issue'?crmIssueAssignee(r,issueAssignments.get(String(r.id)),ar,ownerName):null,
   operational_status:r.kind==='issue'?crmIssueOperationalStatus(r.status,issueFieldState.get(String(r.id))):r.status};
 });
  const name=(member:any)=>context.directory.find((p:any)=>p.id===member)?.name??(ar?'غير مسجّل':'Not recorded');
  const issueAssignee=section==='issue'&&row?crmIssueAssignee(row,issueAssignments.get(String(row.id)),ar,name(row.assigned_to)):null;
  const machineReport=create&&section==='issue'&&scalar(searchParams,'dispatch')==='operator';
- const title=machineReport?tr('Machine not working','عطل ماكينة'):create&&section==='issue'?tr('Quick customer issue','بلاغ عميل سريع'):create?`${tr('Add','إضافة')} ${crmNames[section][ar?1:0]}`:row?.title??(section==='work'?`${tr('Hello','أهلاً')}, ${profile.full_name.split(' ')[0]}`:crmNames[section][ar?1:0]);
+ const title=machineReport?tr('Machine not working','عطل ماكينة'):create&&section==='issue'?tr('Quick customer issue','بلاغ عميل سريع'):create?`${tr('Add','إضافة')} ${crmNames[section][ar?1:0]}`:row?.title??(section==='work'?tr('Work queue','قائمة العمل'):crmNames[section][ar?1:0]);
  const listHref=crmPaths[section];
  const canCreate=context.staff&&['lead','issue','contact','task'].includes(section)||context.manager&&section==='obligation';
  const detailEdit=row?.can_edit&&!(row.kind==='task'&&d.status==='completed')&&!row.archived;
@@ -176,35 +192,36 @@ if(issueIds.length&&db){
  const taskProofImages=section==='task'?(context.documents??[]).filter((doc:any)=>String(doc.mime_type??'').toLowerCase().startsWith('image/')).length:0;
  const fieldWorkReadyForCrm=section==='issue'&&latestDispatch?.dispatch_state==='fixed';
  const workMetrics = [
-  ['issue_action','Issues requiring action','مشاكل تحتاج إجراء','/issues?status=open'],
+  ['issue_action','Open or in-progress issues','بلاغات مفتوحة أو قيد العمل','/issues?window=all'],
+  ['rent_week','Rent due soon or overdue','إيجار مستحق قريباً أو متأخر','/relationships/obligations?status=open&window=all'],
   ['issue_waiting','Waiting on someone else','بانتظار طرف آخر','/issues?status=waiting'],
   ['leads_today','Lead follow-ups today','متابعات الجهات اليوم','/locations-pipeline?window=today'],
   ['leads_overdue','Overdue leads','جهات متأخرة','/locations-pipeline?window=overdue'],
   ['locations_today','Location follow-ups','متابعات المواقع','/relationships?window=today'],
   ['admin_today','Administrative tasks','مهام إدارية','/follow-ups?type=admin&window=today'],
-  ['rent_week','Rent due soon or overdue','الإيجار المستحق قريباً أو المتأخر','/relationships/obligations?status=open&window=all'],
   ['meetings_today','Meetings today','مواعيد اليوم','/follow-ups?type=meeting&window=today'],
   ['recent_completed','Recently completed','أُنجز مؤخراً','/follow-ups?window=completed']
  ].filter(x=>context.staff||['issue_action','recent_completed'].includes(x[0]));
  const workExtraFiltersSelected=Boolean(filters.assigned_to||filters.status||filters.created_from||filters.created_to||filters.archived==='true'||filters.practice==='true');
  return <div className="min-w-0 space-y-5" dir={ar?'rtl':'ltr'}>
   <CrmRefresh/>
-  <PageHeader title={title} subtitle={row?tr('Ownership, next action and complete relationship history.','المسؤول والخطوة القادمة وسجل العلاقة.'):machineReport?tr('Report the fault. Active operators will see a shared alert and can claim it. They record what happened and close a machine-only issue when fixed.','سجّل العطل. يظهر البلاغ للمشغّلين النشطين ليستلمه أحدهم، ويسجّل ما حدث ويغلق بلاغ الماكينة بعد إصلاحها.'):create&&section==='issue'?tr('Record only the essentials now. After saving, open the case to assign field work, follow up with the customer, record compensation and close it.','سجّل الأساسيات فقط الآن. بعد الحفظ افتح البلاغ لتعيين العمل الميداني ومتابعة العميل وتسجيل التعويض ثم إغلاقه.'):tr('External conversations happen by phone, WhatsApp and visits. The outcome and next action live here.','التواصل الخارجي بالمكالمات وواتساب والزيارات. النتيجة والخطوة القادمة تُسجّلان هنا.')} action={row||create?<Link className="btn-secondary" href={listHref}>{tr('Back to list','العودة للقائمة')}</Link>:canCreate?<Link className="btn-primary" href={section==='obligation'&&filters.location_id?`${listHref}/new?${new URLSearchParams({location_id:filters.location_id})}`:`${listHref}/new`}>+ {section==='issue'?tr('Quick customer issue','بلاغ عميل سريع'):section==='lead'?tr('Add lead','إضافة جهة'):section==='obligation'?tr('Add rent obligation','إضافة استحقاق إيجار'):tr('Add record','إضافة سجل')}</Link>:null}/>
+  <div id={section==='work'?'crm-work-queue':undefined} className="scroll-mt-4"><PageHeader title={title} subtitle={row?tr('Ownership, next action and complete relationship history.','المسؤول والخطوة القادمة وسجل العلاقة.'):machineReport?tr('Report the fault. Active operators will see a shared alert and can claim it. They record what happened and close a machine-only issue when fixed.','سجّل العطل. يظهر البلاغ للمشغّلين النشطين ليستلمه أحدهم، ويسجّل ما حدث ويغلق بلاغ الماكينة بعد إصلاحها.'):create&&section==='issue'?tr('Record only the essentials now. After saving, open the case to assign field work, follow up with the customer, record compensation and close it.','سجّل الأساسيات فقط الآن. بعد الحفظ افتح البلاغ لتعيين العمل الميداني ومتابعة العميل وتسجيل التعويض ثم إغلاقه.'):tr('External conversations happen by phone, WhatsApp and visits. The outcome and next action live here.','التواصل الخارجي بالمكالمات وواتساب والزيارات. النتيجة والخطوة القادمة تُسجّلان هنا.')} action={row||create?<Link className="btn-secondary" href={listHref}>{tr('Back to list','العودة للقائمة')}</Link>:canCreate?<Link className="btn-primary" href={section==='obligation'&&filters.location_id?`${listHref}/new?${new URLSearchParams({location_id:filters.location_id})}`:`${listHref}/new`}>+ {section==='issue'?tr('Quick customer issue','بلاغ عميل سريع'):section==='lead'?tr('Add lead','إضافة جهة'):section==='obligation'?tr('Add rent obligation','إضافة استحقاق إيجار'):tr('Add record','إضافة سجل')}</Link>:null}/></div>
   {section==='work'&&context.staff?<CrmWelcome userId={profile.id}/>:null}
-  {section==='work'&&context.staff&&support?<CustomerSupportPanel data={support} ar={ar}/>:null}
   {!row&&!create&&section==='work'?<>
+   <p className="text-xs text-slate-600">{filters.scope==='mine'&&crmTeamView?tr('Summary of shared CRM team records. Individual ownership remains visible on each record.','ملخص سجلات فريق علاقات العملاء المشتركة. تبقى المسؤولية الفردية ظاهرة في كل سجل.'):tr('Summary for the selected ownership scope, independent of the date and search filters below.','ملخص لنطاق المسؤولية المحدد، مستقل عن مرشحات التاريخ والبحث أدناه.')}</p>
    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{workMetrics.slice(0,4).map(([key,en,arabic,href])=>
-    <Link key={key} href={`${href}&scope=${filters.scope??'mine'}`} className="block min-w-0 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-      <span className="text-xs font-medium text-slate-600">{tr(en,arabic)}</span><strong className="mt-1 block text-2xl text-slate-950">{context.counts[key]??0}</strong>
+    <Link key={key} href={`${href}&scope=${filters.scope??'mine'}`} className={`block min-w-0 rounded-xl border bg-white p-3 shadow-sm ${key==='leads_overdue'&&Number(context.counts?.[key])>0?'border-rose-200':'border-slate-200'}`}>
+      <span className="text-xs font-medium text-slate-600">{tr(en,arabic)}</span><strong className="mt-1 block text-2xl text-slate-950">{context.counts?.[key]??'—'}</strong>
     </Link>)}</div>
    {workMetrics.length>4?<details className="rounded-xl border border-slate-200 bg-white p-3">
     <summary className="cursor-pointer text-sm font-semibold text-slate-700">{tr('More work metrics','مؤشرات العمل الأخرى')} ({workMetrics.length-4})</summary>
     <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{workMetrics.slice(4).map(([key,en,arabic,href])=>
       <Link key={key} href={`${href}&scope=${filters.scope??'mine'}`} className="block min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
-        <span className="text-xs font-medium text-slate-600">{tr(en,arabic)}</span><strong className="mt-1 block text-xl text-slate-950">{context.counts[key]??0}</strong>
+        <span className="text-xs font-medium text-slate-600">{tr(en,arabic)}</span><strong className="mt-1 block text-xl text-slate-950">{context.counts?.[key]??'—'}</strong>
       </Link>)}</div>
    </details>:null}
-   <div className="flex flex-wrap gap-2">{context.staff?<><Link className="btn-secondary" href="/locations-pipeline/new">+ {tr('Add lead','إضافة جهة')}</Link><Link className="btn-secondary" href="/follow-ups/new">+ {tr('Follow-up','متابعة')}</Link></>:null}{context.manager?<Link className="btn-secondary" href="/my-work/team">{tr('Management view','عرض الإدارة')}</Link>:null}</div>
+   <div className="flex flex-wrap gap-2">{context.staff?<><a className="btn-secondary" href="#crm-support-queue">{tr('Support queue','قائمة دعم العملاء')}</a><Link className="btn-secondary" href="/locations-pipeline/new">+ {tr('Add lead','إضافة جهة')}</Link><Link className="btn-secondary" href="/follow-ups/new">+ {tr('Follow-up','متابعة')}</Link></>:null}{context.manager?<Link className="btn-secondary" href="/my-work/team">{tr('Management view','عرض الإدارة')}</Link>:null}</div>
+   {priorityContent}
   </>:null}
   {create?canCreate?<section className="surface-card"><CrmRecordForm kind={kind} context={context} userId={profile.id} ar={ar} machineReport={machineReport} defaultLocationId={section==='obligation'?filters.location_id:undefined}/></section>:<ErrorState title={tr('Not permitted','غير مسموح')} body={tr('Your role cannot create this record.','دورك لا يسمح بإنشاء هذا السجل.')}/>:null}
   {!row&&!create?<>
@@ -218,7 +235,7 @@ if(issueIds.length&&db){
    </section>:null}
    <form method="get" action={listHref} className="surface-card grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
     <label className="text-sm">{tr('Search name, phone or notes','البحث بالاسم أو الهاتف أو الملاحظات')}<input name="q" defaultValue={filters.q} className="field-input mt-1" placeholder={tr('Search…','بحث…')}/></label>
-    <label className="text-sm">{tr('Ownership','المسؤولية')}<select name="scope" defaultValue={filters.scope??'all'} className="field-input mt-1"><option value="mine">{tr('Mine','المسند إليّ')}</option><option value="all">{tr('All permitted records','كل السجلات المسموح بها')}</option></select></label>
+    <label className="text-sm">{tr('Ownership','المسؤولية')}<select name="scope" defaultValue={filters.scope??'all'} className="field-input mt-1"><option value="mine">{crmTeamView?tr('CRM team work','عمل فريق علاقات العملاء'):tr('Mine','المسند إليّ')}</option><option value="all">{tr('All permitted records','كل السجلات المسموح بها')}</option></select></label>
     <label className="text-sm">{tr('When','الوقت')}<select name="window" defaultValue={filters.window??'all'} className="field-input mt-1">{[['all','All','الكل'],['attention','Needs attention','يحتاج متابعة'],['today','Today','اليوم'],['overdue','Overdue','متأخر'],['week','This week','هذا الأسبوع'],['completed','Completed','مكتمل']].map(([v,en,arabic])=><option key={v} value={v}>{tr(en,arabic)}</option>)}</select></label>
     <details className="sm:col-span-2 lg:col-span-4" open={workExtraFiltersSelected||Boolean(filters.location_id||filters.machine_id||filters.type||filters.area||filters.payment_month||filters.agreement_type||filters.open_issues)}>
      <summary className="cursor-pointer rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700">{tr('More filters','فلاتر إضافية')}</summary>
@@ -240,10 +257,11 @@ if(issueIds.length&&db){
     <div className="flex items-end gap-2"><button className="btn-primary">{tr('Apply','تطبيق')}</button><Link className="btn-secondary" href={listHref}>{tr('Reset','إعادة ضبط')}</Link></div>
    </form>
    {section==='management'?<section className="surface-card"><h2 className="font-semibold">{tr('Team activity — last 30 days','نشاط الفريق — آخر 30 يوماً')}</h2><p className="mt-2 text-xs text-slate-500">{tr('Activity since this connected workflow was introduced; practice records are excluded. Handled and overdue counts show the current position.','النشاط المسجّل منذ بدء العمل المترابط؛ تُستبعد سجلات التدريب. أعداد المسؤوليات والمتأخرات تمثل الوضع الحالي.')}</p><div className="mt-4 grid gap-3 lg:grid-cols-2">{context.performance?.map((p:any)=><div key={p.id} className="rounded-xl border p-4"><strong>{p.name}</strong><dl className="mt-3 grid grid-cols-2 gap-2 text-sm">{[['issues_handled','Current issues','المشاكل المسندة'],['issues_resolved','Resolved','تم حلها'],['average_resolution_hours','Average hours to resolve','متوسط ساعات الحل'],['leads_contacted','Leads contacted','جهات تم التواصل معها'],['proposals_sent','Proposals sent','العروض المرسلة'],['accepted','Accepted locations','الجهات المقبولة'],['tasks_completed','Tasks completed','المتابعات المكتملة'],['overdue_followups','Overdue follow-ups','المتابعات المتأخرة']].map(([key,en,arabic])=><div key={key}><dt className="text-xs text-slate-500">{tr(en,arabic)}</dt><dd className="font-semibold">{p[key]??'—'}</dd></div>)}</dl></div>)}</div></section>:null}
-   <div className="flex justify-between text-sm text-slate-600"><h2 className="font-semibold">{section==='work'?(crmTeamView?tr('CRM team work queue','قائمة عمل فريق علاقات العملاء'):filters.scope==='all'?tr('All permitted work','كل العمل المسموح'):tr('Your work queue','قائمة عملك')):crmNames[section][ar?1:0]}</h2><span>{context.total} {tr('records','سجل')}{section==='issue'?` · ${tr('Newest first','الأحدث أولاً')}`:''}</span></div>
+   <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600"><h2 className="font-semibold text-slate-900">{section==='work'?(filters.scope==='all'?tr('All permitted work','كل العمل المسموح'):crmTeamView?tr('CRM team work queue','قائمة عمل فريق علاقات العملاء'):tr('Your work queue','قائمة عملك')):crmNames[section][ar?1:0]}</h2><span>{context.total} {tr('records','سجل')}{section==='issue'?` · ${tr('Newest first','الأحدث أولاً')}`:''}</span></div>
    {rows.length?section==='obligation'?<RentPaymentRows rows={rows} ar={ar}/>:section==='location'&&context.staff?<LocationRows rows={rows} ar={ar}/>:<RecordRows rows={rows} ar={ar} staff={context.staff}/>:<EmptyState title={tr('No matching records','لا توجد سجلات مطابقة')} body={tr('No records match these filters. Resolved and completed records remain available through the status and date filters.','لا توجد سجلات بهذه المرشحات. تبقى السجلات المحلولة والمكتملة متاحة من مرشحات الحالة والتاريخ.')}/>}
    <div className="flex justify-between gap-2">{context.offset>0?<Link className="btn-secondary" href={`${listHref}?${new URLSearchParams({...filters,offset:String(Math.max(0,context.offset-40))})}`}>{tr('Previous','السابق')}</Link>:<span/>}{context.offset+40<context.total?<Link className="btn-secondary" href={`${listHref}?${new URLSearchParams({...filters,offset:String(context.offset+40)})}`}>{tr('Next','التالي')}</Link>:null}</div>
    <p className="text-xs text-slate-500">{tr('Refreshes while this page is open. No messages or payments are sent automatically.','تتحدّث البيانات أثناء فتح الصفحة. لا تُرسل رسائل أو دفعات تلقائياً.')}</p>
+   {section==='work'&&context.staff?<section id="crm-support-queue" className="scroll-mt-4">{support?<CustomerSupportPanel data={support} ar={ar}/>:<p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{tr('Support summary could not be loaded. Open Customer Issues to check cases.','تعذر تحميل ملخص الدعم. افتح بلاغات العملاء لمراجعة الحالات.')} <Link className="link-secondary" href="/issues">{tr('Open cases','فتح البلاغات')}</Link></p>}</section>:null}
   </>:null}
   {row&&!create?<>
    <section className="surface-card space-y-4"><div className="flex flex-wrap items-center gap-2"><Badge status={row.status} ar={ar}/>{row.archived?<span className="text-sm text-amber-900">{tr('Archived — history preserved','مؤرشف — السجل محفوظ')}</span>:null}{row.is_practice?<span className="text-sm text-amber-900">{tr('Practice only','للتدريب فقط')}</span>:null}{d.is_historical?<span className="rounded-full border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-900">{tr('Historical record','سجل تاريخي')}</span>:null}</div>

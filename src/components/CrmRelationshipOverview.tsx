@@ -40,6 +40,9 @@ export async function CrmRelationshipOverview(){
   .filter(row=>!row.data?.is_historical&&(row.status==='open'||(row.status==='paid'&&!row.data?.finance_verified_at)))
   .sort((a,b)=>String(a.due_date??'9999').localeCompare(String(b.due_date??'9999')));
  const today=String(locationResult.data?.today??'');
+ const totalLocations=Number.isSafeInteger(locationResult.data?.total)?Number(locationResult.data.total):null;
+ const totalPaymentRecords=Number.isSafeInteger(paymentResult.data?.total)?Number(paymentResult.data.total):null;
+ const paymentsComplete=totalPaymentRecords!==null&&totalPaymentRecords<=((paymentResult.data?.rows??[]) as any[]).length;
  return <div className="space-y-5" dir={ar?'rtl':'ltr'}>
   <section className="surface-card">
    <div className="flex flex-wrap items-start justify-between gap-3">
@@ -47,10 +50,11 @@ export async function CrmRelationshipOverview(){
      <h2 className="text-lg font-semibold">{tr('Your current Snacky locations','مواقع سناكي الحالية المسؤولة عنها')}</h2>
      <p className="mt-1 text-sm text-slate-600">{tr('These relationships are part of your work even when no visit is due today. Open a location to see its contacts, history, machines, rent terms and next follow-up.','هذه العلاقات جزء من عملك حتى لو لم تكن هناك زيارة مستحقة اليوم. افتحي الموقع لرؤية جهات الاتصال والسجل والماكينات وشروط الإيجار والمتابعة القادمة.')}</p>
     </div>
-    <span className="rounded-full border px-3 py-1 text-sm font-semibold">{locations.length}</span>
+    <Link className="btn-secondary" href="/relationships?scope=mine&window=all">{tr('All my locations','كل مواقعي')} ({totalLocations??'—'})</Link>
    </div>
-   <div className="mt-4 grid gap-3 lg:grid-cols-2">
-    {locations.map(row=>{
+   <p className="mt-3 text-xs text-slate-600">{tr('Location preview','عرض مختصر للمواقع')} · {Math.min(locations.length,4)} / {totalLocations??'—'}</p>
+   <div className="mt-3 grid gap-3 lg:grid-cols-2">
+    {locations.slice(0,4).map(row=>{
      const d=row.data??{},rel=d.relationship??{},fixed=rel.agreement_type==='fixed_rent';
      return <article className="rounded-xl border border-slate-200 bg-white p-4" key={row.id}>
       <div className="flex items-start justify-between gap-3">
@@ -78,10 +82,11 @@ export async function CrmRelationshipOverview(){
      <h2 className="text-lg font-semibold">{tr('Location rent & payments','إيجارات ودفعات المواقع')}</h2>
      <p className="mt-1 text-sm text-slate-600">{tr('Unpaid and overdue rent stays visible until it is reported paid. Recurring rent creates a new payment obligation automatically when each payment period approaches.','الإيجار غير المدفوع أو المتأخر يبقى ظاهراً حتى يتم تسجيل دفعه. الإيجار الدوري ينشئ التزام دفع جديداً تلقائياً عند اقتراب كل موعد دفع.')}</p>
     </div>
-    <Link className="btn-secondary" href="/relationships/obligations">{tr('Open all payments','فتح كل الدفعات')}</Link>
+    <Link className="btn-secondary" href="/relationships/obligations?scope=mine&window=all">{tr('Open all payments','فتح كل الدفعات')}</Link>
    </div>
-   <div className="mt-4 space-y-3">
-    {payments.length?payments.map(row=>{
+   <p className="mt-3 text-xs text-slate-600">{tr('Preview only. Check the full rent ledger for older records and remaining obligations.','عرض مختصر فقط. راجع سجل الإيجار الكامل للسجلات الأقدم والاستحقاقات المتبقية.')}</p>
+   <div className="mt-3 space-y-3">
+    {payments.length?payments.slice(0,5).map(row=>{
      const overdue=row.status==='open'&&row.due_date&&row.due_date<today;
      return <Link href={crmHref('obligation',row.id)} key={row.id} className={`block rounded-xl border p-4 ${overdue?'border-rose-200 bg-rose-50':'border-slate-200 bg-white'}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -89,7 +94,7 @@ export async function CrmRelationshipOverview(){
        <span className="text-sm font-semibold">{overdue?tr('Overdue - unpaid','متأخر - غير مدفوع'):row.status==='paid'?tr('Reported paid - awaiting verification','مسجّل كمدفوع - بانتظار التحقق'):tr('Unpaid','غير مدفوع')}</span>
       </div>
      </Link>;
-    }):<p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">{tr('No open location payment is currently due. The next configured recurring rent date is still visible on each current location above.','لا توجد حالياً دفعة موقع مفتوحة مستحقة. يظل موعد الإيجار الدوري القادم ظاهراً في كل موقع حالي أعلاه.')}</p>}
+    }):<p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">{(paymentsComplete?tr('No unpaid or unverified payment in the permitted records.','لا توجد دفعات غير مدفوعة أو غير متحقق منها في السجلات المسموح بها.'):tr('No outstanding payments in this preview. Open the complete rent list to check all permitted records.','لا توجد دفعات معلقة في هذا العرض. افتح قائمة الإيجار الكاملة للتحقق من جميع السجلات المسموح بها.'))}</p>}
    </div>
   </section>
  </div>;

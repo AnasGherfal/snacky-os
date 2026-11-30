@@ -7,7 +7,12 @@ import { type CrmKind,uuidPattern } from '@/lib/crm-workspace';
 export function CrmRefresh(){
  const router=useRouter();
  useEffect(()=>{
-  const refresh=()=>{if(document.visibilityState==='visible'&&!document.activeElement?.closest('form'))router.refresh();};
+  const refresh=()=>{
+   // A CRM refresh must not replace the current quick-action dialog, a
+   // selected focus batch, or an actively edited form.
+   if(document.visibilityState!=='visible'||document.querySelector('dialog[open], [data-crm-refresh-hold="true"]')||document.activeElement?.closest('form, input, textarea, select, [contenteditable="true"]'))return;
+   router.refresh();
+  };
   const timer=setInterval(refresh,30000);window.addEventListener('focus',refresh);
   return()=>{clearInterval(timer);window.removeEventListener('focus',refresh);};
  },[router]);

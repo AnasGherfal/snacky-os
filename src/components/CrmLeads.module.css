@@ -5,10 +5,10 @@
 .header { display:flex; align-items:center; justify-content:space-between; gap:24px; margin-block-end:22px; }
 .header h1 { font-size:clamp(24px,3vw,32px); font-weight:750; line-height:1.25; letter-spacing:-.02em; margin:4px 0 8px; }
 .header p { margin:0; max-width:760px; line-height:1.7; color:#526075; }
-.header .eyebrow { color:#734020; font-size:12px; font-weight:700; }
+.header .eyebrow { color:#305c37; font-size:12px; font-weight:700; }
 .primary,.secondary { display:inline-flex; min-height:42px; align-items:center; justify-content:center; padding:9px 14px; border-radius:9px; border:1px solid transparent; font-size:13px; font-weight:650; line-height:1.5; text-decoration:none; cursor:pointer; white-space:nowrap; }
-.primary { background:#9a3412; color:white; border-color:#9a3412; }
-.primary:hover { background:#7c2d12; }
+.primary { background:var(--snacky-accent, #305c37); color:white; border-color:var(--snacky-accent, #305c37); }
+.primary:hover { background:var(--snacky-accent-hover, #23472a); }
 .secondary { background:white; color:#334155; border-color:#cbd5e1; }
 .secondary:hover { background:#f1f5f9; border-color:#94a3b8; }
 .quick { display:flex; flex-wrap:wrap; gap:8px; margin-block-end:16px; }
@@ -28,7 +28,7 @@
 .advancedGrid { border-block-start:1px solid #e2e8f0; padding-block-start:14px; margin-block-start:10px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
 .filters .checks { display:flex; flex-wrap:wrap; gap:10px 20px; align-items:center; }
 .filters .checks label { flex-direction:row; align-items:center; gap:8px; min-height:40px; }
-.checks input { width:17px; height:17px; accent-color:#9a3412; }
+.checks input { width:17px; height:17px; accent-color:var(--snacky-accent, #305c37); }
 .listSummary { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:22px 2px 10px; color:#526075; font-size:13px; }
 .listSummary h2 { font-weight:700; font-size:15px; color:#172033; margin:0; }
 .tableRegion { overflow:auto; max-height:72vh; max-height:72dvh; border:1px solid #dce2e9; border-radius:12px; background:white; scrollbar-gutter:stable; }
@@ -41,7 +41,7 @@
 .table .lateRow th:first-child { border-inline-start:3px solid #b91c1c; padding-inline-start:13px; }
 .nameCell { min-width:0; display:flex; flex-direction:column; align-items:start; gap:5px; }
 .leadName { font-size:14px; font-weight:700; color:#172033; line-height:1.5; text-decoration:none; overflow-wrap:anywhere; }
-.leadName:hover { color:#9a3412; text-decoration:underline; text-underline-offset:3px; }
+.leadName:hover { color:var(--snacky-accent, #305c37); text-decoration:underline; text-underline-offset:3px; }
 .openArrow { display:inline-block; margin-inline-start:6px; color:#64748b; font-size:13px; }
 .muted { font-size:12px; font-weight:normal; color:#64748b; line-height:1.5; }
 .flags { display:flex; flex-wrap:wrap; gap:5px; }
@@ -126,3 +126,25 @@
 
 /* Focus tint must not reduce small-text contrast below AA. */
 .focusRow .muted, .focusRow .fieldLabel, .focusRow .mobileMeta dt { color:#475569; }
+
+/* Keep the lead desk visually aligned with Snacky OS and usable at 320px. */
+.header { margin-block-end:14px; gap:12px; }
+.header h1 { font-size:clamp(22px,2.5vw,28px); letter-spacing:normal; }
+.quick,.groupTabs { gap:6px; }
+.quickActive { background:var(--snacky-accent,#305c37); border-color:var(--snacky-accent,#305c37); }
+.tableRegion { max-height:none; }
+.table th,.table td { padding:12px; }
+.table .lateRow th:first-child { padding-inline-start:9px; }
+@media(max-width:767px) {
+ .header > a { width:100%; }
+ .quickLink,.quickActive { min-height:44px; white-space:normal; text-align:center; }
+ .mobile { display:grid; gap:10px; background:transparent; border:0; overflow:visible; }
+ .mobile > li { border:1px solid #dce2e9; background:white; border-radius:12px; padding:14px; min-width:0; }
+ .mobile > li:last-child { border-block-end:1px solid #dce2e9; }
+ .mobileHeading { flex-wrap:wrap; gap:8px; }
+ .mobileHeading > .nameCell { flex:1 1 130px; min-width:0; }
+ .mobileHeading > .stage { max-width:100%; }
+ .mobileNext { padding:10px; background:#f7f9f7; border-radius:8px; }
+ .mobile .contactActions a { min-height:44px; }
+}
+@media(max-width:360px) { .advancedGrid { grid-template-columns:1fr; } .toolbar { gap:8px; } .mobileMeta { gap:8px; } }
