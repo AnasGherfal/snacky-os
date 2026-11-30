@@ -67,7 +67,20 @@ function LocationRows({rows,ar}:{rows:any[];ar:boolean}){
 }
 function RentPaymentRows({rows,ar}:{rows:any[];ar:boolean}){
  const tr=(en:string,arabic:string)=>ar?arabic:en;
- return <div className="surface-card overflow-x-auto"><table className="w-full min-w-[780px] text-start text-sm">
+ return <>
+ <div className="grid gap-3 md:hidden">{rows.map(row=>{const d=row.data??{},paid=row.status==='paid';const status=paid?tr('Paid','مدفوع'):row.status==='open'?row.overdue?tr('Overdue / unpaid','متأخر / غير مدفوع'):tr('Unpaid','غير مدفوع'):crmStatus(row.status,ar);
+ return <article key={row.id} className={`surface-card space-y-3 ${row.overdue&&!paid?'border-rose-200':''}`}>
+  <div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><Link className="block break-words font-bold text-slate-950 hover:underline" href={crmHref('obligation',row.id)}>{row.location_name||row.title}</Link><p className="mt-1 text-xs text-slate-600">{row.title}</p></div><span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${paid?'border-emerald-200 bg-emerald-50 text-emerald-900':row.overdue?'border-rose-200 bg-rose-50 text-rose-900':'border-slate-200 bg-slate-50 text-slate-700'}`}>{status}</span></div>
+  <div className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-3">
+   <div className="min-w-0"><p className="text-xs text-slate-600">{tr('Amount','المبلغ')}</p><bdi className="block break-words text-lg font-bold text-slate-950">{money(d.amount_lyd)}</bdi></div>
+   <div className="min-w-0"><p className="text-xs text-slate-600">{tr('Due date','الاستحقاق')}</p><bdi className="font-semibold">{row.due_date??'—'}</bdi></div>
+   <div className="min-w-0"><p className="text-xs text-slate-600">{tr('Rent period','فترة الإيجار')}</p><p className="break-words text-sm font-medium">{rentPeriodLabel(d,ar)}</p></div>
+   <div className="min-w-0"><p className="text-xs text-slate-600">{tr('Actual paid date','تاريخ الدفع الفعلي')}</p><bdi className="text-sm font-medium">{paid?(d.payment_date??tr('Not recorded','غير مسجّل')):'—'}</bdi></div>
+  </div>
+  {paid?<p className={`text-xs font-semibold ${!d.is_historical&&!d.finance_verified_at?'text-amber-800':'text-slate-600'}`}>{d.is_historical?tr('Historical record','سجل تاريخي'):d.finance_verified_at?tr('Finance verified','تم التحقق المالي'):tr('Reported, not verified','مسجّل، غير متحقق مالياً')}</p>:null}
+  <Link className={row.can_edit&&row.status==='open'&&!d.is_historical?'btn-primary w-full':'btn-secondary w-full'} href={crmHref('obligation',row.id)}>{row.can_edit&&row.status==='open'&&!d.is_historical?tr('Record payment','تسجيل الدفع'):tr('View record','عرض السجل')}</Link>
+ </article>})}</div>
+ <div className="surface-card hidden overflow-x-auto md:block"><table className="w-full min-w-[780px] text-start text-sm">
  <thead><tr className="border-b text-xs text-slate-600">{[['Location / record','الموقع / السجل'],['Rent period','فترة الإيجار'],['Amount','المبلغ'],['Due date','الاستحقاق'],['Payment status','حالة الدفع'],['Actual paid date','تاريخ الدفع الفعلي'],['Action','الإجراء']].map(([en,arabic])=><th key={en} scope="col" className="p-3 text-start">{tr(en,arabic)}</th>)}</tr></thead>
  <tbody>{rows.map(row=>{const d=row.data??{};const paid=row.status==='paid';return <tr key={row.id} className="border-b last:border-0">
  <td className="p-3"><Link className="font-semibold underline" href={crmHref('obligation',row.id)}>{row.location_name||row.title}</Link><p className="mt-1 text-xs text-slate-500">{row.title}</p></td>
@@ -75,7 +88,7 @@ function RentPaymentRows({rows,ar}:{rows:any[];ar:boolean}){
  <td className="p-3"><span className={paid?'font-semibold text-emerald-800':row.overdue?'font-semibold text-rose-800':'font-semibold text-slate-800'}>{paid?tr('Paid','مدفوع'):row.status==='open'?row.overdue?tr('Overdue / unpaid','متأخر / غير مدفوع'):tr('Unpaid','غير مدفوع'):crmStatus(row.status,ar)}</span>{paid?<p className="mt-1 text-xs text-slate-600">{d.is_historical?tr('Historical record','سجل تاريخي'):d.finance_verified_at?tr('Finance verified','تم التحقق المالي'):tr('Reported, not verified','مسجّل، غير متحقق مالياً')}</p>:null}</td>
  <td className="p-3 whitespace-nowrap">{paid?(d.payment_date??tr('Not recorded','غير مسجّل')):'—'}</td>
  <td className="p-3"><Link className="btn-secondary whitespace-nowrap" href={crmHref('obligation',row.id)}>{row.can_edit&&row.status==='open'&&!d.is_historical?tr('Record payment','تسجيل الدفع'):tr('View record','عرض السجل')}</Link></td>
- </tr>})}</tbody></table></div>;
+ </tr>})}</tbody></table></div></>;
 }
 function RecordRows({rows,ar,staff}:{rows:any[];ar:boolean;staff:boolean}){
  const tr=(en:string,arabic:string)=>ar?arabic:en;
