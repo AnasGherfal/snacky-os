@@ -16,10 +16,13 @@ export function qaSmokeReadiness(env){
  if(!env.NEXT_PUBLIC_SUPABASE_ANON_KEY||!env.SUPABASE_SERVICE_ROLE_KEY)return {run:false,fail:true,reason:"Local QA keys are missing."};
  return {run:true,fail:false,reason:null};
 }
-export function classifyQaPage({status,location,body=""},expected){
+export function classifyQaPage({status,location,body=""},expected,baseUrl="http://127.0.0.1:3001"){
  if(expected==="allowed"){
-  return status===200&&!location&&!/Application error:|Server Components render|<title>404:|NEXT_HTTP_ERROR_FALLBACK;404/i.test(body);
+  return status===200&&!location&&!/Application error:|Server Components render|<title>404:|NEXT_HTTP_ERROR_FALLBACK;404|NEXT_REDIRECT;|<meta[^>]+id=["\x27]__next-page-redirect/i.test(body);
  }
- if(expected==="denied")return [303,307,308].includes(status)&&typeof location==="string"&&/^\/(?:unauthorized)(?:[/?#]|$)/.test(location);
+ if(expected==="denied"){
+  if(![303,307,308].includes(status)||typeof location!=="string")return false;
+  try{const base=new URL(baseUrl),url=new URL(location,base);return url.origin===base.origin&&url.pathname==="/unauthorized";}catch{return false;}
+ }
  return false;
 }
