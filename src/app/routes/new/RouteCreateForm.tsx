@@ -9,6 +9,7 @@ import type { RouteRecommendationDiagnostics } from "@/app/routes/new/types";
 import { FormField, FormSection, SecondaryButton } from "@/components/ui";
 import { useLanguage } from "@/components/I18nProvider";
 import { formatMachineDisplayName } from "@/lib/machine-site-display";
+import { filterRouteMachineChoices } from "@/lib/route-machine-choice-filter";
 import { comparePickupProductRows, groupRouteItemsForDisplay } from "@/lib/route-pickup-checklist";
 import { availableRouteStockForMachine, remainingRouteStock } from "@/lib/route-stock-allocation";
 import { refreshXyRoutePlanningDataAction } from "@/lib/xy-vms-actions";
@@ -318,6 +319,9 @@ export function RouteCreateForm({
   const [assignmentMode, setAssignmentMode] = useState<"unassigned" | "assigned">("assigned");
   const [operatorId, setOperatorId] = useState("");
   const [machineIds, setMachineIds] = useState<string[]>([]);
+  const [machineChoiceSearch,setMachineChoiceSearch]=useState("");
+  const [selectedMachinesOnly,setSelectedMachinesOnly]=useState(false);
+  const visibleMachineChoices=useMemo(()=>filterRouteMachineChoices(machines,machineChoiceSearch,selectedMachinesOnly,machineIds),[machines,machineChoiceSearch,selectedMachinesOnly,machineIds]);
   const [recommendationKeys, setRecommendationKeys] = useState<string[]>([]);
   const [finalTakeByRecommendationGroup, setFinalTakeByRecommendationGroup] = useState<Record<string, number>>({});
   const [manualStopItems, setManualStopItems] = useState<ManualStopItem[]>([]);
@@ -1561,7 +1565,7 @@ export function RouteCreateForm({
   ]));
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6" aria-busy={saving}>
+    <form onSubmit={handleSubmit} className="space-y-5" dir={locale==="ar"?"rtl":"ltr"} aria-busy={saving}>
       {storedRouteRecovery !== "none" ? (
         <section role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
           <h2 className="font-semibold">{tr(locale, "Previous route save requires verification", "حفظ جولة سابقة يحتاج إلى تحقق")}</h2>
@@ -1616,7 +1620,7 @@ export function RouteCreateForm({
       ) : null}
 
       <nav aria-label={tr(locale, "Route creation progress", "تقدم إنشاء الجولة")} className="surface-card p-2">
-        <ol className={`grid gap-2 ${builderSteps.length === 4 ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+        <ol className={`grid grid-cols-2 gap-2 ${builderSteps.length === 4 ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
           {builderSteps.map((step, index) => {
             const active = step.id === builderStep;
             const completed = index < activeBuilderStepIndex;
@@ -2747,8 +2751,18 @@ export function RouteCreateForm({
                 ) : null}
               </div>
 
+              <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-3" aria-label={tr(locale,"Find route machines","البحث عن ماكينات الجولة")}>
+                <label className="block text-sm font-semibold text-slate-800">{tr(locale,"Search machine name, site or code","البحث بالماكينة أو الموقع أو الرمز")}<input type="search" className="field-input mt-1" value={machineChoiceSearch} onChange={event=>setMachineChoiceSearch(event.target.value)} onKeyDown={event=>{if(event.key==="Enter")event.preventDefault();}} placeholder={tr(locale,"Search machines…","ابحث عن ماكينة…")}/></label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" aria-pressed={!selectedMachinesOnly} className={!selectedMachinesOnly?"btn-primary":"btn-secondary"} onClick={()=>setSelectedMachinesOnly(false)}>{tr(locale,"All machines","كل الماكينات")}</button>
+                  <button type="button" aria-pressed={selectedMachinesOnly} className={selectedMachinesOnly?"btn-primary":"btn-secondary"} onClick={()=>setSelectedMachinesOnly(true)}>{tr(locale,"Selected only","المحددة فقط")} ({machineIds.length})</button>
+                  {machineChoiceSearch||selectedMachinesOnly?<button type="button" className="btn-secondary" onClick={()=>{setMachineChoiceSearch("");setSelectedMachinesOnly(false);}}>{tr(locale,"Clear filters","إلغاء التصفية")}</button>:null}
+                </div>
+                <p className="text-xs text-slate-600" role="status"><bdi>{visibleMachineChoices.length}/{machines.length}</bdi> {tr(locale,"machines shown. Filters do not remove any selected stops.","ماكينة معروضة. التصفية لا تزيل أي موقع محدد.")}</p>
+              </section>
+              {!visibleMachineChoices.length?<div className="rounded-xl border border-dashed p-5 text-center text-sm text-slate-600">{tr(locale,"No machines match this view. Clear the filters to see all machines.","لا توجد ماكينات مطابقة. امسح التصفية لعرض جميع الماكينات.")}</div>:null}
               <div className="grid gap-3 lg:grid-cols-2">
-                {machines.map((machine) => {
+                {visibleMachineChoices.map((machine) => {
                   const selected = machineIds.includes(machine.id);
                   const recommendationsForMachine = (recommendationGroupsByMachine.get(machine.id) ?? []).filter((group) => group.defaultFinalTakeTotal > 0);
                   const recommendationsAreStale = staleRecommendationMachineIds.has(machine.id);
@@ -2764,7 +2778,7 @@ export function RouteCreateForm({
                           checked={selected}
                           onChange={() => toggleRouteMachine(machine.id)}
                           className="mt-1 h-5 w-5 shrink-0"
-                          disabled={saving}
+                          disabled={saving || smartPlanning || uncertainRouteSave}
                         />
                         <label htmlFor={`route-machine-${machine.id}`} className="min-w-0 flex-1 cursor-pointer">
                           <span className="block font-semibold text-slate-950">{machineLabel(machine)}</span>
@@ -2864,7 +2878,7 @@ export function RouteCreateForm({
         </FormSection>
       ) : null}
 
-      <div className="sticky bottom-3 z-20 -mx-3 flex flex-col gap-3 border-t border-slate-200 bg-slate-100/95 px-3 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:border-0 sm:bg-transparent sm:p-0">
+      <div className="route-builder-footer sticky bottom-0 z-20 -mx-3 flex flex-col gap-2 border-t border-slate-200 bg-white/95 px-3 py-3 backdrop-blur sm:static sm:mx-0 sm:flex-row sm:border-0 sm:bg-transparent sm:p-0">
         <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 sm:flex-1">
           <div className="font-semibold text-slate-900">
             {builderStep === "details" ? tr(locale, "Start with the route date and assignment", "ابدأ بتاريخ الجولة والإسناد") : builderStep === "machines" ? tr(locale, `${machineIds.length} machine stops selected`, `تم تحديد ${machineIds.length} مواقع أجهزة`) : creationMode === "stops_only" ? tr(locale, `${machineIds.length} machine stops planned · products added later at storage`, `${machineIds.length} مواقع أجهزة مخططة · تضاف المنتجات لاحقًا في المخزن`) : tr(locale, `${selectedProducts.length} products selected · ${plannedRouteStock.reduce((sum, item) => sum + unitQuantity(item.quantity), 0)} total units`, `${selectedProducts.length} منتجات محددة · ${plannedRouteStock.reduce((sum, item) => sum + unitQuantity(item.quantity), 0)} وحدة إجمالًا`)}

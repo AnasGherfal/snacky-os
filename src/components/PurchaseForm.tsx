@@ -11,6 +11,7 @@ import { FINANCE_ACCOUNTS } from "@/lib/finance-balance";
 import { latestKnownProductUnitCost, resolvePurchaseUnitCost } from "@/lib/purchase-cost-memory";
 import type { PurchaseSubmitResult } from "@/lib/purchase-actions";
 import type { ReceiptConfidenceLabel, ReceiptLineAction, ReceiptScanDraft } from "@/lib/receipt-scan-types";
+import { supplierPaymentToday, supplierPaymentDate } from "@/lib/supplier-payment-state";
 import { readRestockShoppingList, type RestockShoppingListItem } from "@/lib/restock-shopping-list";
 
 type SupplierOption = { id: string; name: string };
@@ -167,7 +168,7 @@ function money(value: number) {
 }
 
 function todayDate() {
-  return new Date().toISOString().slice(0, 10);
+  return supplierPaymentToday();
 }
 
 function detailsFromInitial(initialPurchase?: InitialPurchase, defaultReceivingStorageLocationId = ""): PurchaseDetailsState {
@@ -626,6 +627,7 @@ export function PurchaseForm({
   const supplierSaveInFlightRef = useRef(false);
   const submitMessageRef = useRef<HTMLDivElement | null>(null);
   const lastAppliedScanKey = useRef(0);
+  const purchaseDateExplicitlySet = useRef(Boolean(initialPurchase?.purchaseDate));
   const restockPrefillAppliedRef = useRef(false);
   const receiptObjectUrlRef = useRef<string | null>(null);
   const defaultReceivingStorageLocationId = storageLocations.length === 1 ? storageLocations[0].id : "";
@@ -681,6 +683,7 @@ export function PurchaseForm({
   }, [defaultReceivingStorageLocationId, initialLines, initialPurchase]);
 
   const applyLocalDraft = (draft: LocalPurchaseDraft) => {
+    purchaseDateExplicitlySet.current=Boolean(draft.details?.purchaseDate);
     if (validClientSubmissionId(draft.clientSubmissionId)) {
       setClientSubmissionId(draft.clientSubmissionId);
     }
@@ -742,7 +745,7 @@ export function PurchaseForm({
     const timer = window.setTimeout(() => {
       setDetails((current) => ({
         supplierId: current.supplierId || receiptScan.supplierId || "",
-        purchaseDate: current.purchaseDate || receiptScan.receiptDate || todayDate(),
+        purchaseDate: !purchaseDateExplicitlySet.current && receiptScan.receiptDate && supplierPaymentDate(receiptScan.receiptDate) ? receiptScan.receiptDate : current.purchaseDate || todayDate(),
         receiptNumber: current.receiptNumber || receiptScan.receiptNumber || "",
         paymentMethod: current.paymentMethod,
         paymentStatus: current.paymentStatus,
@@ -1359,7 +1362,7 @@ export function PurchaseForm({
             {detailsErrors.supplierId ? <p className="mt-2 text-xs font-medium text-rose-700">{detailsErrors.supplierId}</p> : null}
           </FormField>
           <FormField label="Purchase date" required>
-            <input name="purchase_date" type="date" required value={details.purchaseDate} onChange={(event) => setDetails((current) => ({ ...current, purchaseDate: event.target.value }))} className="field-input" />
+            <input name="purchase_date" type="date" required value={details.purchaseDate} onChange={(event) => {purchaseDateExplicitlySet.current=true;setDetails((current) => ({ ...current, purchaseDate: event.target.value }));}} className="field-input" />
             {detailsErrors.purchaseDate ? <p className="mt-2 text-xs font-medium text-rose-700">{detailsErrors.purchaseDate}</p> : null}
           </FormField>
           <FormField label="Receipt / invoice number">

@@ -1,7 +1,8 @@
 "use client";
 
 import { PurchaseReceiptPicker } from "@/components/PurchaseReceiptPicker";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useLanguage } from "@/components/I18nProvider";
 import { LocalDraftForm } from "@/components/LocalDraft";
 import { BoxAwarePurchaseForm as PurchaseForm } from "@/components/BoxAwarePurchaseForm";
 import { FormSection } from "@/components/ui";
@@ -67,6 +68,13 @@ export function NewPurchaseWithReceiptScan({
   canAddProducts?: boolean;
   prefillSource?: string | null;
 }) {
+  const {locale}=useLanguage();
+  const tr=(en:string,ar:string)=>locale==="ar"?ar:en;
+  const scanInFlight=useRef(false);
+  const scanRevision=useRef(0);
+  const scanApplied=useRef(false);
+  const previewUrlRef=useRef<string|null>(null);
+  useEffect(()=>()=>{if(previewUrlRef.current)URL.revokeObjectURL(previewUrlRef.current);},[]);
   const [pendingScan, setPendingScan] = useState<ReceiptScanDraft | null>(null);
   const [appliedScan, setAppliedScan] = useState<ReceiptScanDraft | null>(null);
   const [appliedScanKey, setAppliedScanKey] = useState(0);
@@ -78,6 +86,10 @@ export function NewPurchaseWithReceiptScan({
   const [isScanning, setIsScanning] = useState(false);
 
   async function handleScan(formData: FormData) {
+    if(scanInFlight.current||scanApplied.current)return;
+    scanInFlight.current=true;
+    const revision=++scanRevision.current;
+    setPendingScan(null); // Never leave an earlier result applicable during a new attempt.
     setIsScanning(true);
     setError("");
     setUploadWarning("");
@@ -90,45 +102,43 @@ export function NewPurchaseWithReceiptScan({
       if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : "Could not scan receipt. You can still enter the purchase manually.");
       const draft = payload.draft as ReceiptScanDraft | null | undefined;
       if (!draft) throw new Error("Could not scan receipt. You can still enter the purchase manually.");
+      if(revision!==scanRevision.current)return;
       setPendingScan(draft);
       setUploadWarning(payload.uploadWarning || "");
       if (draft.status === "failed") {
         setError("Could not scan this receipt with AI. You can still enter the purchase manually.");
       }
     } catch (scanError) {
+      if(revision!==scanRevision.current)return;
       console.error("[purchases] Receipt scan failed", scanError);
       setError(scanError instanceof Error ? scanError.message : "Could not scan receipt. You can still enter the purchase manually.");
     } finally {
+      scanInFlight.current=false;
       setIsScanning(false);
     }
   }
 
   return (
-    <div className="space-y-5">
-      <PurchaseForm
-        action={action}
-        suppliers={suppliers}
-        products={products}
-        storageLocations={storageLocations}
-        receiptScan={appliedScan}
-        appliedScanKey={appliedScanKey}
-        canAddProducts={canAddProducts}
-        prefillSource={prefillSource}
-      />
-
-      <FormSection title="Scan receipt with AI" description="Optional helper. It previews extracted fields first, then you choose whether to apply them to the manual form.">
+    <div className="space-y-5" dir={locale==="ar"?"rtl":"ltr"}>
+      <section className="surface-card flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><h2 className="font-semibold text-slate-950">{tr("Enter a supplier purchase","تسجيل مشتريات المورد")}</h2><p className="mt-1 text-sm text-slate-600">{tr("Start with an optional receipt scan, or enter the purchase manually. Nothing is received or paid until you use the existing purchase actions.","ابدأ بمسح الفاتورة اختيارياً، أو أدخل المشتريات يدوياً. لا يتم استلام المخزون أو تسجيل الدفع إلا عبر إجراءات الشراء المعتادة.")}</p></div><a href="#manual-purchase-entry" className="btn-secondary">{tr("Manual entry","الإدخال اليدوي")}</a></section>
+      <FormSection title={tr("Scan receipt with AI","قراءة الفاتورة بالذكاء الاصطناعي")} description={tr("Review the extracted information before applying it to the purchase below.","راجع البيانات المستخرجة قبل إضافتها إلى المشتريات أدناه.")}>
         <LocalDraftForm action={handleScan} formType="purchase-receipt-scan" draftKeyParts={["new"]} className="grid gap-4 lg:grid-cols-[1fr_280px]">
           <div className="space-y-4">
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm font-medium text-amber-900">
-              AI extraction may be wrong. Review before receiving purchase.
+              {tr("AI extraction may be wrong. Review before receiving purchase.","قد تكون البيانات المستخرجة غير دقيقة. راجعها قبل استلام المشتريات.")}
             </div>
-            <PurchaseReceiptPicker required disabled={isScanning} onFile={(file) => {
+            <PurchaseReceiptPicker required disabled={isScanning||Boolean(appliedScan)} onFile={(file) => {
+              scanRevision.current++;
+              setPendingScan(null);setError("");setUploadWarning("");
               setFileName(file?.name ?? "");setPreviewType(file?.type ?? null);
-              setPreviewUrl((current) => {if(current)URL.revokeObjectURL(current);return file?URL.createObjectURL(file):null;});
+              if(previewUrlRef.current)URL.revokeObjectURL(previewUrlRef.current);
+              previewUrlRef.current=file?URL.createObjectURL(file):null;
+              setPreviewUrl(previewUrlRef.current);
             }}/>
-            <button className="btn-primary w-full sm:w-auto" disabled={isScanning}>
-              {isScanning ? "Scanning..." : "Scan receipt with AI"}
+            <button className="btn-primary w-full sm:w-auto" disabled={isScanning||Boolean(appliedScan)||!fileName}>
+              {isScanning ? tr("Scanning…","جارٍ القراءة…") : tr("Scan receipt with AI","قراءة الفاتورة")}
             </button>
+            {appliedScan?<p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{tr("Receipt applied once. Correct its lines in the purchase form below; use a new purchase for another receipt.","تمت إضافة الفاتورة مرة واحدة. صحّح البنود في نموذج الشراء أدناه، وسجّل شراءً جديداً لفاتورة أخرى.")}</p>:null}
             {error ? <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm font-medium text-rose-800">{error}</div> : null}
             {uploadWarning ? <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{uploadWarning}</div> : null}
             {pendingScan?.message && pendingScan.status !== "failed" ? (
@@ -137,7 +147,7 @@ export function NewPurchaseWithReceiptScan({
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Receipt preview</div>
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Receipt preview","معاينة الفاتورة")}</div>
             {previewUrl && previewType?.startsWith("image/") ? (
               <img src={previewUrl} alt={fileName || "Receipt preview"} className="max-h-72 w-full rounded-lg object-contain" />
             ) : previewUrl && previewType === "application/pdf" ? (
@@ -191,11 +201,14 @@ export function NewPurchaseWithReceiptScan({
               </div>
             )}
 
-            {canApplyScan(pendingScan) ? (
+            {canApplyScan(pendingScan) && !appliedScan && !isScanning ? (
               <button
                 type="button"
                 className="btn-secondary w-full sm:w-auto"
                 onClick={() => {
+                  if(scanApplied.current||scanInFlight.current||!canApplyScan(pendingScan))return;
+                  if(!window.confirm(tr("Apply this receipt once? Existing manual items will be kept. Review all lines to avoid entering an item twice.","إضافة هذه الفاتورة مرة واحدة؟ ستبقى البنود اليدوية الحالية. راجع جميع البنود لتجنب تكرار المنتجات.")))return;
+                  scanApplied.current=true;
                   setAppliedScan(pendingScan);
                   setAppliedScanKey((key) => key + 1);
                   window.requestAnimationFrame(() => {
@@ -203,12 +216,22 @@ export function NewPurchaseWithReceiptScan({
                   });
                 }}
               >
-                Apply extracted lines
+                {tr("Apply extracted lines","إضافة البنود المستخرجة")}
               </button>
             ) : null}
           </div>
         ) : null}
       </FormSection>
+      <PurchaseForm
+        action={action}
+        suppliers={suppliers}
+        products={products}
+        storageLocations={storageLocations}
+        receiptScan={appliedScan}
+        appliedScanKey={appliedScanKey}
+        canAddProducts={canAddProducts}
+        prefillSource={prefillSource}
+      />
     </div>
   );
 }
