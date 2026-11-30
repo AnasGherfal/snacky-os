@@ -4,7 +4,7 @@ import { canAccessOperatorRoute } from "@/lib/authz";
 import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { readXyMachineLayout } from "@/lib/xy-vms-control";
-import { buildXyLayoutEvidence, xyEvidenceCode, type XyLayoutEvidence } from "@/lib/xy-layout-evidence";
+import { buildXyLayoutEvidence, hasXyAssignedProduct, xyEvidenceCode, type XyLayoutEvidence } from "@/lib/xy-layout-evidence";
 
 const clean = (value: unknown) => String(value ?? "").trim();
 
@@ -47,24 +47,24 @@ export async function GET(
     const slots = await readXyMachineLayout(String(machine.vms_machine_id));
     if (!slots.length) throw new Error("XY returned no selections.");
     const hiddenCodes = new Set((hidden ?? []).map((row: any) => xyEvidenceCode(row.slot_code)).filter(Boolean));
-    const expectedCodes = (expected ?? []).map((row: any) => clean(row.slot_code));
-    const initialEvidence = buildXyLayoutEvidence(slots, expectedCodes, [...hiddenCodes].filter((code): code is string => code !== null));
-    // Look up actual successful shipments, not numeric gaps. Return only lane and date,
-    // never transaction or customer details. A historical sale is evidence of past use,
-    // not proof that a coil still exists today.
-    const candidates = [...new Set(initialEvidence.review.flatMap(row => [row.slotCode, String(Number(row.slotCode)), String(Number(row.slotCode)).padStart(2, "0"), String(Number(row.slotCode)).padStart(4, "0")]))];
+    const expectedCodes = (expected ?? []).map((row: any) => xyEvidenceCode(row.slot_code)).filter((code):code is string => code!==null&&!hiddenCodes.has(code));
+    // Look up actual successful shipments, including lanes not returned by XY at all.
+    // Exclude only codes positively assigned now or explicitly recorded absent.
+    // Return only lane and date, never transaction or customer details.
+    const assignedCodes = slots.filter(slot=>hasXyAssignedProduct(slot.vmsProductId)).map(slot=>xyEvidenceCode(slot.slotCode));
+    const excluded = [...new Set([...assignedCodes,...hiddenCodes].filter((code):code is string=>code!==null).flatMap(code=>[code,String(Number(code)),String(Number(code)).padStart(2,"0"),String(Number(code)).padStart(4,"0")]))];
     let shipmentLookup: XyLayoutEvidence["shipmentLookup"] = "not_needed";
     let shipments: {slotCode: unknown; date: unknown}[] = [];
-    if (candidates.length) {
-      const history = await admin.from("vms_transactions_raw")
+    try {
+      let historyQuery = admin.from("vms_transactions_raw")
         .select("lane:raw_row->>cargo_lane_number,business_date")
         .eq("mapped_machine_id", stop.machine_id)
-        .eq("raw_row->>shipping_status", "Goods Shipped")
-        .in("raw_row->>cargo_lane_number", candidates)
-        .order("business_date", { ascending: false }).limit(1000);
-      shipmentLookup = history.error ? "unavailable" : (history.data?.length ?? 0) >= 1000 ? "limited" : "complete";
-      if (!history.error) shipments = (history.data ?? []).map((row: any) => ({ slotCode: row.lane, date: row.business_date }));
-    }
+        .eq("raw_row->>shipping_status", "Goods Shipped");
+      if(excluded.length)historyQuery=historyQuery.not("raw_row->>cargo_lane_number","in",`(${excluded.join(",")})`);
+      const history=await historyQuery.order("business_date",{ascending:false}).limit(1000);
+      shipmentLookup=history.error?"unavailable":(history.data?.length??0)>=1000?"limited":"complete";
+      if(!history.error)shipments=(history.data??[]).map((row:any)=>({slotCode:row.lane,date:row.business_date}));
+    }catch{shipmentLookup="unavailable";}
     const layoutEvidence = buildXyLayoutEvidence(slots, expectedCodes, [...hiddenCodes].filter((code): code is string => code !== null), shipments, shipmentLookup);
     const productIds = Array.from(new Set(slots.map((slot) => clean(slot.vmsProductId)).filter(Boolean)));
     const { data: mappings, error: mappingError } = await admin
