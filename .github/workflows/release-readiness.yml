@@ -1,0 +1,36 @@
+name: Release readiness
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-readiness-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  release-readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Release smoke guard contracts (no live credentials)
+        run: node --test scripts/test-release-readiness.mjs
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Production build and existing safety checks
+        run: npm run build
+      - name: Record verification scope
+        run: |
+          echo "Typecheck and production build passed for $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+          echo "This job does not use live data or authenticate real employees. Authenticated local QA and deployed health verification remain separate release evidence." >> "$GITHUB_STEP_SUMMARY"
