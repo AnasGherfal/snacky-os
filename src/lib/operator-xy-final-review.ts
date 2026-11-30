@@ -48,10 +48,10 @@ export function prepareFinalXyReadback(live:unknown, configured:readonly string[
    if(assigned){conflicts.push("Previously absent selection now assigned: "+slotCode);return true;}
    ignoredCodes.push(slotCode);return false;
   }
-  // The same explicit unassigned vendor identity used by the XY stock importer.
-  // Only exclude outside a known configured layout; do not suppress a missing
-  // identity on a configured lane or an ambiguous positive-stock row.
-  if(known.size>0&&!known.has(slotCode)&&!assigned&&(/^(?:0+|null|undefined)$/i.test(raw)||row.vendorUnassigned===true)){
+  // An unassigned identity alone does not prove a physical lane is absent.
+  // Only the established 255/255 sentinel outside the configured layout is
+  // automatically ignored. Ordinary positive stock with no product still fails.
+  if(known.size>0&&!known.has(slotCode)&&!assigned&&row.currentQty===255&&row.capacity===255){
    ignoredCodes.push(slotCode);return false;
   }
   return true;
