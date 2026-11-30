@@ -4,6 +4,7 @@ import { canAccessOperatorRoute } from "@/lib/authz";
 import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { readXyMachineLayout } from "@/lib/xy-vms-control";
+import { prepareFinalXyReadback } from "@/lib/operator-xy-final-review";
 import { buildXyLayoutEvidence, hasXyAssignedProduct, xyEvidenceCode, type XyLayoutEvidence } from "@/lib/xy-layout-evidence";
 
 const clean = (value: unknown) => String(value ?? "").trim();
@@ -96,6 +97,7 @@ export async function GET(
       source: "xy_live",
       fetchedAt: new Date().toISOString(),
       expectedCodes,
+      finalReview: prepareFinalXyReadback(slots, (expected ?? []).map(row=>clean(row.slot_code)), (hidden ?? []).map(row=>clean(row.slot_code))),
       layoutEvidence,
       slots: slots.filter((slot) => !hiddenCodes.has(xyEvidenceCode(slot.slotCode))).map((slot) => {
         const mapping = mappingByCode.get(clean(slot.vmsProductId));
