@@ -224,11 +224,11 @@ try{
    if(width<768){
     const selector=p.locator('details[data-module-menu]:visible');
     assert.equal(await selector.count(),1,'One mobile section selector: '+label);
-    await selector.locator('summary').click();
+    await selector.locator(':scope > summary').click();
     for(const href of ['/my-work','/issues','/locations-pipeline','/follow-ups']){
       assert.equal(await selector.locator('a[href="'+href+'"]').isVisible(),true,'Missing daily destination '+href);
     }
-    await selector.locator('summary').click();
+    await selector.locator(':scope > summary').click();
     assert.equal(await selector.getAttribute('open'),null);
     assert.equal(await p.locator('[role="tablist"]').first().isVisible(),false);
    }else{

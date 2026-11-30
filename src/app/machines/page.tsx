@@ -40,9 +40,10 @@ export default async function MachinesPage({ searchParams }: { searchParams: Pro
     if(!m.vms_machine_id)return {label:tr("No XY","غير مرتبطة بـ XY"),status:"not_connected"};
     if(!m.last_vms_status_at&&!m.vms_last_synced_at)return {label:tr("Never synced","لم تتزامن"),status:"needs_review"};
     const online=String(m.vms_online_status??"")==="1";
-    return {label:online?tr("XY online","XY متصلة"):tr("XY offline","XY غير متصلة"),status:online?"active":"offline"};
+    return {label:online?tr("XY Online","XY متصلة"):tr("XY Offline","XY غير متصلة"),status:online?"active":"offline"};
   };
 
+  const lastXyContact=(m:any)=>{const raw=m.last_vms_status_at??m.vms_last_synced_at;const date=raw?new Date(raw):null;return date&&!Number.isNaN(date.getTime())?date.toLocaleString(ar?"ar-LY":"en-GB",{timeZone:"Africa/Tripoli"}):tr("No XY contact","لا يوجد اتصال");};
   return <>
     <PageHeader title={tr("Machines","الماكينات")} subtitle={tr("Machine locations and operating status.","مواقع الماكينات وحالتها التشغيلية.")} action={<div className="flex flex-wrap gap-2"><PrimaryButton href="/machines/new">{tr("Add machine","إضافة ماكينة")}</PrimaryButton><SecondaryButton href="/machines/setup">{tr("Setup","الإعداد")}{missingSiteCount?` · ${missingSiteCount}`:""}</SecondaryButton></div>}/>
     {missingSiteCount>0?<p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{tr(`${missingSiteCount} machines on this page need a site assignment.`,`${missingSiteCount} ماكينات في هذه الصفحة تحتاج تحديد الموقع.`)} <Link href="/machines/setup" className="font-semibold underline">{tr("Review","مراجعة")}</Link></p>:null}
@@ -57,12 +58,13 @@ export default async function MachinesPage({ searchParams }: { searchParams: Pro
         <div className="mt-1 text-xs text-slate-500" dir="ltr">{m.machine_code}</div>
         <div className="mt-3 grid grid-cols-2 gap-3">
           <MobileField label={tr("Site","الموقع")}>{formatSiteLabel(m.locations,{includeArea:true,fallback:"—"})}</MobileField>
-          <MobileField label={tr("Status","الحالة")}><StatusBadge status={m.status}/></MobileField>
+          <MobileField label={tr("Snacky status","حالة الماكينة")}><StatusBadge status={m.status}/></MobileField>
+          <div className="col-span-2"><MobileField label={tr("Last XY contact","آخر اتصال بـ XY")}><bdi>{lastXyContact(m)}</bdi></MobileField></div>
         </div>
         <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-3"><Link href={`/machines/${m.id}`} className="btn-secondary">{tr("View machine","عرض الماكينة")}</Link><Link href={`/machines/${m.id}/edit`} className="link-secondary">{tr("Edit","تعديل")}</Link></div>
       </MobileRecordCard>)}</MobileCardList>
-      <DataTable className="hidden md:block" headers={[tr("Machine","الماكينة"),tr("Site","الموقع"),tr("Type","النوع"),tr("Status","الحالة"),tr("XY connection","اتصال XY"),tr("Actions","الإجراءات")]}>
-        {data.map((m:any)=><tr key={m.id}><td><Link href={`/machines/${m.id}`} className="font-semibold text-slate-950">{formatMachineDisplayName(m,{includeArea:false})}</Link><div className="text-xs text-slate-500">{m.machine_code}</div></td><td>{formatSiteLabel(m.locations,{includeArea:true,fallback:"—"})}</td><td>{m.machine_type}</td><td><StatusBadge status={m.status}/></td><td><StatusBadge status={xyState(m).status} label={xyState(m).label}/><div className="mt-1 text-xs text-slate-500">{m.last_vms_status_at?new Date(m.last_vms_status_at).toLocaleString(ar?"ar-LY":"en-GB"):(m.vms_last_synced_at?new Date(m.vms_last_synced_at).toLocaleString(ar?"ar-LY":"en-GB"):tr("No XY contact","لا يوجد اتصال"))}</div></td><td><div className="flex flex-wrap gap-2"><Link href={`/machines/${m.id}`} className="link-secondary">{tr("View","عرض")}</Link><Link href={`/machines/${m.id}/edit`} className="link-secondary">{tr("Edit","تعديل")}</Link></div></td></tr>)}
+      <DataTable className="hidden md:block" headers={[tr("Machine","الماكينة"),tr("Site","الموقع"),tr("Type","النوع"),tr("Snacky status","حالة الماكينة"),tr("XY status","حالة اتصال XY"),tr("Actions","الإجراءات")]}>
+        {data.map((m:any)=><tr key={m.id}><td><Link href={`/machines/${m.id}`} className="font-semibold text-slate-950">{formatMachineDisplayName(m,{includeArea:false})}</Link><div className="text-xs text-slate-500">{m.machine_code}</div></td><td>{formatSiteLabel(m.locations,{includeArea:true,fallback:"—"})}</td><td>{m.machine_type}</td><td><StatusBadge status={m.status}/></td><td><StatusBadge status={xyState(m).status} label={xyState(m).label}/><div className="mt-1 text-xs text-slate-500"><bdi>{lastXyContact(m)}</bdi></div></td><td><div className="flex flex-wrap gap-2"><Link href={`/machines/${m.id}`} className="link-secondary">{tr("View","عرض")}</Link><Link href={`/machines/${m.id}/edit`} className="link-secondary">{tr("Edit","تعديل")}</Link></div></td></tr>)}
       </DataTable>
       <PaginationControls basePath="/machines" searchParams={params} page={page} pageSize={pageSize} totalCount={count??0} itemLabel={tr("machines","ماكينات")}/>
     </>}
