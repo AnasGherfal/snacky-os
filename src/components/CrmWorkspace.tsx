@@ -209,13 +209,13 @@ if(issueIds.length&&db){
   {section==='work'&&context.staff?<CrmWelcome userId={profile.id}/>:null}
   {!row&&!create&&section==='work'?<>
    <p className="text-xs text-slate-600">{filters.scope==='mine'&&crmTeamView?tr('Summary of shared CRM team records. Individual ownership remains visible on each record.','ملخص سجلات فريق علاقات العملاء المشتركة. تبقى المسؤولية الفردية ظاهرة في كل سجل.'):tr('Summary for the selected ownership scope, independent of the date and search filters below.','ملخص لنطاق المسؤولية المحدد، مستقل عن مرشحات التاريخ والبحث أدناه.')}</p>
-   <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">{workMetrics.slice(0,5).map(([key,en,arabic,href])=>
+   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{workMetrics.slice(0,4).map(([key,en,arabic,href])=>
     <Link key={key} href={`${href}&scope=${filters.scope??'mine'}`} className={`block min-w-0 rounded-xl border bg-white p-3 shadow-sm ${key==='leads_overdue'&&Number(context.counts?.[key])>0?'border-rose-200':'border-slate-200'}`}>
       <span className="text-xs font-medium text-slate-600">{tr(en,arabic)}</span><strong className="mt-1 block text-2xl text-slate-950">{context.counts?.[key]??'—'}</strong>
     </Link>)}</div>
-   {workMetrics.length>5?<details className="rounded-xl border border-slate-200 bg-white p-3">
-    <summary className="cursor-pointer text-sm font-semibold text-slate-700">{tr('More work metrics','مؤشرات العمل الأخرى')} ({workMetrics.length-5})</summary>
-    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{workMetrics.slice(5).map(([key,en,arabic,href])=>
+   {workMetrics.length>4?<details className="rounded-xl border border-slate-200 bg-white p-3">
+    <summary className="cursor-pointer text-sm font-semibold text-slate-700">{tr('More work metrics','مؤشرات العمل الأخرى')} ({workMetrics.length-4})</summary>
+    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{workMetrics.slice(4).map(([key,en,arabic,href])=>
       <Link key={key} href={`${href}&scope=${filters.scope??'mine'}`} className="block min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
         <span className="text-xs font-medium text-slate-600">{tr(en,arabic)}</span><strong className="mt-1 block text-xl text-slate-950">{context.counts?.[key]??'—'}</strong>
       </Link>)}</div>
