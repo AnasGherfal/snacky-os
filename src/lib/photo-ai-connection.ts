@@ -72,7 +72,7 @@ export function photoAiFailure(status: number, provider: PhotoAiConnection["prov
   if (status === 401 || status === 403) return {
     code: "PHOTO_AI_ACCESS_REQUIRED",
     error: gateway
-      ? "Vercel did not authorize AI Gateway access. The project's OIDC identity or team AI Gateway access needs attention; no photo was analyzed."
+      ? "AI Gateway did not authorize the server credential. On Railway, check the private AI_GATEWAY_API_KEY and the owning team access or account verification. No photo was analyzed."
       : "OpenAI did not authorize this API key. Check the server-side key and its project permissions.",
   };
   if (status === 429) return {
