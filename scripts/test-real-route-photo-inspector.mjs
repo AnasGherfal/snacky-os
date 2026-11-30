@@ -9,6 +9,7 @@ import {resolveXyProductChangeQuantity} from "../src/lib/xy-product-change-quant
 import * as connection from "../src/lib/photo-ai-connection.ts";
 import * as gallery from "../src/lib/xy-photo-gallery-test.ts";
 import * as inspector from "../src/lib/xy-photo-selection-inspector.ts";
+import {prepareFinalXyReadback} from "../src/lib/operator-xy-final-review.ts";
 const read=p=>fs.readFileSync(p,"utf8");
 const routeId="11111111-1111-4111-8111-111111111111",stopId="22222222-2222-4222-8222-222222222222",machineId="33333333-3333-4333-8333-333333333333",waterId="44444444-4444-4444-8444-444444444444",pepsiId="55555555-5555-4555-8555-555555555555";
 const proofPath=routeId+"/"+stopId+"-012345678901234567890123.jpg";
@@ -23,7 +24,7 @@ function load(path,imports,exported){
  return new Function(...Object.keys(imports),source+"\nreturn {"+exported.join(",")+"};")(...Object.values(imports));
 }
 const audit=load("src/lib/route-photo-inspection-audit.ts",{createHash,createHmac,randomUUID,timingSafeEqual,...inspector,process:{env:{SUPABASE_SERVICE_ROLE_KEY:"local-signing-test-key"}}},actionNames);
-function harness({active=true,assigned=true,routeMismatch=false,stopStatus="in_progress",routeStatus="in_progress",configured=true,providerStatus=200,providerBody,xyFails=false,savedProof=proofPath,verificationSucceeds=true,pendingQty=false,hidden=false}={}){
+function harness({active=true,assigned=true,routeMismatch=false,stopStatus="in_progress",routeStatus="in_progress",configured=true,providerStatus=200,providerBody,xyFails=false,savedProof=proofPath,verificationSucceeds=true,pendingQty=false,hidden=false,missingReferences=false}={}){
  const calls=[],machineReads=[],dbReads=[],downloads=[],events=[],writes=[],verifiedCalls=[];
  let live=[{...before},{...other}];
  const profile={id:"operator",team_member_id:"operator",full_name:"Operator",role:"operator",active_status:active?"active":"inactive"};
@@ -34,7 +35,8 @@ function harness({active=true,assigned=true,routeMismatch=false,stopStatus="in_p
   machines:[{id:machineId,name:"Hospital",machine_code:"SNK",vms_machine_id:"vendor-machine"}],
   machine_refill_history:savedProof?[{legacy_refill_id:"route_stop:"+stopId,route_id:routeId,route_stop_id:stopId,machine_id:machineId,machine_photo_path:savedProof}]:[],
   xy_hidden_machine_selections:hidden?[{machine_id:machineId,slot_code:"021"}]:[],
-  products:[{id:pepsiId,name:"Pepsi",active:true},{id:waterId,name:"Water",active:true}],
+  latest_vms_stock_by_slot:[{machine_id:machineId,slot_code:"021"},{machine_id:machineId,slot_code:"023"}],
+  products:[{id:pepsiId,name:"Pepsi",active:true,image_url:"https://local.test/pepsi.jpg"},{id:waterId,name:"Water",active:true,image_url:"https://local.test/water.jpg"}],
   vms_product_mappings:[{product_id:pepsiId,vms_product_id:"P",match_status:"confirmed"},{product_id:waterId,vms_product_id:"W",match_status:"confirmed"}],
   xy_pending_slot_changes:[],xy_stop_quantity_syncs:pendingQty?[{machine_id:machineId,slot_code:"021",status:"pending"}]:[],
   route_stop_items:[],system_activity_logs:events
@@ -50,7 +52,11 @@ function harness({active=true,assigned=true,routeMismatch=false,stopStatus="in_p
   const q={select(){return q},eq(key,value){if(table==="machines"&&key==="id")machineReads.push(value);filters.push([key,value]);return q},order(key,opts){if(table==="system_activity_logs"&&opts?.ascending===false)descending=true;return q},limit(n){limit=n;return q},contains(key,value){contains=[key,value];return q},in(key,values){list=[key,values];return q},not(){return q},insert(value){payload=value;return q},maybeSingle:async()=>{const r=execute();return {data:r.data?.[0]??null,error:r.error}},single:async()=>{const r=execute();return {data:r.data?.[0]??null,error:r.error}},then(resolve,reject){return Promise.resolve(execute()).then(resolve,reject)}};return q;
  }
  const client={from:db,storage:{from(bucket){assert.equal(bucket,"refill-photos");return {download:async(path)=>{downloads.push(path);return {data:new Blob([new Uint8Array([1,2,3])],{type:"image/jpeg"}),error:null}}}}}};
- const imports={NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},getAuthAccessToken:async()=>"local-test-token",getCurrentProfile:async()=>profile,getSupabaseServerClient:()=>client,getSupabaseAdminClient:()=>client,buildOperatorRouteAccessContext:async()=>({}),canAccessOperatorRoute:()=>assigned,strictSameOrigin,isTerminalRouteStatus,readXyMachineLayout:async id=>{machineReads.push(id);if(xyFails)throw Error("unavailable");return live.map(row=>({...row}));},...connection,...gallery,...inspector,...audit,REFILL_PHOTO_BUCKET:"refill-photos",process:{env:configured?{AI_GATEWAY_API_KEY:fakeKey}:{}},console:{warn(){}},fetch:async(url,options)=>{calls.push({url,options});return new Response(JSON.stringify(providerBody??{output_text:JSON.stringify({photoQuality:"good",observations:[{slotCode:"021",productId:waterId,confidence:"high",visualEvidence:"Visible water label"},{slotCode:"023",productId:waterId,confidence:"high",visualEvidence:"Visible water label"}]})}),{status:providerStatus});}};
+ const imports={NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},getAuthAccessToken:async()=>"local-test-token",getCurrentProfile:async()=>profile,getSupabaseServerClient:()=>client,getSupabaseAdminClient:()=>client,buildOperatorRouteAccessContext:async()=>({}),canAccessOperatorRoute:()=>assigned,strictSameOrigin,isTerminalRouteStatus,readXyMachineLayout:async id=>{machineReads.push(id);if(xyFails)throw Error("unavailable");return live.map(row=>({...row}));},prepareFinalXyReadback,buildPhotoReferenceSheets:async(catalog,ids)=>{
+  assert.equal(catalog.length,2);assert.ok(ids.includes("P")&&ids.includes("W"));
+  const uniqueIds=new Set(missingReferences?[]:[pepsiId,waterId]);
+  return {uniqueIds,labels:new Map([[pepsiId,"R001"],[waterId,"R002"]]),urls:new Map(catalog.map(p=>[p.id,p.imageUrl])),sheets:missingReferences?[]:["data:image/jpeg;base64,fixture"],coverage:{catalogProducts:2,imagesAvailable:2,imagesIncluded:uniqueIds.size,uniqueImages:uniqueIds.size,missingOrAmbiguous:2-uniqueIds.size,limitReached:false}};
+ },...connection,...gallery,...inspector,...audit,REFILL_PHOTO_BUCKET:"refill-photos",process:{env:configured?{AI_GATEWAY_API_KEY:fakeKey}:{}},console:{warn(){}},fetch:async(url,options)=>{calls.push({url,options});return new Response(JSON.stringify(providerBody??{output_text:JSON.stringify({photoQuality:"good",observations:[{slotCode:"021",productId:waterId,confidence:"high",visualEvidence:"R002 visible water label"},{slotCode:"023",productId:waterId,confidence:"high",visualEvidence:"R002 visible water label"}]})}),{status:providerStatus});}};
  const api=load("src/app/api/operator/routes/[id]/stops/[stopId]/photo-inspector/route.ts",imports,["GET","POST"]);
  const writer=load("src/app/api/operator/routes/[id]/stops/[stopId]/xy-slot-product/route.ts",{...imports,resolveXyProductChangeQuantity,setXySlotProduct:async args=>{assert.ok(events.some(e=>e.action===audit.PHOTO_CORRECTION_APPROVED&&audit.isSignedPhotoAuditEvent(e)));writes.push(args);return {accepted:true,httpStatus:200,code:"1",message:null}},verifyXySlot:async args=>{verifiedCalls.push(args);const slot={...before,vmsProductId:args.expectedVmsProductId,currentQty:args.expectedStockQty,priceLyd:args.expectedPriceLyd};return {verified:verificationSucceeds,state:verificationSucceeds?slot:before}}},["POST"]);
  return {...api,correct:writer.POST,calls,machineReads,dbReads,downloads,events,writes,verifiedCalls,client,scope,setLive:next=>{live=next}};
@@ -72,13 +78,14 @@ test("diagnostics never spend credits and reject unauthorised, closed and cross-
  assert.equal((await h.POST(request({proofPath},"https://evil.example"),context)).status,403);
 });
 test("persisted scan detects water vs Pepsi, survives reload and costs only one request per proof",async()=>{
- const h=harness();const r=await h.POST(request(),context);const b=await r.json();assert.equal(r.status,200,JSON.stringify(b));assert.equal(b.results[0].status,"possible_mismatch");assert.equal(b.results[0].xyQuantity,16);assert.equal(b.results[0].suggestedPriceLyd,2);assert.equal(b.connectionVerified,true);
+ const h=harness();const r=await h.POST(request(),context);const b=await r.json();assert.equal(r.status,200,JSON.stringify(b));assert.equal(b.results[0].status,"possible_mismatch");assert.equal(b.results[0].xyQuantity,16);assert.equal(b.results[0].suggestedPriceLyd,2);assert.equal(b.connectionVerified,true);assert.equal(b.results[0].referenceChecked,true);assert.equal(b.referenceCoverage.imagesIncluded,2);
+ assert.equal(JSON.parse(h.calls[0].options.body).input[0].content.filter(x=>x.type==="input_image").length,2);
  assert.deepEqual(h.downloads,[proofPath]);assert.equal(h.calls.length,1);assert.equal(h.events.length,2);assert.ok(h.events.every(e=>audit.isSignedPhotoAuditEvent(e)));assert.equal(JSON.parse(h.calls[0].options.body).store,false);
  const reload=await h.GET(new Request("https://snacky.example"),context);assert.equal((await reload.json()).audit.inspection.inspectionId,b.inspectionId);
  assert.equal((await h.POST(request(),context)).status,200);assert.equal(h.calls.length,1);assert.equal(h.writes.length,0);
 });
 test("stale proof, missing credentials and malformed provider output fail closed; a manual retry is capped",async()=>{
- for(const options of [{savedProof:null},{configured:false},{xyFails:true},{providerStatus:402},{providerStatus:429},{providerBody:{output_text:"invalid"}}]){
+ for(const options of [{savedProof:null},{configured:false},{xyFails:true},{missingReferences:true},{providerStatus:402},{providerStatus:429},{providerBody:{output_text:"invalid"}}]){
   const h=harness(options);const r=await h.POST(request(),context);assert.ok(r.status>=400);assert.equal((await r.json()).ok,false);assert.equal(h.writes.length,0);
  }
  const stale=harness();assert.equal((await stale.POST(request({proofPath:routeId+"/wrong.jpg"}),context)).status,409);assert.equal(stale.calls.length,0);
