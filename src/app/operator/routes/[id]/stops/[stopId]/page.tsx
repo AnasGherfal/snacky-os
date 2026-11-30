@@ -14,6 +14,8 @@ import { getStopCompletionReadiness } from "@/lib/operator-stop-readiness";
 import { RoutePhotoInspector } from "@/components/operator/RoutePhotoInspector";
 import { actualLaneEntryLimit } from "@/lib/morning-pickup-refresh";
 import { MachineStockQuickEditor } from "@/components/operator/MachineStockQuickEditor";
+import { MachineLayoutEvidence } from "@/components/operator/MachineLayoutEvidence";
+import { hasXyAssignedProduct, xyEvidenceCode, type XyLayoutEvidence } from "@/lib/xy-layout-evidence";
 import { groupMachineLayoutRows, unmappedMachineSelectionCodes } from "@/lib/xy-machine-layout-groups";
 import { mergeOperatorXyLiveLayout } from "@/lib/operator-xy-layout-reconciliation";
 import { ManualRouteSalesSection, type ManualRouteSaleProductOption } from "@/components/operator/ManualRouteSalesSection";
@@ -695,6 +697,7 @@ export default function MachineStopPage() {
   const [selectionFinalQtys, setSelectionFinalQtys] = useState<Record<string, number>>({});
   const [selectionPrices, setSelectionPrices] = useState<Record<string, number>>({});
   const [selectionProductIds, setSelectionProductIds] = useState<Record<string, string>>({});
+  const [xyLayoutEvidence, setXyLayoutEvidence] = useState<{routeId:string;stopId:string;evidence:XyLayoutEvidence}|null>(null);
   const [xyLiveState, setXyLiveState] = useState<{ state: "loading" | "live" | "partial" | "cached"; at: string | null; error: string | null }>({ state: "loading", at: null, error: null });
   const [selectionSaveStatuses, setSelectionSaveStatuses] = useState<Record<string, { status: "saving" | "pending" | "verified" | "error"; message?: string }>>({});
   const [showAdvancedLayout, setShowAdvancedLayout] = useState(false);
@@ -848,6 +851,7 @@ export default function MachineStopPage() {
   );
   const refreshLiveXy = useCallback(async () => {
     if (!routeId || !stopId) return;
+    setXyLayoutEvidence(null);
     setXyLiveState((previous) => ({ ...previous, state: "loading", error: null }));
     try {
       const response = await fetchWithTimeout(`/api/operator/routes/${routeId}/stops/${stopId}/xy-live-layout`, {
@@ -855,7 +859,7 @@ export default function MachineStopPage() {
         headers: { Accept: "application/json" },
       }, 16000);
       const data = await response.json().catch(() => null) as {
-        ok?: boolean; fetchedAt?: string; error?: string;
+        ok?: boolean; fetchedAt?: string; error?: string; layoutEvidence?: XyLayoutEvidence;
         slots?: Array<{
           slotCode: string; vmsProductId: string | null; productId: string | null; productName: string;
           imageUrl?: string | null;
@@ -866,14 +870,19 @@ export default function MachineStopPage() {
         throw new Error(data?.error || "Cannot reach XY for a live machine read.");
       }
       const fetchedAt = data.fetchedAt ?? new Date().toISOString();
+      if (data.layoutEvidence) setXyLayoutEvidence({routeId,stopId,evidence:data.layoutEvidence});
+      // Unassigned channels are visible in the evidence panel, not invented as stock cards.
+      // Preserve an existing configured slot if a later read omits its product identity.
+      const priorCodes = new Set((latestStopDataRef.current?.machineLayout ?? []).filter(slot=>hasXyAssignedProduct(slot.vmsProductId)).map(slot=>xyEvidenceCode(slot.slotCode)));
+      const configuredRead = data.slots.filter(slot=>hasXyAssignedProduct(slot.vmsProductId)||priorCodes.has(xyEvidenceCode(slot.slotCode)));
       const catalog = fullProductCatalog ?? latestStopDataRef.current?.productOptions ?? [];
       const initialMerge = mergeOperatorXyLiveLayout(
-        latestStopDataRef.current?.machineLayout ?? [], data.slots, catalog, fetchedAt,
+        (latestStopDataRef.current?.machineLayout ?? []).filter(slot=>hasXyAssignedProduct(slot.vmsProductId)), configuredRead, catalog, fetchedAt,
       );
       setStopData((current) => {
         if (!current) return current;
         const merged = mergeOperatorXyLiveLayout(
-          current.machineLayout ?? [], data.slots!, fullProductCatalog ?? current.productOptions, fetchedAt,
+          (current.machineLayout ?? []).filter(slot=>hasXyAssignedProduct(slot.vmsProductId)), configuredRead, fullProductCatalog ?? current.productOptions, fetchedAt,
         );
         return { ...current, machineLayout: merged.slots };
       });
@@ -2037,6 +2046,7 @@ export default function MachineStopPage() {
                     </button>
                   </div>
                 </section>
+                {xyLayoutEvidence?.routeId===routeId && xyLayoutEvidence.stopId===stopId ? <MachineLayoutEvidence evidence={xyLayoutEvidence.evidence} ar={locale==="ar"}/> : null}
                 <MachineStockQuickEditor
           rows={machineLayoutRows}
           values={selectionFinalQtys}
@@ -3108,7 +3118,7 @@ export default function MachineStopPage() {
         </section>
 
         <FinalMachineReview key={finalReviewKey} routeId={routeId} stopId={stopId} locale={locale === "ar" ? "ar" : "en"}
-          expectedCodes={(stopData.machineLayout??[]).map(row=>row.slotCode).filter(code=>/^\d{1,3}$/.test(code)&&Number(code)>=1&&Number(code)<=60)}
+          expectedCodes={(stopData.machineLayout??[]).filter(row=>hasXyAssignedProduct(row.vmsProductId)).map(row=>row.slotCode).filter(code=>/^\d{1,3}$/.test(code)&&Number(code)>=1&&Number(code)<=60)}
           filledProducts={stopData.refillItems.map(item=>({productId:item.productId,productName:item.productName,quantity:filledQtys[item.productId]??0}))}
           unsaved={unsavedSelectionEdits} disabled={submitting}
           onDecision={decision=>setFinalMachineReview(decision?{key:finalReviewKey,decision}:null)}/>
