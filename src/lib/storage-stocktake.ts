@@ -28,7 +28,7 @@ export function validateStocktakeCommand(value:unknown):StocktakeCommand{
  }
  if(action==='save'){
   if(!Array.isArray(payload.counts)||!payload.counts.length)throw Error('invalid');
-  for(const row of payload.counts){const item=object(row);uuid(item.product_id);integer(item.counted_qty);}
+  for(const row of payload.counts){const item=object(row);uuid(item.product_id);if(typeof item.counted_qty!=='number'||!Number.isSafeInteger(item.counted_qty)||item.counted_qty<0||item.counted_qty>2147483647)throw Error('invalid');}
  }
  if(action==='add_product')uuid(payload.product_id);
  if(['recount','approve','cancel'].includes(action)&&String(payload.note??'').length>2000)throw Error('invalid');
