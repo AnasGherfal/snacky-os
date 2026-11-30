@@ -12,7 +12,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   release-check:
-    runs-on: ubuntu-latest
+    # Playwright 1.55 Chromium supports Ubuntu 24.04; keep this browser gate reproducible.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     services:
       postgres:

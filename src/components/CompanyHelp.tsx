@@ -20,17 +20,17 @@ export function CompanyHelp({ section, ar }: { section: string; ar: boolean }) {
         ? `/company/guides?work_path=${encodeURIComponent(workPath)}`
         : '/company';
   return (
-    <div
-      className="mb-4 flex flex-wrap gap-3 text-sm print:hidden"
-      dir={ar ? 'rtl' : 'ltr'}
-    >
+    <details className="workspace-disclosure mt-5 text-sm print:hidden" dir={ar ? 'rtl' : 'ltr'}>
+      <summary className="font-semibold text-slate-700">{ar ? "المساعدة وتعليمات العمل" : "Help & work instructions"}</summary>
+      <div className="workspace-disclosure-body flex flex-wrap gap-4">
       <Link className="underline" href={href}>
         {ar ? 'تعليمات العمل والوثائق' : 'Instructions & company materials'}
       </Link>
       <Link className="underline" href="/company/updates">
         {ar ? 'التحديثات والقراءة المطلوبة' : 'Updates & required reading'}
       </Link>
-    </div>
+      </div>
+    </details>
   );
 }
 export async function CompanyHelpLayout({
@@ -44,8 +44,8 @@ export async function CompanyHelpLayout({
   const { locale } = await getServerI18n();
   return (
     <>
-      <CompanyHelp section={section} ar={locale === 'ar'} />
       {children}
+      <CompanyHelp section={section} ar={locale === 'ar'} />
     </>
   );
 }

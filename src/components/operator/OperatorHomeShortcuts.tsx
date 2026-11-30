@@ -9,6 +9,6 @@ import type { ReactNode } from "react";
  */
 export function OperatorHomeShortcuts({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? "";
-  if (/^\/operator\/routes\/[^/]+\/stops\/[^/]+(?:\/|$)/.test(pathname)) return null;
+  if (pathname !== "/operator") return null;
   return <>{children}</>;
 }

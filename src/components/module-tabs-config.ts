@@ -4,12 +4,12 @@ import { getAppModuleKey, type AppModuleKey } from "@/components/app-navigation"
 export type ModuleTabGroup = { name: string; nameAr: string; tabs: ModuleTab[]; };
 const operationsTabs: ModuleTab[] = [
   { label: "Routes", href: "/routes", labelAr: "المسارات" },
-  { label: "New Route", href: "/routes/new", labelAr: "مسار جديد" },
+  { label: "New Route", href: "/routes/new", labelAr: "مسار جديد", action: true, group: "Actions", groupAr: "الإجراءات" },
   { label: "Refills", href: "/refills", labelAr: "التعبئة" },
 ];
 const cashTabs: ModuleTab[] = [
   { label: "Cash Collections", href: "/cash-collections", labelAr: "تحصيل النقدية" },
-  { label: "Remove Cash", href: "/cash-collections/new", labelAr: "سحب النقد" },
+  { label: "Remove Cash", href: "/cash-collections/new", labelAr: "سحب النقد", action: true, group: "Actions", groupAr: "الإجراءات" },
   { label: "Cash Handling", href: "/cash-handling", labelAr: "تسليم وعد النقد" },
 ];
 const stockTabs: ModuleTab[] = [
@@ -36,7 +36,7 @@ const crmTabs: ModuleTab[] = [
   { label: "Leads & Visits", href: "/locations-pipeline", labelAr: "الجهات والزيارات" },
   { label: "Follow-ups", href: "/follow-ups", labelAr: "المتابعات" },
   { label: "Locations", href: "/relationships", labelAr: "المواقع", exact: true, group: "Relationships", groupAr: "العلاقات" },
-  { label: "New Issue", href: "/issues/new", labelAr: "بلاغ جديد", exact: true, group: "Actions", groupAr: "الإجراءات" },
+  { label: "New Issue", href: "/issues/new", labelAr: "بلاغ جديد", exact: true, action: true, group: "Actions", groupAr: "الإجراءات" },
   { label: "Contacts", href: "/contacts", labelAr: "جهات الاتصال", group: "Records", groupAr: "السجلات", advanced: true },
   { label: "Location Payments", href: "/relationships/obligations", labelAr: "دفعات المواقع", group: "Records", groupAr: "السجلات", advanced: true },
   { label: "Team Work", href: "/my-work/team", labelAr: "عمل الفريق", group: "Records", groupAr: "السجلات", advanced: true },
@@ -61,7 +61,7 @@ const adminTabs: ModuleTab[] = [
   { label: "Overview", href: "/admin", labelAr: "نظرة عامة", exact: true },
   { label: "Team", href: "/team", labelAr: "الفريق" },
   { label: "Settings", href: "/settings", labelAr: "الإعدادات" },
-  { label: "XY VMS API", href: "/admin/vms-api", labelAr: "واجهة XY VMS" },
+  { label: "XY VMS API", href: "/admin/vms-api", labelAr: "واجهة XY VMS", advanced: true, group: "Data setup", groupAr: "إعداد البيانات" },
   { label: "Data Health", href: "/operations-health", labelAr: "سلامة البيانات" },
   { label: "VMS Import", href: "/vms-import", labelAr: "استيراد VMS", group: "Data setup", groupAr: "إعداد البيانات" },
   { label: "Stop Override", href: "/admin/stop-override", labelAr: "تجاوز نقطة التوقف", group: "Emergency & audit", groupAr: "الاستثناءات والمراجعة", advanced: true },
@@ -137,4 +137,9 @@ export function isFocusedWorkFormPath(pathname: string): boolean {
     /^\/follow-ups\/new(?:\/|$)/,
     /^\/relationships\/obligations\/new(?:\/|$)/,
   ].some((pattern) => pattern.test(pathname));
+}
+
+/** Record detail pages already provide a local breadcrumb back to their list. */
+export function isFocusedRecordPath(pathname: string): boolean {
+  return /^\/(?:routes|machines|purchases)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/?$/i.test(pathname);
 }

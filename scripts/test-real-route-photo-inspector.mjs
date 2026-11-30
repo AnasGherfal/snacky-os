@@ -125,3 +125,11 @@ test("remaining issues require documented review; deferral prevents subsequent s
  assert.equal((await audit.photoAuditState(h.client,h.scope,proofPath)).deferred,true);
  assert.equal((await h.correct(request(approval(b.inspectionId)),context)).status,409);assert.equal(h.writes.length,0);
 });
+
+test("photo results prioritize corrective actions without removing manual-review gates",()=>{
+ const ui=read("src/components/operator/RoutePhotoInspector.tsx");
+ assert.match(ui,/const unresolved=inspection\?\.results\.filter/);
+ assert.match(ui,/const blocking=working\|\|Boolean\(proofReady&&inspection&&unresolved.length>0&&!audit\?\.deferred\)/);
+ assert.match(ui,/actionable\.map\(renderSelection\)/);assert.match(ui,/manualReview\.map\(renderSelection\)/);assert.match(ui,/reviewed\.map\(renderSelection\)/);
+ assert.ok(ui.indexOf("actionable.map(renderSelection)")<ui.indexOf("Save remaining issues for management"));
+});

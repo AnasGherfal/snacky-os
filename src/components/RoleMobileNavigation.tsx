@@ -39,10 +39,10 @@ export function RoleMobileNavigation({ profile, onOpenMenu }: {
     <nav
       aria-label={locale === "ar" ? "التنقل السريع" : "Quick navigation"}
       dir={locale === "ar" ? "rtl" : "ltr"}
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 shadow-[0_-6px_22px_rgba(15,23,42,0.07)] backdrop-blur md:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white md:hidden"
       style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
-      <div className="mx-auto flex max-w-lg items-stretch justify-around px-1">
+      <div className="mx-auto flex max-w-lg items-stretch justify-around gap-1 px-1 py-1">
         {items.map((item, index) => {
           const Icon = icons[item.icon];
           const active = index === activeIndex;
@@ -52,8 +52,8 @@ export function RoleMobileNavigation({ profile, onOpenMenu }: {
               href={item.href}
               prefetch={false}
               aria-current={active ? "page" : undefined}
-              className={`flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-center text-[11px] font-semibold leading-tight transition focus-visible:outline-offset-[-3px] ${
-                active ? "text-[var(--snacky-accent)]" : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+              className={`flex min-h-[60px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-center text-[11px] font-semibold leading-tight transition focus-visible:outline-offset-[-3px] ${
+                active ? "bg-emerald-50 text-[var(--snacky-accent)]" : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"
               }`}
             >
               <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
@@ -67,8 +67,8 @@ export function RoleMobileNavigation({ profile, onOpenMenu }: {
             onClick={onOpenMenu}
             aria-haspopup="dialog"
             aria-label={locale === "ar" ? "افتح باقي أقسام سناكي" : "Open all Snacky sections"}
-            className={`flex min-h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-center text-[11px] font-semibold leading-tight focus-visible:outline-offset-[-3px] ${
-              moreActive ? "text-[var(--snacky-accent)]" : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+            className={`flex min-h-[60px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 py-2 text-center text-[11px] font-semibold leading-tight focus-visible:outline-offset-[-3px] ${
+              moreActive ? "bg-emerald-50 text-[var(--snacky-accent)]" : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"
             }`}
           >
             <Menu className="h-5 w-5 shrink-0" aria-hidden="true" />

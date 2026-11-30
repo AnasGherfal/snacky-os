@@ -132,12 +132,14 @@ test("next operating date skips configured closure days", () => {
   assert.equal(nextOperatingDate("2026-08-27", [1, 2, 3, 4, 6, 7], false), "2026-08-29");
 });
 
-test("the main dashboard leads with the live refill forecast", async () => {
+test("dashboard presents daily priorities, then live refill forecast before supporting details", async () => {
   const dashboard = await readFile(new URL("../src/app/dashboard/page.tsx", import.meta.url), "utf8");
   const forecastPosition = dashboard.indexOf('<RefillForecastDashboard forecasts={data.refillForecasts} variant="overview" locale={locale} />');
-  const prioritiesPosition = dashboard.indexOf('{t("Other priorities today")}');
-  assert.ok(forecastPosition >= 0, "main dashboard must render the refill forecast overview");
-  assert.ok(prioritiesPosition > forecastPosition, "refill decisions must appear before secondary dashboard priorities");
+  const prioritiesPosition = dashboard.indexOf('<DashboardPriorityFocus');
+  const summaryPosition = dashboard.indexOf('localize("Today at a glance"');
+  const detailsPosition = dashboard.indexOf('localize("Recent issue details"');
+  assert.ok(prioritiesPosition >= 0 && summaryPosition > prioritiesPosition, "actionable priorities and compact daily metrics should lead");
+  assert.ok(forecastPosition > summaryPosition && detailsPosition > forecastPosition, "refill decisions remain above secondary detail");
 });
 
 test("dashboard and refill page pass Arabic locale into the forecast UI", async () => {

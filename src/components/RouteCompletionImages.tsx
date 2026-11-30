@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Maximize2, X } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useLanguage } from "@/components/I18nProvider";
 import { isDuplicateProofImage } from "@/lib/route-photo-evidence";
@@ -37,7 +38,7 @@ function formatDateTime(value: string | null, locale: "ar" | "en") {
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleString(locale === "ar" ? "ar-LY" : "en-US");
+  return date.toLocaleString(locale === "ar" ? "ar-LY" : "en-GB", {timeZone:"Africa/Tripoli"});
 }
 
 function CompletionImageCard({ image, onOpen, locale }: { image: RouteCompletionImage; onOpen: (image: RouteCompletionImage) => void; locale: "ar" | "en" }) {
@@ -46,14 +47,15 @@ function CompletionImageCard({ image, onOpen, locale }: { image: RouteCompletion
   const isCompressor = image.kind === "compressor";
 
   return (
-    <div className={isCompressor ? "rounded-xl border-2 border-emerald-300 bg-emerald-50 p-3" : "rounded-xl border border-slate-200 bg-white p-3"}>
+    <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-2.5">
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="text-sm font-semibold text-slate-900">{image.label}</div>
-        {isCompressor ? <span className="rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white">{locale === "ar" ? "تم حفظ الإثبات" : "Proof saved"}</span> : null}
+        {isCompressor ? <span className="status-badge status-ok">{locale === "ar" ? "تم حفظ الإثبات" : "Proof saved"}</span> : null}
       </div>
       {image.url && !failed ? (
-        <button type="button" onClick={() => onOpen(image)} className="block w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
-          <img src={image.url} alt={image.label} onError={() => setFailed(true)} className="h-48 w-full object-contain" />
+        <button type="button" aria-haspopup="dialog" onClick={() => onOpen(image)} className="relative block w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+          <img src={image.url} alt={image.label} loading="lazy" onError={() => setFailed(true)} className="h-40 w-full object-contain sm:h-48" />
+          <span className="absolute bottom-2 end-2 rounded-md bg-white p-2 shadow-sm"><Maximize2 className="size-4 text-slate-800" aria-hidden="true"/></span>
         </button>
       ) : (
         <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white p-4 text-center text-sm text-slate-600">
@@ -72,6 +74,11 @@ export function RouteCompletionImages({ stops }: { stops: RouteCompletionStop[] 
   const pathname = usePathname();
   const { locale } = useLanguage();
   const [openImage, setOpenImage] = useState<RouteCompletionImage | null>(null);
+  const dialogRef=useRef<HTMLDialogElement>(null);
+  const titleId=useId();
+  const [originalSize,setOriginalSize]=useState(false);
+  const showImage=(image:RouteCompletionImage)=>{setOriginalSize(false);setOpenImage(image);};
+  useEffect(()=>{const dialog=dialogRef.current;if(!dialog)return;if(openImage?.url&&!dialog.open)dialog.showModal();else if(!openImage?.url&&dialog.open)dialog.close();},[openImage]);
   const [compressorProofs, setCompressorProofs] = useState<CompressorProof[]>([]);
   const [proofError, setProofError] = useState("");
   const routeId = pathname.match(/^\/routes\/([^/]+)/)?.[1] ?? "";
@@ -129,7 +136,7 @@ export function RouteCompletionImages({ stops }: { stops: RouteCompletionStop[] 
             {stop.images.length ? (
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {stop.images.map((image) => (
-                  <CompletionImageCard key={image.id} image={image} onOpen={setOpenImage} locale={locale} />
+                  <CompletionImageCard key={image.id} image={image} onOpen={showImage} locale={locale} />
                 ))}
               </div>
             ) : (
@@ -139,19 +146,22 @@ export function RouteCompletionImages({ stops }: { stops: RouteCompletionStop[] 
         ))}
       </div>
 
-      {openImage?.url ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4" role="dialog" aria-modal="true">
-          <div className="max-h-full w-full max-w-5xl overflow-hidden rounded-lg bg-white shadow-2xl" dir={locale === "ar" ? "rtl" : "ltr"}>
-            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
-              <div className="min-w-0 truncate text-sm font-semibold text-slate-900">{openImage.label}</div>
-              <button type="button" className="btn-secondary px-3 py-1 text-sm" onClick={() => setOpenImage(null)}>{locale === "ar" ? "إغلاق" : "Close"}</button>
-            </div>
-            <div className="max-h-[82vh] overflow-auto bg-slate-100 p-3">
-              <img src={openImage.url} alt={openImage.label} className="mx-auto max-w-full rounded-lg bg-white object-contain" />
-            </div>
-          </div>
+      <dialog ref={dialogRef} className="proof-image-dialog" aria-labelledby={titleId} dir={locale==="ar"?"rtl":"ltr"}
+        onClose={()=>setOpenImage(null)} onCancel={()=>setOpenImage(null)}
+        onClick={event=>{if(event.target!==event.currentTarget)return;const box=event.currentTarget.getBoundingClientRect();if(event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom)setOpenImage(null);}}>
+        {openImage?.url?<><header className="flex shrink-0 items-start justify-between gap-2 border-b border-slate-200 bg-white p-3">
+          <div className="min-w-0"><h2 id={titleId} className="break-words text-sm font-semibold text-slate-950">{openImage.label}</h2>
+            {openImage.uploadedAt?<p className="mt-1 text-xs text-slate-600"><bdi>{formatDateTime(openImage.uploadedAt,locale)}</bdi></p>:null}</div>
+          <button type="button" className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white" aria-label={locale==="ar"?"إغلاق الصورة":"Close image"} onClick={()=>setOpenImage(null)}><X className="size-5" aria-hidden="true"/></button>
+        </header>
+        <div className="proof-image-scroll" data-original-size={originalSize}>
+          <img src={openImage.url} alt={openImage.label} className={originalSize?"proof-image-original":"proof-image-fit"}/>
         </div>
-      ) : null}
+        <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-200 p-3">
+          <button type="button" className="btn-secondary" onClick={()=>setOriginalSize(value=>!value)}>{originalSize?(locale==="ar"?"ملاءمة الشاشة":"Fit to screen"):(locale==="ar"?"عرض بالحجم الأصلي":"Original size")}</button>
+          <span className="text-xs text-slate-600">{locale==="ar"?"الصورة المحفوظة":"Saved proof"}</span>
+        </footer></>:null}
+      </dialog>
     </>
   );
 }

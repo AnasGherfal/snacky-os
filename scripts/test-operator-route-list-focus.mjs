@@ -101,7 +101,8 @@ test("operator home and assigned route list share the same priority source",()=>
  assert.ok(home.includes('id="operator-home-next-route-title"'));
  assert.ok(home.includes('href={`/operator/routes/${featuredRoute.id}`}'));
  assert.ok(home.includes("YOUR NEXT ROUTE"));
- assert.ok(home.includes("Existing assignments and pickup safeguards remain unchanged."));
+ assert.doesNotMatch(home,/Existing assignments and pickup safeguards remain unchanged/);
+ assert.ok(home.includes("routes.filter(route=>route.id!==featuredRoute?.id)"));
  assert.ok(home.includes("item.progressPercent !== null"));
  assert.ok(home.includes("Stop progress unavailable"));
  assert.ok(home.includes("متبقي"));

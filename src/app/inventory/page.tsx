@@ -1,3 +1,4 @@
+import { WorkspaceDisclosure } from "@/components/ui";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { OperatorBagStockView } from "@/app/inventory/OperatorBagStockView";
@@ -294,11 +295,13 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
         <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
           <div className="font-semibold">{tr("Inventory partially loaded", "تعذر تحميل بعض بيانات المخزون")}</div>
           <div className="mt-1">{tr("Some supporting signals could not load. The working sections remain visible below.", "تعذر تحميل بعض مؤشرات المخزون، وستبقى البيانات المتاحة ظاهرة أدناه.")}</div>
-          <ul className="mt-3 list-disc space-y-1 pl-5">
+          <WorkspaceDisclosure title={tr("Unavailable sources","المصادر غير المتاحة")}>
+          <ul className="list-disc space-y-1 ps-5">
             {queryIssues.map((issue) => (
               <li key={issue.key}>{issue.message}</li>
             ))}
           </ul>
+          </WorkspaceDisclosure>
         </div>
       ) : null}
 

@@ -1,8 +1,10 @@
+import { WorkspaceDisclosure } from "@/components/ui";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PageHeader } from "@/components/ui";
 import { getCurrentProfile } from "@/lib/auth";
 import { hasRole, isOwnerAdminRole } from "@/lib/authz";
+import {getServerI18n} from "@/lib/i18n/server";
 
 const adminLinks = [
   {
@@ -110,29 +112,26 @@ export default async function AdminPage() {
   const profile = await getCurrentProfile();
   if (!isOwnerAdminRole(profile)) redirect("/unauthorized");
 
-  return (
-    <>
-      <PageHeader
-        title="Admin"
-        subtitle="Owner/admin tools for setup, access, imports, and audit history."
-      />
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {adminLinks.filter((item) => (item.href !== "/admin/photo-cleanup" || hasRole(profile, "owner"))).map((item) => (
-          <Link
-            key={item.href}
-            href={item.href}
-            className="surface-card block transition hover:border-slate-300 hover:shadow-md"
-          >
-            <div className="text-base font-semibold text-slate-900">
-              {item.title}
-            </div>
-            <p className="mt-2 text-sm leading-6 text-slate-500">
-              {item.description}
-            </p>
-          </Link>
-        ))}
-      </div>
-    </>
-  );
+  const {locale}=await getServerI18n(),ar=locale==="ar",tr=(en:string,arabic:string)=>ar?arabic:en;
+  const links=adminLinks.filter(item=>item.href!=="/admin/photo-cleanup"||hasRole(profile,"owner"));
+  const sections=[
+    {title:tr("Manage the business","إدارة العمل"),paths:["/admin/operations","/team","/settings","/storage-locations","/suppliers"]},
+    {title:tr("Machine data & integrations","بيانات الماكينات والربط"),paths:["/admin/vms-api","/vms-import","/vms-import/sources","/vms-mappings"]},
+    {title:tr("Advanced audit & repair","التدقيق والإصلاح المتقدم"),paths:["/admin/system-health","/admin/finance-health","/activity","/admin/tools","/admin/diagnostics","/admin/route-recommendation-debug","/admin/kpi-definitions","/admin/historical-route-deduction","/admin/photo-cleanup"]},
+  ];
+  const localized:Record<string,string>={
+    "/admin/operations":"متابعة العمليات","/team":"الفريق","/settings":"الإعدادات","/storage-locations":"مواقع التخزين","/suppliers":"الموردون","/admin/vms-api":"ربط XY","/vms-import":"استيراد البيانات","/vms-import/sources":"مصادر البيانات","/vms-mappings":"مطابقة المنتجات","/admin/system-health":"سلامة النظام","/admin/finance-health":"سلامة المالية","/activity":"سجل النشاط","/admin/tools":"أدوات الإدارة","/admin/diagnostics":"التشخيص","/admin/route-recommendation-debug":"تشخيص توصيات الجولة","/admin/kpi-definitions":"تعريفات المؤشرات","/admin/historical-route-deduction":"تسوية الجولات التاريخية","/admin/photo-cleanup":"تنظيف الصور"
+  };
+  const renderLinks=(paths:string[])=> <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{paths.flatMap(path=>links.filter(item=>item.href===path)).map(item=><Link key={item.href} href={item.href} className="surface-card block transition hover:border-emerald-400">
+    <div className="flex items-center justify-between gap-2"><span className="font-semibold text-slate-900">{ar?localized[item.href]??item.title:item.title.split(" / ")[0]}</span><span aria-hidden="true" className="text-slate-400">{ar?"←":"→"}</span></div>
+    {!ar?<p className="mt-1 text-xs leading-5 text-slate-600">{item.description}</p>:null}
+  </Link>)}</div>;
+  return <>
+    <PageHeader title={tr("Administration","الإدارة")} subtitle={tr("Manage people, business settings and machine integrations.","إدارة الفريق وإعدادات العمل وربط الماكينات.")}/>
+    <div className="space-y-5">
+      <section><h2 className="mb-2 text-base font-semibold">{sections[0].title}</h2>{renderLinks(sections[0].paths)}</section>
+      <WorkspaceDisclosure title={sections[1].title} hint={tr("Sync, imports and product mapping","المزامنة والاستيراد ومطابقة المنتجات")}>{renderLinks(sections[1].paths)}</WorkspaceDisclosure>
+      <WorkspaceDisclosure title={sections[2].title} hint={tr("Use only when investigating or repairing a specific issue","للتدقيق أو إصلاح مشكلة محددة")}>{renderLinks(sections[2].paths)}</WorkspaceDisclosure>
+    </div>
+  </>;
 }

@@ -1,3 +1,4 @@
+import { WorkspaceDisclosure } from "@/components/ui";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PaginationControls } from "@/components/PaginationControls";
@@ -193,13 +194,11 @@ export default async function RoutesPage({ searchParams }: { searchParams: Promi
     <>
       <PageHeader title={locale === "ar" ? "الجولات" : "Routes"}
         subtitle={locale === "ar" ? "خطط جولات التعبئة، وعيّن المشغلين، وتابع مواقع الأجهزة." : "Plan refill routes, assign operators, and track machine stops."}
-        action={<div className="flex flex-wrap gap-2">
-          {canReviewInventory ? <SecondaryButton href="/routes/notes">{locale === "ar" ? "ملاحظات المشغلين" : "Operator notes"}</SecondaryButton> : null}
-          {canReviewInventory ? <SecondaryButton href="/routes/inventory-review">{locale === "ar" ? "مراجعة فروق المخزون" : "Review inventory differences"}</SecondaryButton> : null}
-          <PrimaryButton href="/routes/new">{locale === "ar" ? "إنشاء جولة" : "Create route"}</PrimaryButton>
-        </div>} />
-      {canReviewInventory && routeNotes.length > 0 ? (
-        <section className="mb-5 rounded-xl border border-sky-200 bg-sky-50 p-4">
+        action={<PrimaryButton href="/routes/new">{locale === "ar" ? "إنشاء جولة" : "Create route"}</PrimaryButton>} />
+      {canReviewInventory ? <WorkspaceDisclosure title={locale==="ar"?"متابعة الجولات والمراجعة":"Route follow-up & review"} hint={routeNotes.length>0?(locale==="ar"?`${routeNotes.length} ملاحظات حديثة`:`${routeNotes.length} recent notes`):undefined}>
+        <div className="flex flex-wrap gap-2"><SecondaryButton href="/routes/notes">{locale==="ar"?"ملاحظات المشغلين":"Operator notes"}</SecondaryButton><SecondaryButton href="/routes/inventory-review">{locale==="ar"?"مراجعة فروق المخزون":"Review inventory differences"}</SecondaryButton></div>
+      {routeNotes.length > 0 ? (
+        <section className="rounded-xl border border-slate-200 bg-slate-50 p-3">
           <div className="mb-3 flex items-center justify-between gap-3">
             <h2 className="font-semibold text-sky-950">{locale === "ar" ? "آخر ملاحظات المشغلين" : "Latest operator notes"}</h2>
             <Link href="/routes/notes" className="link-secondary text-sm">{locale === "ar" ? "عرض جميع الملاحظات" : "View all notes"}</Link>
@@ -220,6 +219,7 @@ export default async function RoutesPage({ searchParams }: { searchParams: Promi
           </div>
         </section>
       ) : null}
+      </WorkspaceDisclosure> : null}
       {operatorsError || stopsError || stopMachinesError ? <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
         {locale === "ar" ? "بعض تفاصيل ملخص الجولات غير متاحة الآن. ما زالت الجولات محمّلة." : "Some route summary details are unavailable right now. Routes are still loaded."}
       </div> : null}

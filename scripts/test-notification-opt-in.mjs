@@ -24,10 +24,10 @@ test('offer only actionable states with a ready server', () => {
   }
 });
 test('exclude public pages and existing settings, including nested routes', () => {
-  for (const path of [null, '/login', '/login/reset', '/unauthorized', '/account', '/account/security', '/notifications', '/notifications/all']) {
+  for (const path of [null, '/login', '/login/reset', '/unauthorized', '/account', '/account/security', '/notifications', '/notifications/all', '/locations-pipeline', '/inventory', '/routes/new', '/operator/routes/a/pick-list', '/operator/routes/a/stops/b']) {
     assert.equal(notificationPromptRouteAllowed(path), false);
   }
-  for (const path of ['/my-work', '/operator/routes', '/locations-pipeline', '/inventory']) {
+  for (const path of ['/my-work', '/operator/routes', '/dashboard', '/my-day', '/operator']) {
     assert.equal(notificationPromptRouteAllowed(path), true);
   }
 });

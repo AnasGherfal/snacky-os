@@ -1,3 +1,4 @@
+import { WorkspaceDisclosure } from "@/components/ui";
 import Link from "next/link";
 import { DashboardPriorityFocus } from "@/components/DashboardPriorityFocus";
 import { splitDashboardActions } from "@/lib/dashboard-action-priority";
@@ -1051,24 +1052,12 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
         locale={locale}
       />
 
-      <div className="mb-6">
-        {errors.refillForecast ? (
-          <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
-            <div className="text-lg font-semibold text-amber-950">{localize("Machine refill forecast needs attention", "توقع تعبئة الماكينات يحتاج إلى متابعة")}</div>
-            <p className="mt-1 text-sm text-amber-900">{localize("Snacky OS could not safely calculate machine timing from the latest XY data. Product assignment remains protected by storage validation.", "لم يتمكن Snacky OS من حساب موعد تعبئة الماكينات بأمان من أحدث بيانات XY. لا يزال تخصيص المنتجات محمياً بالتحقق من مخزون المستودع.")}</p>
-            <div className="mt-4 flex flex-wrap gap-2"><SecondaryButton href="/refills">{localize("Open refill dashboard", "فتح لوحة التعبئة")}</SecondaryButton><SecondaryButton href="/admin/vms-api">{localize("Check current XY data", "فحص بيانات XY الحالية")}</SecondaryButton></div>
-          </section>
-        ) : (
-          <RefillForecastDashboard forecasts={data.refillForecasts} variant="overview" locale={locale} />
-        )}
-      </div>
 
       <section className="mb-6">
         <div className="mb-3">
-          <h2 className="text-lg font-semibold text-slate-900">{t("Other priorities today")}</h2>
-          <p className="mt-1 text-sm text-slate-500">{t("Only the queues that can change today's work, purchasing, cash, or machine availability.")}</p>
+          <h2 className="text-lg font-semibold text-slate-900">{localize("Today at a glance","ملخص اليوم")}</h2>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-3">
           <StatCard
             label={t("Critical products")}
             value={criticalProductsUnavailable ? "-" : restockSummary.critical.toLocaleString("en-US")}
@@ -1108,6 +1097,18 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
         <div className="mt-3 text-xs text-slate-500">{localize("Revenue report through", "تقرير الإيرادات حتى")}: {data.monthlyRevenueReportEnd ?? t("Not available")} · {t("Active stock snapshot files")}: {activeStockCount}</div>
       </section>
 
+      <div className="mb-6">
+        {errors.refillForecast ? (
+          <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5">
+            <div className="text-lg font-semibold text-amber-950">{localize("Machine refill forecast needs attention", "توقع تعبئة الماكينات يحتاج إلى متابعة")}</div>
+            <p className="mt-1 text-sm text-amber-900">{localize("Snacky OS could not safely calculate machine timing from the latest XY data. Product assignment remains protected by storage validation.", "لم يتمكن Snacky OS من حساب موعد تعبئة الماكينات بأمان من أحدث بيانات XY. لا يزال تخصيص المنتجات محمياً بالتحقق من مخزون المستودع.")}</p>
+            <div className="mt-4 flex flex-wrap gap-2"><SecondaryButton href="/refills">{localize("Open refill dashboard", "فتح لوحة التعبئة")}</SecondaryButton><SecondaryButton href="/admin/vms-api">{localize("Check current XY data", "فحص بيانات XY الحالية")}</SecondaryButton></div>
+          </section>
+        ) : (
+          <RefillForecastDashboard forecasts={data.refillForecasts} variant="overview" locale={locale} />
+        )}
+      </div>
+
       {partialSections.length ? (
         <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           {t("Dashboard stayed online in partial mode. Some sections could not load:")}
@@ -1132,6 +1133,7 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(320px,1fr)]">
         <div className="space-y-4">
+          <WorkspaceDisclosure title={localize("Recent issue details","تفاصيل البلاغات الأخيرة")} hint={errors.recentIssues?localize("Data unavailable","البيانات غير متاحة"):localize(`${recentIssues.length} shown`,`${recentIssues.length} بلاغات`)} open={data.criticalIssueCount>0}>
           <KpiSection title={t("Recent issues")} subtitle={t("Unresolved issues should stay visible until someone owns the fix.")}>
             <SectionLoadError message={errors.recentIssues} prefix={t("This section could not load:")} />
             {errors.recentIssues ? null : !recentIssues.length ? (
@@ -1162,7 +1164,9 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
               </div>
             )}
           </KpiSection>
+          </WorkspaceDisclosure>
 
+          <WorkspaceDisclosure title={localize("Refill recommendation details","تفاصيل توصيات التعبئة")} hint={errors.refill?localize("Data unavailable","البيانات غير متاحة"):localize(`${recentRefillRows.length} rows shown`,`${recentRefillRows.length} بند`)}>
           <KpiSection title={t("Machines needing refill now")} subtitle={t("The route builder should pull from the same live recommendation queue shown here.")}>
             <SectionLoadError message={errors.refill} prefix={t("This section could not load:")} />
             {errors.refill ? null : !recentRefillRows.length ? (
@@ -1206,6 +1210,7 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
               </div>
             )}
           </KpiSection>
+          </WorkspaceDisclosure>
         </div>
 
         <div className="space-y-4">
@@ -1232,6 +1237,7 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
             </div>
           ) : null}
 
+          <WorkspaceDisclosure title={t("System health summary")} hint={errors.vmsBatches||errors.financeHealth?localize("Some sources unavailable","بعض المصادر غير متاحة"):localize(`${failedImportCount} failed imports · ${financeGapCount} finance gaps`,`${failedImportCount} استيراد فاشل · ${financeGapCount} فروق مالية`)}>
           <KpiSection title={t("System health summary")} subtitle={t("Counts that usually send teams into repair mode.")}>
             {errors.financeHealth || errors.routes || errors.missingCost || errors.vmsBatches ? (
               <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -1265,9 +1271,11 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
               <SecondaryButton href="/admin/finance-health">{t("Open Finance Health")}</SecondaryButton>
             </div>
           </KpiSection>
+          </WorkspaceDisclosure>
         </div>
       </div>
 
+      <WorkspaceDisclosure title={t("VMS Import Status")} hint={localize("Data sources and import records","مصادر البيانات وسجلات الاستيراد")}>
       <div className="mt-6">
         <VmsDataSourceCard
           batches={data.vmsBatchRows}
@@ -1315,6 +1323,7 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
           </div>
         </section>
       ) : null}
+      </WorkspaceDisclosure>
     </>
   );
 }

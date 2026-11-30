@@ -3,7 +3,7 @@
 import { ReactNode, useMemo } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ModuleTabs } from "@/components/ModuleTabs";
-import { getModuleTabGroupForPath, isFocusedWorkFormPath, pathnameFromHref } from "@/components/module-tabs-config";
+import { getModuleTabGroupForPath, isFocusedWorkFormPath, isFocusedRecordPath, pathnameFromHref } from "@/components/module-tabs-config";
 import { AppRole, canAccessPath } from "@/lib/authz";
 
 type ModuleTabsProfile = {
@@ -39,8 +39,8 @@ export function ModuleTabsLayout({ children, profile }: { children: ReactNode; p
 
   return (
     <>
-      {tabGroup && !isFocusedWorkFormPath(pathname) && visibleTabs.length > 1 ? (
-        <div className="mb-6">
+      {tabGroup && !isFocusedWorkFormPath(pathname) && !isFocusedRecordPath(pathname) && visibleTabs.length > 1 ? (
+        <div className="mb-4">
           <ModuleTabs
             tabs={visibleTabs}
             currentPath={pathname}

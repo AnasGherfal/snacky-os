@@ -35,9 +35,9 @@ export function shouldOfferNotificationPrompt(state: string, serverReady: boolea
 
 export function notificationPromptRouteAllowed(pathname: string | null) {
   if (!pathname) return false;
-  return !["/login", "/unauthorized", "/account", "/notifications"].some(
-    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
-  );
+  // Device setup belongs on a landing screen, not inside operational forms.
+  // Settings and the notification bell remain available everywhere.
+  return ["/dashboard", "/operator", "/operator/routes", "/my-day", "/my-work"].includes(pathname);
 }
 
 export function canShowNotificationPrompt(userId: string, now = Date.now(), stores = browserStores()) {
