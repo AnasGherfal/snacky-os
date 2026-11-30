@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import sharp from "sharp";
+import {stripTypeScriptTypes} from "node:module";
+import {createHash} from "node:crypto";
+import * as referenceHelpers from "../src/lib/photo-reference-catalog.ts";
+import {summarizePhotoAssessment} from "../src/lib/photo-inspection-assessment.ts";
 import {trustedPhotoReferenceUrl,orderPhotoReferenceCandidates,referenceLabel,uniquePhotoReferenceIds} from "../src/lib/photo-reference-catalog.ts";
 import {compareInspectorObservations,isPhotoCorrectionCandidate} from "../src/lib/xy-photo-selection-inspector.ts";
 import {prepareFinalXyReadback} from "../src/lib/operator-xy-final-review.ts";
@@ -70,4 +75,29 @@ test("live route includes actual image sheets, shared selection scope and guarde
  assert.match(ui,/row\.referenceChecked===true/);
  assert.match(ui,/referenceCoverage\.imagesIncluded/);
  assert.doesNotMatch(endpoint,/setXySlotProduct\(/);
+});
+
+test("real image builder decodes reference photos, assembles labeled sheets and rejects duplicate images",async()=>{
+ const red=await sharp({create:{width:32,height:80,channels:3,background:"#aa0000"}}).jpeg().toBuffer();
+ const blue=await sharp({create:{width:32,height:80,channels:3,background:"#0000aa"}}).jpeg().toBuffer();
+ const source=stripTypeScriptTypes(fs.readFileSync("src/lib/photo-reference-images.ts","utf8")).replace(/^import[\s\S]*?;\s*$/gm,"").replace(/\bexport /g,"");
+ const requests=[];
+ const imports={sharp,createHash,...referenceHelpers,fetch:async(url,options)=>{requests.push({url,options});return new Response(url.endsWith("blue.jpg")?blue:red,{headers:{"content-type":"image/jpeg"}});}};
+ const {buildPhotoReferenceSheets}=new Function(...Object.keys(imports),source+"\nreturn {buildPhotoReferenceSheets};")(...Object.values(imports));
+ const products=[...catalog,{id:"duplicate",name:"Duplicate red",vendorIds:["d"],imageUrl:catalog[0].imageUrl},{id:"blue",name:"Blue",vendorIds:["b"],imageUrl:base+"/storage/v1/object/public/product-images/blue.jpg"},{id:"external",name:"External",vendorIds:[],imageUrl:"https://example.invalid/item.jpg"}];
+ const pack=await buildPhotoReferenceSheets(products,["red-xy"],base);
+ assert.equal(pack.coverage.imagesIncluded,4);
+ assert.equal(pack.coverage.uniqueImages,1);
+ assert.deepEqual([...pack.uniqueIds],["blue"]);
+ assert.equal(pack.sheets.length,1);
+ const image=await sharp(Buffer.from(pack.sheets[0].split(",")[1],"base64")).metadata();
+ assert.equal(image.format,"jpeg");assert.equal(image.width,960);
+ assert.ok(requests.every(r=>r.options.redirect==="error"&&r.url.startsWith(base)));
+});
+test("accuracy comes from checked actual products, not agreement with XY",()=>{
+ const rows=[{slotCode:"001",detectedProductId:"a",confidence:"high",status:"match"},{slotCode:"003",detectedProductId:"b",confidence:"high",status:"possible_mismatch"},{slotCode:"005",detectedProductId:null,confidence:null,status:"not_seen"},{slotCode:"007",detectedProductId:null,confidence:null,status:"not_seen"}];
+ assert.equal(summarizePhotoAssessment(rows,{}).exactRecognitionRate,null);
+ const result=summarizePhotoAssessment(rows,{"001":"correct","003":"incorrect","005":"missed","007":"not_visible"});
+ assert.equal(result.exactRecognitionRate,1/3);assert.equal(result.highConfidencePrecision,1/2);assert.equal(result.reviewed,4);
+ assert.equal(summarizePhotoAssessment(rows,{"005":"correct"}).reviewed,0);
 });
