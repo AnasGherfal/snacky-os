@@ -112,7 +112,7 @@ export async function POST(request:Request,context:Params){
    text:{format:{type:"json_schema",name:"snacky_selection_inspector",schema:INSPECTOR_SCHEMA,strict:true}}
   })});
   const raw=await result.json().catch(()=>null);
-  if(!result.ok){await writePhotoAudit(db,scope,{action:PHOTO_INSPECTION_FAILED,proofPath,summary:"Photo AI provider unavailable",after:{code:photoAiFailure(result.status,connection.provider).code}});startedId=null;return json({ok:false,...photoAiFailure(result.status,connection.provider)},503);}
+  if(!result.ok){const failure=photoAiFailure(result.status,connection.provider,raw);await writePhotoAudit(db,scope,{action:PHOTO_INSPECTION_FAILED,proofPath,summary:"Photo AI provider unavailable",after:{code:failure.code,httpStatus:result.status,provider:connection.provider,model:connection.model}});startedId=null;return json({ok:false,...failure},503);}
   let parsed:{photoQuality?:unknown;observations?:unknown};try{parsed=JSON.parse(outputText(raw));if(!["good","partial","unreadable"].includes(String(parsed?.photoQuality))||!Array.isArray(parsed?.observations))throw Error();}catch{await writePhotoAudit(db,scope,{action:PHOTO_INSPECTION_FAILED,proofPath,summary:"Photo AI returned incomplete output"});startedId=null;return json({ok:false,error:"AI returned an incomplete result. No changes made."},502);}
   const comparison=compareInspectorObservations(parsed.observations,layout,catalog,parsed.photoQuality,references);
   const inspectionId=photoEventId("photo_result",claimId);
