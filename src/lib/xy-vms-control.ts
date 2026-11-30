@@ -1,7 +1,7 @@
 import "server-only";
 import { buildXySign, callXyApi, getXyVmsConfig, normalizeXyApiResponse } from "@/lib/xy-vms-api";
 import { buildXySlotProductWriteParams, XY_SLOT_PRODUCT_WRITE_ENDPOINT } from "@/lib/xy-slot-write-contract";
-import { normalizeXyLiveSelection } from "@/lib/xy-vms-data";
+import { classifyXyLane, normalizeXyLiveSelection } from "@/lib/xy-vms-data";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -13,6 +13,7 @@ export type XySlotState = {
   priceLyd: number | null;
   currentQty: number | null;
   capacity: number | null;
+  vendorUnassigned?: boolean;
 };
 
 function rowsFromData(value: unknown): JsonRecord[] {
@@ -34,7 +35,12 @@ export async function readXyMachineLayout(vmsMachineId: string): Promise<XySlotS
   });
 
   return rowsFromData(response.data)
-    .map(normalizeXyLiveSelection)
+    .map(raw => {
+      const slot = normalizeXyLiveSelection(raw);
+      // Preserve the same raw vendor classification used by stock import.
+      // Do not infer unassigned status from the selection's number or quantity.
+      return { ...slot, vendorUnassigned: classifyXyLane(raw).kind === "placeholder" && !slot.productName };
+    })
     .filter((row) => row.slotCode);
 }
 
