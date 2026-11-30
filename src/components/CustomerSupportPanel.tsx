@@ -43,6 +43,7 @@ export function CustomerSupportPanel({data,ar}:{data:any;ar:boolean}){
     <p className="mt-1 text-sm text-slate-600">{tr('Cases assigned directly to you. The complete permitted queue is in Customer Issues.','هذه البلاغات المسندة إليك مباشرة. القائمة الكاملة المسموح بها في بلاغات العملاء.')}</p>
    </div>
    <div className="flex flex-wrap gap-2">
+    <Link className="btn-primary" href="/issues/new">+ {tr("Quick issue","بلاغ سريع")}</Link>
     <Link className="btn-secondary" href="/issues">{tr('Open customer cases','فتح بلاغات العملاء')}</Link>
    </div>
   </div>
