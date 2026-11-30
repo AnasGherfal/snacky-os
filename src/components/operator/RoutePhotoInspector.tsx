@@ -1,6 +1,7 @@
 "use client";
 import {useCallback,useEffect,useRef,useState} from "react";
 import {useLanguage} from "@/components/I18nProvider";
+import {ProductThumbnail} from "@/components/ProductThumbnail";
 import {isPhotoCorrectionCandidate,type InspectorResult,type PhotoInspection} from "@/lib/xy-photo-selection-inspector";
 
 type CorrectionState="verified"|"unverified"|"rejected"|"submitted";
@@ -24,7 +25,7 @@ export function RoutePhotoInspector({routeId,stopId,proofReady,proofRevision,dis
  const audit=status?.audit;
  const unresolved=inspection?.results.filter(row=>row.status!=="match"&&audit?.corrections[row.slotCode]!=="verified")??[];
  // Presentation only: keep the original unresolved set and completion gate intact.
- const actionable=unresolved.filter(row=>isPhotoCorrectionCandidate(row)&&!audit?.corrections[row.slotCode]&&!audit?.deferred);
+ const actionable=unresolved.filter(row=>isPhotoCorrectionCandidate(row)&&row.referenceChecked===true&&!audit?.corrections[row.slotCode]&&!audit?.deferred);
  const actionableCodes=new Set(actionable.map(row=>row.slotCode));
  const manualReview=unresolved.filter(row=>!actionableCodes.has(row.slotCode));
  const uncertainWrites=manualReview.filter(row=>["unverified","submitted","rejected"].includes(audit?.corrections[row.slotCode]??""));
@@ -63,7 +64,7 @@ export function RoutePhotoInspector({routeId,stopId,proofReady,proofRevision,dis
  },[proofReady,proofRevision,disabled,requestAnalysis]);
 
  async function correct(row:InspectorResult){
-  if(!inspection||!status?.proofPath||!isPhotoCorrectionCandidate(row)||working||disabled||audit?.deferred||audit?.corrections[row.slotCode])return;
+  if(!inspection||!status?.proofPath||!isPhotoCorrectionCandidate(row)||row.referenceChecked!==true||working||disabled||audit?.deferred||audit?.corrections[row.slotCode])return;
   const approval=approvals[row.slotCode];
   const price=Number(approval?.price??row.suggestedPriceLyd??"");
   if(!approval?.checked||!Number.isFinite(price)||price<=0||price>1000||Math.abs(price*100-Math.round(price*100))>0.0001){
@@ -103,11 +104,13 @@ export function RoutePhotoInspector({routeId,stopId,proofReady,proofRevision,dis
  const outcomes={verified:tr("XY correction verified","تم التحقق من التصحيح عبر XY"),unverified:tr("Sent, not verified","أُرسل دون تحقق"),rejected:tr("XY rejected correction","رفض XY التصحيح"),submitted:tr("Approval saved; outcome unknown","تم حفظ الموافقة؛ النتيجة غير مؤكدة")};
 
  const renderSelection=(row:InspectorResult)=>{
-    const outcome=audit?.corrections[row.slotCode],candidate=isPhotoCorrectionCandidate(row);
+    const outcome=audit?.corrections[row.slotCode],candidate=isPhotoCorrectionCandidate(row)&&row.referenceChecked===true;
     const approval=approvals[row.slotCode]??{checked:false,price:row.suggestedPriceLyd===null?"":String(row.suggestedPriceLyd)};
     return <article key={row.slotCode} className={`rounded-xl border p-3 ${outcome==="verified"?"border-emerald-200 bg-emerald-50":row.status==="possible_mismatch"?"border-rose-300 bg-rose-50":"border-slate-200 bg-slate-50"}`}>
      <div className="flex flex-wrap items-center justify-between gap-2"><strong dir="ltr">{row.slotCode}</strong><span className="text-xs font-bold">{outcome?outcomes[outcome]:labels[row.status]}</span></div>
      <div className="mt-2 grid grid-cols-2 gap-3 text-sm"><div><p className="text-xs text-slate-500">XY</p><b>{row.xyProduct??"—"}</b><p>{tr("Stock","الكمية")}: {row.xyQuantity??"—"} · {row.xyPrice??"—"} LYD</p></div><div><p className="text-xs text-slate-500">{tr("Photo AI","الصورة")}</p><b>{row.detectedProduct??"—"}</b><p className="text-xs">{row.confidence??"—"}</p></div></div>
+     <div className="mt-2 grid grid-cols-2 gap-3"><div><ProductThumbnail imageUrl={row.xyReferenceImage??null} name={row.xyProduct??"XY"} size="lg"/></div><div><ProductThumbnail imageUrl={row.detectedReferenceImage??null} name={row.detectedProduct??tr("Unidentified","غير معروف")} size="lg"/></div></div>
+     {row.referenceChecked!==true?<p className="mt-2 text-xs font-medium text-amber-800">{tr("No distinct cited reference for both products. Physical review required; AI correction unavailable.","لا توجد صور مرجعية مميزة للمنتجين مع إشارة واضحة إليها. يلزم فحص فعلي؛ التصحيح بالذكاء الاصطناعي غير متاح.")}</p>:null}
      {row.evidence?<p className="mt-2 text-xs text-slate-600">{row.evidence}</p>:null}
      {candidate&&!outcome&&!audit?.deferred?<div className="mt-3 space-y-2 rounded-lg border bg-white p-3">
       <label className="block text-sm font-semibold">{tr("Correct selling price (LYD)","سعر البيع الصحيح (د.ل)")}
@@ -140,6 +143,7 @@ export function RoutePhotoInspector({routeId,stopId,proofReady,proofRevision,dis
     <div className="rounded-lg border border-amber-200 bg-amber-50 p-3"><p className="text-xs font-medium text-amber-900">{tr("Manual review","فحص يدوي")}</p><strong className="text-xl tabular-nums text-amber-950">{manualReview.length}</strong></div>
     <div className="col-span-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:col-span-1"><p className="text-xs font-medium text-slate-600">{tr("Possible matches / verified corrections","مطابقة محتملة / تصحيحات مؤكدة")}</p><strong className="text-xl tabular-nums text-slate-900">{reviewed.length}</strong></div>
    </div>
+   {inspection.referenceCoverage?<p className="rounded-lg bg-slate-50 p-2 text-xs text-slate-700">{tr("Reference images included","الصور المرجعية المستخدمة")}: <bdi>{inspection.referenceCoverage.imagesIncluded}/{inspection.referenceCoverage.catalogProducts}</bdi> · {tr("Distinct references","صور مميزة")}: <bdi>{inspection.referenceCoverage.uniqueImages}</bdi> · {tr("Missing or ambiguous","ناقصة أو متشابهة")}: <bdi>{inspection.referenceCoverage.missingOrAmbiguous}</bdi>. {tr("Image-based suggestions still require a physical check.","لا تزال الاقتراحات تتطلب فحصاً فعلياً.")}</p>:<p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{tr("Older text-only inspection. Use manual review.","فحص قديم يعتمد على الأسماء فقط. استخدم الفحص اليدوي.")}</p>}
    {inspection.photoQuality!=="good"?<p className="rounded-lg bg-amber-50 p-2 text-xs font-medium text-amber-950">{tr("Photo is partial or unclear. Check the affected selections manually.","الصورة جزئية أو غير واضحة. افحص الخانات المعنية يدوياً.")}</p>:null}
    {actionable.length>0?<div className="space-y-2">
     <h3 className="font-semibold text-slate-900">{tr("Product corrections","تصحيحات المنتجات")} · <bdi>{actionable.length}</bdi></h3>
