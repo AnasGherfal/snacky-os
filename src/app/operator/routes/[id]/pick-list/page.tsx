@@ -10,6 +10,7 @@ import { confirmSupplementalRoutePickup } from "@/lib/supplemental-route-pickup-
 import { startRoute } from "@/lib/operator-actions";
 import { formatProductQuantity } from "@/lib/product-quantity";
 import { comparePickupProductRows } from "@/lib/route-pickup-checklist";
+import { filterPickupItemsForDisplay } from "@/lib/route-pickup-checklist";
 import { isFreshMorningRecommendation,matchingMorningRecommendations,pickupPlanSignature,restorePickupDraft,type MorningRecommendation,type PickupDraft } from "@/lib/morning-pickup-refresh";
 
 const LEGACY_PICKUP_CHECKLIST_STORAGE_PREFIX = "snacky:route-pickup-checklist";
@@ -134,6 +135,8 @@ export default function PickListPage() {
   const [smartPlanning, setSmartPlanning] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [pickupSearch, setPickupSearch] = useState("");
+  const [remainingOnly, setRemainingOnly] = useState(false);
 
   const copy = useMemo(
     () =>
@@ -277,6 +280,14 @@ export default function PickListPage() {
     [selectedGroups],
   );
   const checkedPickupItemSet = useMemo(() => new Set(checkedPickupItemIds), [checkedPickupItemIds]);
+  // Filters affect the visible rows only. All pickup acknowledgement and
+  // submission calculations below continue to use selectedGroups.
+  const visibleGroups = useMemo(() => displayedGroups.map(group => ({
+    group,
+    visibleItems: filterPickupItemsForDisplay(group.items, pickupSearch, remainingOnly, checkedPickupItemSet),
+  })).filter(entry => entry.visibleItems.length > 0), [displayedGroups, pickupSearch, remainingOnly, checkedPickupItemSet]);
+  const visibleLineCount = visibleGroups.reduce((sum, entry) => sum + entry.visibleItems.length, 0);
+  const displayedLineCount = displayedGroups.reduce((sum, group) => sum + group.items.length, 0);
   const pickedProgressCount = useMemo(
     () => selectedPickupItemIds.filter((id) => checkedPickupItemSet.has(id)).length,
     [selectedPickupItemIds, checkedPickupItemSet],
@@ -705,15 +716,15 @@ export default function PickListPage() {
   }
 
   return (
-    <main className="mx-auto max-w-5xl space-y-4 p-4 pb-32 sm:p-6">
+    <main className="mx-auto max-w-5xl space-y-4 px-3 pt-4 pb-[calc(10rem+env(safe-area-inset-bottom,0px))] sm:px-6" dir={isArabic ? "rtl" : "ltr"}>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-slate-950">{copy.title}</h1>
+          <h1 className="text-xl font-bold tracking-tight text-slate-950 sm:text-2xl">{copy.title}</h1>
           <p className="mt-1 max-w-2xl text-sm text-slate-600">{copy.subtitle}</p>
         </div>
         <button
           type="button"
-          className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700"
+          className="btn-secondary"
           onClick={() => router.push(`/operator/routes/${routeId}`)}
         >
           {copy.back}
@@ -731,6 +742,17 @@ export default function PickListPage() {
       {confirmed ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{copy.alreadyConfirmed}</div> : null}
 
       {!confirmed&&!locked&&stopGroups.length>0&&totalUnits<=0?<div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-950" role="status">{isArabic?"لا توجد منتجات مقترحة للاستلام. راجع الجولة مع الإدارة أو أدخل الكميات الفعلية.":"No units are suggested for pickup. Review the route with management or enter the actual quantities."}</div>:null}
+      <section className="surface-card space-y-3" aria-label={isArabic ? "تقدم الاستلام" : "Pickup progress"}>
+        <div className="grid grid-cols-3 gap-2 text-center">
+          <div className="min-w-0 px-1"><bdi className="block text-2xl font-bold tabular-nums text-slate-950">{selectedStopIds.length}</bdi><span className="text-xs text-slate-600">{copy.stops}</span></div>
+          <div className="min-w-0 px-1"><bdi className="block text-2xl font-bold tabular-nums text-slate-950">{totalUnits}</bdi><span className="text-xs text-slate-600">{copy.units}</span></div>
+          <div className="min-w-0 px-1"><bdi className="block text-2xl font-bold tabular-nums text-emerald-800">{pickedProgressCount}/{selectedPickupItemIds.length}</bdi><span className="text-xs text-slate-600">{isArabic ? "تمت المراجعة" : "Checked"}</span></div>
+        </div>
+        <div className="h-2 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={isArabic ? "بنود الاستلام المراجعة" : "Checked pickup lines"} aria-valuemin={0} aria-valuemax={Math.max(1, selectedPickupItemIds.length)} aria-valuenow={pickedProgressCount}>
+          <div className="h-full rounded-full bg-emerald-700" style={{ width: (selectedPickupItemIds.length ? pickedProgressCount / selectedPickupItemIds.length * 100 : 0) + "%" }} />
+        </div>
+        <p className="text-xs leading-5 text-slate-600">{copy.directNote}</p>
+      </section>
       {!remainingPickupMode&&!supplementalMode&&!confirmed&&!locked?(
         <section className={`rounded-2xl border p-4 ${morning.status==="fresh"?"border-emerald-200 bg-emerald-50":"border-amber-200 bg-amber-50"}`} dir={isArabic?"rtl":"ltr"} aria-live="polite">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -832,7 +854,24 @@ export default function PickListPage() {
         ) : null}
       </section>
 
-      {displayedGroups.map((group) => {
+      <section className="surface-card space-y-3" aria-label={isArabic ? "تصفية منتجات الاستلام" : "Filter pickup products"}>
+        <h2 className="text-base font-bold text-slate-950">{isArabic ? "قائمة المنتجات" : "Product checklist"}</h2>
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold text-slate-700">{isArabic ? "البحث بالاسم أو الرمز" : "Search by name or SKU"}</span>
+          <input type="search" className="field-input" value={pickupSearch} onChange={event => setPickupSearch(event.target.value)} placeholder={isArabic ? "ابحث عن منتج…" : "Search products…"} />
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" aria-pressed={!remainingOnly} className={!remainingOnly ? "btn-primary" : "btn-secondary"} onClick={() => setRemainingOnly(false)}>{isArabic ? "كل المنتجات" : "All products"}</button>
+          <button type="button" aria-pressed={remainingOnly} className={remainingOnly ? "btn-primary" : "btn-secondary"} onClick={() => setRemainingOnly(true)}>{isArabic ? "غير المراجعة" : "Unchecked only"}</button>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600" aria-live="polite">
+          <span><bdi>{visibleLineCount}/{displayedLineCount}</bdi> {isArabic ? "بند معروض" : "lines shown"}</span>
+          {pickupSearch || remainingOnly ? <button type="button" className="link-secondary min-h-10" onClick={() => {setPickupSearch(""); setRemainingOnly(false);}}>{isArabic ? "إلغاء التصفية" : "Clear filters"}</button> : null}
+        </div>
+        <p className="text-xs text-slate-600">{isArabic ? "التصفية للعرض فقط ولا تغير المحطات أو الكميات أو شروط تأكيد الاستلام." : "Filters change what you see, not the selected stops, quantities or required checks."}</p>
+      </section>
+      {!visibleGroups.length ? <div className="surface-card text-center text-sm text-slate-600" role="status">{isArabic ? "لا توجد بنود في العرض الحالي." : "No lines in the current view."}</div> : null}
+      {visibleGroups.map(({group, visibleItems}) => {
         const stopItemIds = group.items.map((item) => item.routeStopItemId);
         const stopPickedCount = stopItemIds.filter((id) => checkedPickupItemIds.includes(id)).length;
         return (
@@ -845,7 +884,7 @@ export default function PickListPage() {
               <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-700 shadow-sm">{copy.progress} {stopPickedCount}/{group.items.length}</span>
             </div>
             <div className="divide-y divide-slate-100">
-              {group.items.map((item) => {
+              {visibleItems.map((item) => {
                 const product = productById.get(item.productId);
                 const packaging = { caseQuantity: item.caseQuantity, productName: item.productName, category: item.productCategory };
                 const adjusted = item.confirmedQty !== item.requestedQty;
@@ -853,20 +892,22 @@ export default function PickListPage() {
                 const isPicked = checkedPickupItemIds.includes(item.routeStopItemId);
                 return (
                   <div key={item.routeStopItemId} className={`p-4 transition ${isPicked ? "bg-emerald-50/70" : ""}`}>
-                    <div className="flex items-start gap-3">
+                    <div className="grid grid-cols-[44px_minmax(0,1fr)] gap-3 sm:grid-cols-[44px_3rem_minmax(0,1fr)_11rem] sm:items-start">
                       <button
                         type="button"
                         aria-pressed={isPicked}
+                        aria-label={`${isArabic ? "مراجعة" : "Check"} ${item.productName}`}
                         onClick={() => togglePickedProgress(item.routeStopItemId)}
                         disabled={locked || confirmed || submitting || smartPlanning}
-                        className={`mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border text-lg font-black ${isPicked ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-300 bg-white text-transparent"}`}
+                        className={`row-span-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border text-lg font-black sm:row-span-1 ${isPicked ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-300 bg-white text-transparent"}`}
                       >
                         ✓
                       </button>
-                      <ProductThumbnail imageUrl={product?.imageUrl} name={item.productName} size="md" />
-                      <div className="min-w-0 flex-1">
+                      <div className="hidden sm:block"><ProductThumbnail imageUrl={product?.imageUrl} name={item.productName} size="md" /></div>
+                      <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <div className="font-semibold text-slate-950">{item.productName}</div>
+                          <div className="sm:hidden"><ProductThumbnail imageUrl={product?.imageUrl} name={item.productName} size="md" /></div>
+                          <div className="min-w-0 break-words font-semibold text-slate-950">{item.productName}</div>
                           {isPicked ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">{copy.picked}</span> : null}
                         </div>
                         <div className="mt-1 space-y-1 text-xs text-slate-600">
@@ -888,8 +929,8 @@ export default function PickListPage() {
                           {item.sku ? <div>SKU: {item.sku}</div> : null}
                         </div>
                       </div>
-                      <div className="w-40 max-w-[42%]">
-                        <div className="mb-1 text-xs font-semibold text-slate-700">{copy.pickup}</div>
+                      <div className="col-start-2 min-w-0 w-full max-w-48 sm:col-start-auto sm:max-w-none" dir="ltr">
+                        <div className="mb-1 text-start text-xs font-semibold text-slate-700" dir={isArabic ? "rtl" : "ltr"}>{copy.pickup}</div>
                         <QuantityStepper value={item.confirmedQty} min={0} disabled={locked || confirmed || submitting || smartPlanning} onChange={(value) => updateItem(item.routeStopItemId, { confirmedQty: value })} inputLabel={item.productName} />
                         <div className="mt-1 text-[11px] leading-4 text-slate-500">{formatProductQuantity(item.confirmedQty, packaging, { compact: true })}</div>
                       </div>
@@ -985,13 +1026,13 @@ export default function PickListPage() {
       </section>
       ) : null}
 
-      <section className="rounded-2xl bg-slate-950 p-4 text-white shadow-sm">
-        <h2 className="font-bold">{copy.summary}</h2>
-        <p className="mt-1 text-sm text-slate-300">{selectedStopIds.length} {copy.stops} · {totalUnits} {copy.units}</p>
-        <p className="mt-1 text-sm text-slate-300">{copy.progress} {pickedProgressCount}/{selectedPickupItemIds.length}</p>
+      <section className="surface-card">
+        <h2 className="font-bold text-slate-950">{copy.summary}</h2>
+        <p className="mt-1 text-sm text-slate-700">{selectedStopIds.length} {copy.stops} · {totalUnits} {copy.units}</p>
+        <p className="mt-1 text-sm text-slate-700">{copy.progress} {pickedProgressCount}/{selectedPickupItemIds.length}</p>
         {!supplementalMode && extras.filter((item) => item.productId && item.quantity > 0).length ? (
-          <div className="mt-3 rounded-xl bg-white/10 p-3">
-            <div className="text-xs font-bold uppercase tracking-wide text-slate-300">{copy.extras}</div>
+          <div className="mt-3 rounded-xl bg-slate-50 p-3">
+            <div className="text-xs font-bold text-slate-700">{copy.extras}</div>
             <div className="mt-2 space-y-1 text-sm">
               {extras.filter((item) => item.productId && item.quantity > 0).map((item) => {
                 const product = productById.get(item.productId);
@@ -1001,16 +1042,16 @@ export default function PickListPage() {
             </div>
           </div>
         ) : null}
-        <p className="mt-2 text-xs text-slate-300">{copy.directNote}</p>
+        <p className="mt-2 text-xs text-slate-600">{copy.directNote}</p>
       </section>
 
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white/95 p-3 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl items-center gap-3">
-          <div className="hidden min-w-0 flex-1 sm:block">
+      <div className="sticky bottom-0 z-20 -mx-3 border-t border-slate-200 bg-white/95 px-3 pt-3 pb-[calc(.75rem+env(safe-area-inset-bottom,0px))] backdrop-blur sm:-mx-6 sm:px-6">
+        <div className="mx-auto flex max-w-5xl flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold text-slate-900">{selectedStopIds.length} {copy.stops} · {totalUnits} {copy.units}</div>
-            <div className="text-xs text-slate-500">{copy.progress} {pickedProgressCount}/{selectedPickupItemIds.length}</div>
+            <div className="text-xs text-slate-600">{copy.progress} <bdi>{pickedProgressCount}/{selectedPickupItemIds.length}</bdi>{!allSelectedPickupItemsChecked && selectedPickupItemIds.length ? ` · ${isArabic ? "متبقي" : "Remaining"} ${selectedPickupItemIds.length - pickedProgressCount}` : ""}</div>
           </div>
-          <button type="button" className="min-h-12 w-full rounded-xl bg-emerald-600 px-6 py-3 text-base font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300 sm:w-auto" disabled={submitting || locked || confirmed || !selectedStopIds.length || !stopGroups.length || !allSelectedPickupItemsChecked || smartPlanning || totalUnits<=0} onClick={() => void handleConfirm()}>{submitting ? copy.confirming : copy.confirm}</button>
+          <button type="button" className="btn-primary w-full text-base sm:w-auto" disabled={submitting || locked || confirmed || !selectedStopIds.length || !stopGroups.length || !allSelectedPickupItemsChecked || smartPlanning || totalUnits<=0} onClick={() => void handleConfirm()}>{submitting ? copy.confirming : copy.confirm}</button>
         </div>
       </div>
     </main>

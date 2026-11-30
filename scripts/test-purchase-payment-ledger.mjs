@@ -149,3 +149,18 @@ test("inventory accounting tolerates only four-decimal unit-cost precision drift
     false,
   );
 });
+
+
+test("purchase browsing filters the complete authorized result before pagination", () => {
+  const filter = listPage.indexOf('purchaseQuery.ilike("receipt_number", supabaseLikePattern(receiptFilter))');
+  const range = listPage.indexOf("await purchaseQuery.range(from, to)");
+  assert.ok(filter >= 0 && range > filter);
+  assert.match(listPage, /purchaseQuery\.gte\("order_date", dateStart\)/);
+  assert.match(listPage, /purchaseQuery\.lte\("order_date", dateEnd\)/);
+  assert.match(listPage, /purchaseQuery\.eq\("status", orderStatus\)/);
+  assert.match(listPage, /dateStart > dateEnd/);
+  assert.match(listPage, /<form action="\/purchases" method="get"/);
+  assert.match(listPage, /searchParams=\{params\}/);
+  assert.match(listPage, /supplierPaymentState\(purchase, summary\)/);
+  assert.doesNotMatch(listPage, /\.(?:insert|update|delete|upsert)\(/);
+});

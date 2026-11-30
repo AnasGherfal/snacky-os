@@ -272,3 +272,21 @@ export function groupRouteItemsForDisplay<T extends RouteDisplayItem>(items: T[]
     })
     .filter((group): group is RouteDisplayGroup<T> => Boolean(group));
 }
+
+
+/** Presentation only. Search and remaining-only views never change the
+ * selected stop scope, acknowledged line IDs or the submission quantities. */
+export function filterPickupItemsForDisplay<T extends {
+  routeStopItemId: string;
+  productName: string;
+  productCategory?: string | null;
+  sku?: string | null;
+}>(items: readonly T[], query: string, remainingOnly: boolean, checkedIds: ReadonlySet<string>): T[] {
+  const searchText = (value: string) => normalizedText(value).replace(/[\u064b-\u065f\u0670\u0640]/g, "");
+  const terms = searchText(query).split(/\s+/).filter(Boolean);
+  return items.filter(item => {
+    if (remainingOnly && checkedIds.has(item.routeStopItemId)) return false;
+    const haystack = searchText(`${item.productName} ${item.productCategory ?? ""} ${item.sku ?? ""}`);
+    return terms.every(term => haystack.includes(term));
+  });
+}

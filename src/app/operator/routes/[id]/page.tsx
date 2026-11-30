@@ -4,7 +4,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ProductThumbnail } from "@/components/ProductThumbnail";
 import { RouteBagStockFlow } from "@/components/operator/RouteBagStockFlow";
 import { OperatorRouteNextActionCard } from "@/components/operator/OperatorRouteNextActionCard";
-import { EmptyState, ErrorState, PageHeader, SecondaryButton, StatusBadge, SectionCard } from "@/components/ui";
+import { EmptyState, ErrorState, PageHeader, SecondaryButton, StatusBadge, WorkspaceDisclosure } from "@/components/ui";
 import { lyd } from "@/lib/format";
 import { getAuthenticatedSupabaseServerClient, getCurrentProfile } from "@/lib/auth";
 import { canAccessOperatorRoute, canExecuteRoutes } from "@/lib/authz";
@@ -432,7 +432,7 @@ export default async function OperatorRouteDetailPage({
 
   return (
     <>
-      <div className="space-y-6">
+      <div className="space-y-4 px-3 py-3 sm:px-4 md:px-0" dir={locale === "ar" ? "rtl" : "ltr"}>
         <PageHeader
           title={`${t("Route for")} ${routeRow.route_date}`}
           subtitle={`${operator?.full_name ?? t("Available to claim")} - ${totalStops} ${t("machine stops")}`}
@@ -463,47 +463,174 @@ export default async function OperatorRouteDetailPage({
         ) : null}
 
         {/* Route Status Cards */}
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <SectionCard>
-            <div className="p-4">
-              <div className="text-sm text-slate-500 mb-1">{t("Status")}</div>
-              <StatusBadge status={routeStatus} label={t(routeStatus, routeStatus)} />
-            </div>
-          </SectionCard>
-          <SectionCard>
-            <div className="p-4">
-              <div className="text-sm text-slate-500 mb-1">{t("Progress")}</div>
-              <div className="font-semibold text-lg">
-                {doneStops}/{totalStops}
-              </div>
-            </div>
-          </SectionCard>
-          <SectionCard>
-            <div className="p-4">
-              <div className="mb-1 text-sm text-slate-500">{t("Stops")}</div>
-              <div className="font-semibold text-lg text-slate-900">
-                {totalStops}
-              </div>
-              <div className="mt-1 text-xs text-slate-500">
-{t("Machine stops on this route.")}
-              </div>
-            </div>
-          </SectionCard>
-          <SectionCard>
-            <div className="p-4">
-              <div className="mb-1 text-sm text-slate-500">{tr("Unfinished stops", "المواقع غير المنتهية")}</div>
-              <div className="text-lg font-semibold tabular-nums text-slate-900">{unfinishedStops}</div>
-              <p className="mt-1 text-xs text-slate-500">{tr("Follow the next action above.", "تابع الخطوة التالية الموضحة بالأعلى.")}</p>
-            </div>
-          </SectionCard>
-        </div>
+        <section aria-label={tr("Route overview", "ملخص الجولة")} className="surface-card flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge status={routeStatus} label={t(routeStatus, routeStatus)} />
+            <span className="text-sm text-slate-600">{tr("Completed or skipped", "مكتملة أو متخطاة")}: <bdi className="font-semibold text-slate-950">{doneStops}/{totalStops}</bdi></span>
+          </div>
+          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700"><bdi>{unfinishedStops}</bdi> {tr("remaining stops", "مواقع متبقية")}</span>
+        </section>
+        <nav aria-label={tr("Route sections", "أقسام الجولة")} className="flex flex-wrap gap-2">
+          <a className="btn-secondary" href="#route-machine-stops">{tr("Machines", "الماكينات")}</a>
+          <a className="btn-secondary" href="#route-pickup-record">{tr("Pickup & stock", "الاستلام والمخزون")}</a>
+          <a className="btn-secondary" href="#route-cash-record">{tr("Cash custody", "العهدة النقدية")}</a>
+          <a className="btn-secondary" href="#route-activity-record">{tr("Activity", "السجل")}</a>
+        </nav>
 
-        <RouteCashPanel routeId={routeId} routeStatus={String(routeRow.status)} forOperator />
+        {isPickupConfirmedStatus(routeRow.status) ? (
+          <div className="rounded-lg border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
+{t("Pick any prepared machine below. The default stop order is only a suggestion, so you can fill stops in the order that works best")}
+          </div>
+        ) : null}
 
+        {/* Machine Stops */}
+        <section id="route-machine-stops" className="scroll-mt-6 rounded-lg border border-slate-200 bg-white overflow-hidden">
+          <div className="p-4 md:p-6 border-b border-slate-200">
+            <h2 className="text-lg font-semibold">{t("Machine Stops")} ({totalStops})</h2>
+          </div>
+          {!routeStops.length ? (
+            <EmptyState
+              title={t("No stops")}
+              body={t("This route currently has no machine stops.")}
+            />
+          ) : (
+            <div className="divide-y divide-slate-200">
+              {routeStops.map((stop) => {
+                const machine = stop.machine_id ? machineById.get(stop.machine_id) ?? null : null;
+
+                return (
+                <div key={stop.id} className={nextFocus?.stopId === stop.id
+                  ? "border-s-4 border-s-emerald-600 bg-emerald-50/50 p-4 transition hover:bg-emerald-50 md:p-6"
+                  : "p-4 transition hover:bg-slate-50 md:p-6"}>
+                  <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-700">
+                        {stop.stop_order}
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="break-words font-semibold text-slate-900">{formatMachineDisplayName(machine ?? null, { includeArea: true })}</h3>
+                        <p className="text-sm text-slate-500">
+                          {t("Code")}: {machine?.machine_code ?? "-"}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="shrink-0">
+                      {nextFocus?.stopId === stop.id ? (
+                        <span className="mb-2 block rounded-full bg-emerald-100 px-3 py-1 text-center text-xs font-semibold text-emerald-900">
+                          {tr("Next suggested machine", "الجهاز المقترح التالي")}
+                        </span>
+                      ) : null}
+                      <StatusBadge status={stop.status} label={t(String(stop.status ?? "unknown"), String(stop.status ?? "unknown"))} />
+                    </div>
+                  </div>
+
+                  {isActiveRouteStatus(routeRow.status) ? (
+                    <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                      {isRouteStopPendingStatus(stop.status) ? (
+                        <Link href={`/operator/routes/${routeId}/pick-list?stop=${stop.id}`} className="btn-primary w-full text-base sm:w-auto">
+                          {t("View items")}
+                        </Link>
+                      ) : isRouteStopActiveStatus(stop.status) ? (
+                        <Link
+                          href={`/operator/routes/${routeId}/stops/${stop.id}`}
+                          className="btn-primary w-full text-base sm:w-auto"
+                        >
+                          {t("Continue filling")}
+                        </Link>
+                      ) : null}
+                      {!isRouteStopDoneStatus(stop.status) ? (
+                        <ConfirmDialog
+                          action={skipStop}
+                          triggerLabel={t("Skip stop")}
+                          title={t("Skip this machine") + "?"}
+                          description={t("Skipped stops count as finished for route closure, but any picked stock must still be returned on the leftovers screen.")}
+                          confirmLabel={t("Skip stop")}
+                          buttonClassName="btn-secondary w-full sm:w-auto"
+                          confirmButtonClassName="btn-danger"
+                          hiddenFields={[{ name: "route_id", value: routeId }, { name: "stop_id", value: stop.id }]}
+                          reasonLabel={t("Skip reason")}
+                          reasonPlaceholder={t("Machine inaccessible, closed location, or another reason.")}
+                        />
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {isRouteStopDoneStatus(stop.status) ? (
+                    <div className="mt-1">
+                      <Link
+                        href={`/operator/routes/${routeId}/stops/${stop.id}`}
+                        className="btn-secondary w-full text-base sm:w-auto"
+                      >
+                        {t("View stop outcome")}
+                      </Link>
+                    </div>
+                  ) : null}
+                </div>
+              );
+              })}
+            </div>
+          )}
+        </section>
+
+        <section id="route-pickup-record" className="scroll-mt-4 space-y-3">
+          <h2 className="text-lg font-semibold text-slate-950">{tr("Pickup & stock", "الاستلام والمخزون")}</h2>
         {(routeProductsPrepared || hasPickup || (routeBagBalances?.length ?? 0) > 0) ? (
           <RouteBagStockFlow routeId={routeId} locale={locale} />
         ) : null}
 
+        {/* Pick List Section */}
+        <WorkspaceDisclosure title={t("Pick list")} hint={tr(`${pickItems.length} product lines · open to review quantities`, `${pickItems.length} بنود منتجات · افتح لمراجعة الكميات`)} open={!hasPickup} >
+          {!canonicalRouteBagAvailable ? (
+            <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              {t("The verified operator-bag balance could not be loaded. Refresh before relying on remaining stock quantities.")}
+            </div>
+          ) : null}
+          {isAvailableRouteStatus(routeRow.status) ? (
+            <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              <strong>{t("Ready to start") + "?"}</strong> {t("Click")} {routeRow.operator_id ? t("Start Route") : t("Claim & Start")} {t("above to view your pick list and begin picking stock from storage.")}
+            </div>
+          ) : null}
+          {!pickItems.length ? (
+            <EmptyState title={t("No pick list yet")} body={t("This route has no products assigned to pick from storage.")} />
+          ) : (
+            <div className="mb-4 space-y-2">
+              {sortedPickItems.map((item) => {
+                const productId = String(item.product_id ?? "");
+                const verifiedRemaining = canonicalRouteBagAvailable
+                  ? routeBagRemainingByProduct.get(productId) ?? 0
+                  : null;
+                return (
+                  <div key={item.id} className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <ProductThumbnail imageUrl={item.product?.image_url} name={item.product?.name ?? t("Unknown product")} size="md" />
+                      <span className="min-w-0 break-words font-medium text-slate-900">{item.product?.name ?? t("Unknown product")}</span>
+                    </div>
+                    <span className="shrink-0 text-slate-600">
+                      {Number(item.picked_qty ?? 0)} / {Number(item.planned_qty ?? 0)} {t("picked")} · {Number(item.returned_qty ?? 0)} {t("returned")} · {verifiedRemaining === null
+                        ? t("verified remaining unavailable")
+                        : `${verifiedRemaining} ${t("remaining in operator bag")}`}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <Link
+            href={`/operator/routes/${routeId}/pick-list`}
+            className="btn-secondary w-full sm:w-auto"
+          >
+            {t("View Pick List")}
+          </Link>
+        </WorkspaceDisclosure>
+
+        </section>
+        <div id="route-cash-record" className="scroll-mt-4">
+        <RouteCashPanel routeId={routeId} routeStatus={String(routeRow.status)} forOperator />
+
+        </div>
+        <section id="route-activity-record" className="scroll-mt-4 space-y-3">
+          <h2 className="text-lg font-semibold text-slate-950">{tr("Route activity", "سجل الجولة")}</h2>
+          <WorkspaceDisclosure title={tr("Sales & inventory adjustments", "المبيعات وتعديلات المخزون")} hint={tr(`${manualSaleRows.length} sales · ${adjustmentRows.length} adjustments`, `${manualSaleRows.length} مبيعات · ${adjustmentRows.length} تعديلات`)} open={Boolean(manualSalesError || adjustmentsError)}>
+            <div className="space-y-3">
         {manualSalesError ? (
           <section className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">
             {t("manualSales.loadError", "Manual sales could not load. The rest of the route is still available.")}
@@ -613,148 +740,12 @@ export default async function OperatorRouteDetailPage({
           </section>
         )}
 
-        {/* Pick List Section */}
-        <section className="rounded-lg border border-slate-200 bg-white p-4 md:p-6">
-          <h2 className="text-lg font-semibold mb-4">{t("Pick list")}</h2>
-          {!canonicalRouteBagAvailable ? (
-            <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-              {t("The verified operator-bag balance could not be loaded. Refresh before relying on remaining stock quantities.")}
             </div>
-          ) : null}
-          {isAvailableRouteStatus(routeRow.status) ? (
-            <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-              <strong>{t("Ready to start") + "?"}</strong> {t("Click")} {routeRow.operator_id ? t("Start Route") : t("Claim & Start")} {t("above to view your pick list and begin picking stock from storage.")}
-            </div>
-          ) : null}
-          {!pickItems.length ? (
-            <EmptyState title={t("No pick list yet")} body={t("This route has no products assigned to pick from storage.")} />
-          ) : (
-            <div className="mb-4 space-y-2">
-              {sortedPickItems.map((item) => {
-                const productId = String(item.product_id ?? "");
-                const verifiedRemaining = canonicalRouteBagAvailable
-                  ? routeBagRemainingByProduct.get(productId) ?? 0
-                  : null;
-                return (
-                  <div key={item.id} className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <ProductThumbnail imageUrl={item.product?.image_url} name={item.product?.name ?? t("Unknown product")} size="md" />
-                      <span className="min-w-0 break-words font-medium text-slate-900">{item.product?.name ?? t("Unknown product")}</span>
-                    </div>
-                    <span className="shrink-0 text-slate-600">
-                      {Number(item.picked_qty ?? 0)} / {Number(item.planned_qty ?? 0)} {t("picked")} · {Number(item.returned_qty ?? 0)} {t("returned")} · {verifiedRemaining === null
-                        ? t("verified remaining unavailable")
-                        : `${verifiedRemaining} ${t("remaining in operator bag")}`}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          <Link
-            href={`/operator/routes/${routeId}/pick-list`}
-            className="btn-secondary w-full sm:w-auto"
-          >
-            {t("View Pick List")}
-          </Link>
-        </section>
-
-        {isPickupConfirmedStatus(routeRow.status) ? (
-          <div className="rounded-lg border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
-{t("Pick any prepared machine below. The default stop order is only a suggestion, so you can fill stops in the order that works best")}
-          </div>
-        ) : null}
-
-        {/* Machine Stops */}
-        <section id="route-machine-stops" className="scroll-mt-6 rounded-lg border border-slate-200 bg-white overflow-hidden">
-          <div className="p-4 md:p-6 border-b border-slate-200">
-            <h2 className="text-lg font-semibold">{t("Machine Stops")} ({totalStops})</h2>
-          </div>
-          {!routeStops.length ? (
-            <EmptyState
-              title={t("No stops")}
-              body={t("This route currently has no machine stops.")}
-            />
-          ) : (
-            <div className="divide-y divide-slate-200">
-              {routeStops.map((stop) => {
-                const machine = stop.machine_id ? machineById.get(stop.machine_id) ?? null : null;
-
-                return (
-                <div key={stop.id} className={nextFocus?.stopId === stop.id
-                  ? "border-s-4 border-s-emerald-600 bg-emerald-50/50 p-4 transition hover:bg-emerald-50 md:p-6"
-                  : "p-4 transition hover:bg-slate-50 md:p-6"}>
-                  <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-700">
-                        {stop.stop_order}
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="break-words font-semibold text-slate-900">{formatMachineDisplayName(machine ?? null, { includeArea: true })}</h3>
-                        <p className="text-sm text-slate-500">
-                          {t("Code")}: {machine?.machine_code ?? "-"}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="shrink-0">
-                      {nextFocus?.stopId === stop.id ? (
-                        <span className="mb-2 block rounded-full bg-emerald-100 px-3 py-1 text-center text-xs font-semibold text-emerald-900">
-                          {tr("Next suggested machine", "الجهاز المقترح التالي")}
-                        </span>
-                      ) : null}
-                      <StatusBadge status={stop.status} label={t(String(stop.status ?? "unknown"), String(stop.status ?? "unknown"))} />
-                    </div>
-                  </div>
-
-                  {isActiveRouteStatus(routeRow.status) ? (
-                    <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-                      {isRouteStopPendingStatus(stop.status) ? (
-                        <Link href={`/operator/routes/${routeId}/pick-list?stop=${stop.id}`} className="btn-primary w-full text-base sm:w-auto">
-                          {t("View items")}
-                        </Link>
-                      ) : isRouteStopActiveStatus(stop.status) ? (
-                        <Link
-                          href={`/operator/routes/${routeId}/stops/${stop.id}`}
-                          className="btn-primary w-full text-base sm:w-auto"
-                        >
-                          {t("Continue filling")}
-                        </Link>
-                      ) : null}
-                      {!isRouteStopDoneStatus(stop.status) ? (
-                        <ConfirmDialog
-                          action={skipStop}
-                          triggerLabel={t("Skip stop")}
-                          title={t("Skip this machine") + "?"}
-                          description={t("Skipped stops count as finished for route closure, but any picked stock must still be returned on the leftovers screen.")}
-                          confirmLabel={t("Skip stop")}
-                          buttonClassName="btn-secondary w-full sm:w-auto"
-                          confirmButtonClassName="btn-danger"
-                          hiddenFields={[{ name: "route_id", value: routeId }, { name: "stop_id", value: stop.id }]}
-                          reasonLabel={t("Skip reason")}
-                          reasonPlaceholder={t("Machine inaccessible, closed location, or another reason.")}
-                        />
-                      ) : null}
-                    </div>
-                  ) : null}
-                  {isRouteStopDoneStatus(stop.status) ? (
-                    <div className="mt-1">
-                      <Link
-                        href={`/operator/routes/${routeId}/stops/${stop.id}`}
-                        className="btn-secondary w-full text-base sm:w-auto"
-                      >
-                        {t("View stop outcome")}
-                      </Link>
-                    </div>
-                  ) : null}
-                </div>
-              );
-              })}
-            </div>
-          )}
+          </WorkspaceDisclosure>
         </section>
 
         {primaryAction ? (
-          <div className="sticky bottom-3 z-10 -mx-3 border-t border-slate-200 bg-slate-100/95 px-3 py-3 backdrop-blur sm:hidden">
+          <div className="sticky bottom-0 z-10 -mx-3 border-t border-slate-200 bg-white/95 px-3 pt-3 pb-[calc(.75rem+env(safe-area-inset-bottom,0px))] backdrop-blur sm:hidden">
             <Link href={primaryAction.href} className="btn-primary w-full text-base">
               {primaryAction.label}
             </Link>
