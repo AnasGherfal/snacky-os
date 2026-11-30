@@ -5,7 +5,7 @@ import {ProductThumbnail} from "@/components/ProductThumbnail";
 import {isPhotoCorrectionCandidate,type InspectorResult,type PhotoInspection} from "@/lib/xy-photo-selection-inspector";
 
 type CorrectionState="verified"|"unverified"|"rejected"|"submitted";
-type Audit={inspection:PhotoInspection|null;attempts:number;pending:boolean;failed:boolean;deferred:boolean;corrections:Record<string,CorrectionState>};
+type Audit={inspection:PhotoInspection|null;attempts:number;pending:boolean;failed:boolean;failureCode?:string|null;providerStatus?:number|null;deferred:boolean;corrections:Record<string,CorrectionState>};
 type Status={ok:boolean;configured:boolean;proofPath:string|null;audit:Audit|null};
 type ReviewState={blocking:boolean;working:boolean};
 type LaneApproval={checked:boolean;price:string};
@@ -131,6 +131,7 @@ export function RoutePhotoInspector({routeId,stopId,proofReady,proofRevision,dis
   {!proofReady?<p className="text-sm text-slate-600">{tr("Save the final refill photo above. Analysis starts automatically.","احفظ صورة التعبئة النهائية أعلاه ليبدأ التحليل تلقائياً.")}</p>:null}
   {busy?<p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-950">{tr("Checking saved proof, products and live XY…","جارٍ فحص الصورة المحفوظة والمنتجات وXY المباشر…")}</p>:null}
   {proofReady&&!busy&&status?.configured===false?<p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{tr("AI connection unavailable. Perform the ordinary physical machine review.","اتصال الذكاء الاصطناعي غير متاح. نفّذ الفحص الفعلي المعتاد للماكينة.")}</p>:null}
+  {proofReady&&!busy&&audit?.failed?<p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{audit.failureCode==="PHOTO_AI_ACCESS_REQUIRED"?tr("AI credential was rejected. Ask management to restore the server connection; no photo was analyzed.","رُفض مفتاح اتصال الذكاء الاصطناعي. راجع الإدارة لإصلاح الاتصال؛ لم تُحلّل الصورة."):audit.failureCode==="PHOTO_AI_ACCOUNT_VERIFICATION_REQUIRED"?tr("AI provider account requires verification. Ask management.","حساب مزود الذكاء الاصطناعي يحتاج إلى تحقق. راجع الإدارة."):audit.failureCode==="PHOTO_AI_CREDITS_REQUIRED"?tr("AI provider credits or budget require attention.","رصيد أو ميزانية الذكاء الاصطناعي تحتاج للمراجعة."):tr("The previous inspection did not complete. Physical verification is still available.","لم يكتمل الفحص السابق. الفحص الفعلي لا يزال متاحاً.")}</p>:null}
   {proofReady&&!busy&&audit?.pending?<p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{tr("Analysis was submitted; its result is not yet available. Refresh status rather than sending a duplicate. Manual verification remains available.","تم إرسال التحليل ولم تظهر النتيجة بعد. حدّث الحالة بدلاً من تكرار الطلب. الفحص اليدوي متاح.")}</p>:null}
   {proofReady&&!busy&&!inspection?<div className="flex flex-wrap gap-2">
    <button className="btn-secondary min-h-11" type="button" disabled={working||disabled} onClick={()=>void requestAnalysis(false,false)}>{tr("Refresh status","تحديث الحالة")}</button>
