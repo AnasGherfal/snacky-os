@@ -9,7 +9,8 @@ import { confirmPickupDirect } from "@/lib/direct-pickup-actions";
 import { confirmSupplementalRoutePickup } from "@/lib/supplemental-route-pickup-actions";
 import { startRoute } from "@/lib/operator-actions";
 import { formatProductQuantity } from "@/lib/product-quantity";
-import { comparePickupProductRows, filterPickupItemsForDisplay } from "@/lib/route-pickup-checklist";
+import { comparePickupProductRows } from "@/lib/route-pickup-checklist";
+import { filterPickupItemsForDisplay } from "@/lib/route-pickup-checklist";
 import { isFreshMorningRecommendation,matchingMorningRecommendations,pickupPlanSignature,restorePickupDraft,type MorningRecommendation,type PickupDraft } from "@/lib/morning-pickup-refresh";
 
 const LEGACY_PICKUP_CHECKLIST_STORAGE_PREFIX = "snacky:route-pickup-checklist";
