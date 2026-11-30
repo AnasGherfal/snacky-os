@@ -52,3 +52,26 @@ export function stocktakeError(code:string,ar:boolean){
  };
  return (labels[code]??labels.unavailable)[ar?1:0];
 }
+
+
+/** An explicit zero means zero; two untouched/cleared inputs do not. */
+export function physicalCountFromParts(cases:string,loose:string,caseQuantity:number):number|null{
+ const a=cases.trim(),b=loose.trim();
+ if(!a&&!b)return null;
+ if((a&&!/^\d+$/.test(a))||(b&&!/^\d+$/.test(b)))return null;
+ const size=Number(caseQuantity),x=Number(a||"0"),y=Number(b||"0");
+ if(!Number.isSafeInteger(size)||size<1||!Number.isSafeInteger(x)||!Number.isSafeInteger(y)||y>=size)return null;
+ const total=x*size+y;
+ return Number.isSafeInteger(total)&&total<=2147483647?total:null;
+}
+/** Read-only search; never narrows the actual save/submit or manager approval scope. */
+export function filterStocktakeLines<T extends {product_id:string;name:string;sku:string|null;category:string|null;counted_qty:number|null}>(lines:readonly T[],query:string,mode:"all"|"remaining"|"unsaved",dirty:Readonly<Record<string,boolean>>):T[]{
+ const normalize=(s:string)=>s.normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f\u064b-\u065f\u0670\u0640]/g,"").replace(/[أإآ]/g,"ا");
+ const terms=normalize(query).trim().split(/\s+/).filter(Boolean);
+ return lines.filter(line=>{
+  if(mode==="unsaved"&&!dirty[line.product_id])return false;
+  if(mode==="remaining"&&line.counted_qty!==null&&!dirty[line.product_id])return false;
+  const label=normalize([line.name,line.sku,line.category].filter(Boolean).join(" "));
+  return terms.every(term=>label.includes(term));
+ });
+}
