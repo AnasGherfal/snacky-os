@@ -17,7 +17,7 @@ export function normalizeFinalXySelections(input:unknown, expectedCodes?:readonl
   const row=value as Record<string,unknown>;const code=clean(row.slotCode);
   if(!/^\d{1,3}$/.test(code)||Number(code)<1||Number(code)>60){problems.push("Invalid physical selection "+code);continue;}
   const slotCode=code.padStart(3,"0");if(seen.has(slotCode)){problems.push("Duplicate selection "+slotCode);continue;}seen.add(slotCode);
-  const raw=clean(row.vmsProductId),vmsProductId=raw&&!["0","0000","null","undefined"].includes(raw.toLowerCase())?raw:null;
+  const raw=clean(row.vmsProductId),vmsProductId=raw&&!/^(?:0+|null|undefined)$/i.test(raw)?raw:null;
   const qty=row.currentQty,capacity=row.capacity,price=row.priceLyd;
   if(expected.size>0&&!expected.has(slotCode)&&vmsProductId===null&&qty===255&&capacity===255)continue;
   if(!integer(qty)||!integer(capacity)||capacity<=0||qty>capacity){problems.push("Unreliable quantity or capacity: "+slotCode);continue;}
@@ -27,6 +27,41 @@ export function normalizeFinalXySelections(input:unknown, expectedCodes?:readonl
  }
  return {rows:rows.sort((a,b)=>a.slotCode.localeCompare(b.slotCode)),problems};
 }
+/** Authoritative server-side final review scope. Explicitly recorded absent lanes
+ * may be ignored only while XY reports no assigned product. New assignments on
+ * those codes are contradictions, not silently discarded. Expected codes come
+ * from this machine's latest configured XY snapshot, never a phone's layout.
+ */
+export function prepareFinalXyReadback(live:unknown, configured:readonly string[], hidden:readonly string[]){
+ const code=(value:unknown)=>{const raw=clean(value);return /^\d{1,4}$/.test(raw)&&Number(raw)>0&&Number(raw)<=60?String(Number(raw)).padStart(3,"0"):null;};
+ const absent=new Set(hidden.map(code).filter((v):v is string=>v!==null));
+ const expectedCodes=[...new Set(configured.map(code).filter((v):v is string=>v!==null&&!absent.has(v)))].sort();
+ const known=new Set(expectedCodes);
+ const conflicts:string[]=[];
+ const ignoredCodes:string[]=[];
+ const filtered=Array.isArray(live)?live.filter(value=>{
+  if(!value||typeof value!=="object")return true;
+  const row=value as Record<string,unknown>,slotCode=code(row.slotCode),raw=clean(row.vmsProductId);
+  if(!slotCode)return true;
+  const assigned=Boolean(raw&&!/^(?:0+|null|undefined)$/i.test(raw));
+  if(absent.has(slotCode)){
+   if(assigned){conflicts.push("Previously absent selection now assigned: "+slotCode);return true;}
+   ignoredCodes.push(slotCode);return false;
+  }
+  // The same explicit unassigned vendor identity used by the XY stock importer.
+  // Only exclude outside a known configured layout; do not suppress a missing
+  // identity on a configured lane or an ambiguous positive-stock row.
+  if(known.size>0&&!known.has(slotCode)&&/^(?:0+|null|undefined)$/i.test(raw)){
+   ignoredCodes.push(slotCode);return false;
+  }
+  return true;
+ }):live;
+ const normalized=normalizeFinalXySelections(filtered,expectedCodes);
+ const seen=new Set(normalized.rows.map(row=>row.slotCode));
+ const missing=expectedCodes.filter(v=>!seen.has(v)).map(v=>"Missing configured selection "+v);
+ return {rows:normalized.rows,expectedCodes,ignoredCodes:[...new Set(ignoredCodes)].sort(),problems:[...conflicts,...normalized.problems,...missing]};
+}
+
 export function compareFinalXyReadback(review:unknown,live:unknown,expectedCodes:readonly string[]=[]){
  const a=normalizeFinalXySelections(review),b=normalizeFinalXySelections(live,expectedCodes);
  const problems=[...a.problems,...b.problems];const liveByCode=new Map(b.rows.map(row=>[row.slotCode,row]));const reviewedByCode=new Map(a.rows.map(row=>[row.slotCode,row]));
