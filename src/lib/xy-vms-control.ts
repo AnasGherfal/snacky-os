@@ -39,7 +39,7 @@ export async function readXyMachineLayout(vmsMachineId: string): Promise<XySlotS
       const slot = normalizeXyLiveSelection(raw);
       // Preserve the same raw vendor classification used by stock import.
       // Do not infer unassigned status from the selection's number or quantity.
-      return { ...slot, vendorUnassigned: classifyXyLane(raw).kind === "placeholder" && !slot.productName };
+      return { ...slot, vendorUnassigned: classifyXyLane(raw).kind === "placeholder" && (!slot.productName || /^(?:0+|null|undefined)$/i.test(String(slot.vmsProductId ?? "").trim())) };
     })
     .filter((row) => row.slotCode);
 }
