@@ -4,10 +4,13 @@ import {canAccessOperatorRoute} from "@/lib/authz";
 import {buildOperatorRouteAccessContext} from "@/lib/operator-route-access";
 import {getSupabaseAdminClient,getSupabaseServerClient} from "@/lib/supabase-server";
 import {strictSameOrigin} from "@/lib/request-origin";
+import {isTerminalRouteStatus} from "@/lib/route-workflow";
 import {readXyMachineLayout} from "@/lib/xy-vms-control";
 import {resolvePhotoAiConnection,publicPhotoAiConnection,photoAiFailure} from "@/lib/photo-ai-connection";
 import {GALLERY_PHOTO_MAX_BYTES,GALLERY_PHOTO_MIME_TYPES} from "@/lib/xy-photo-gallery-test";
-import {compareInspectorObservations,inspectorSlotCode,INSPECTOR_SCHEMA,type InspectorCatalogProduct} from "@/lib/xy-photo-selection-inspector";
+import {REFILL_PHOTO_BUCKET} from "@/lib/storage-buckets";
+import {currentCompletionPhoto,photoAuditState,photoEventId,writePhotoAudit,PHOTO_INSPECTION_ACTION,PHOTO_INSPECTION_STARTED,PHOTO_INSPECTION_FAILED,PHOTO_INSPECTION_DEFERRED,type PhotoScope} from "@/lib/route-photo-inspection-audit";
+import {compareInspectorObservations,inspectorSlotCode,INSPECTOR_SCHEMA,type InspectorCatalogProduct,type PhotoInspection} from "@/lib/xy-photo-selection-inspector";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 export const maxDuration=60;
@@ -20,8 +23,8 @@ async function authorizedStop({params}:Params){
  const [{data:route,error:routeError},{data:stop,error:stopError}]=await Promise.all([client.from("routes").select("id,operator_id,status").eq("id",routeId).maybeSingle(),client.from("route_stops").select("id,route_id,machine_id,status").eq("id",stopId).maybeSingle()]);
  if(routeError||stopError||!route||!stop||stop.route_id!==routeId)return null;
  if(!canAccessOperatorRoute(await buildOperatorRouteAccessContext(client,profile),route.operator_id))return null;
- if(["completed","reviewed","skipped","cancelled","canceled"].includes(String(stop.status))||["completed","reviewed","cancelled","canceled"].includes(String(route.status)))return null;
- return stop;
+ if(!route.operator_id||!["picked","in_progress","arrived","refilling","cash_collected","issue_reported"].includes(String(stop.status))||isTerminalRouteStatus(route.status))return null;
+ return {routeId,stopId,machineId:String(stop.machine_id),profile} satisfies PhotoScope;
 }
 const clean=(v:unknown)=>String(v??"").trim();
 function outputText(payload:unknown):string{
@@ -30,28 +33,49 @@ function outputText(payload:unknown):string{
  return (body?.output??[]).flatMap(item=>(item.content??[]).filter(part=>part.type==="output_text"&&typeof part.text==="string").map(part=>String(part.text))).join("\n");
 }
 export async function GET(request:Request,context:Params){
- if(!await authorizedStop(context))return json({ok:false,error:"Active assigned route stop required."},403);
- try{return json({ok:true,...publicPhotoAiConnection(resolvePhotoAiConnection(process.env,request.headers))});}
- catch{return json({ok:false,error:"Inspector configuration unavailable."},503);}
+ const scope=await authorizedStop(context);
+ if(!scope)return json({ok:false,error:"Active assigned route stop required."},403);
+ const db=getSupabaseAdminClient();if(!db)return json({ok:false,error:"Database unavailable."},503);
+ try{
+  const proofPath=await currentCompletionPhoto(db,scope);
+  const audit=proofPath?await photoAuditState(db,scope,proofPath):null;
+  return json({ok:true,proofPath,audit,...publicPhotoAiConnection(resolvePhotoAiConnection(process.env,request.headers))});
+ }catch{return json({ok:false,error:"Inspector configuration or saved proof unavailable."},503);}
 }
 export async function POST(request:Request,context:Params){
  if(!strictSameOrigin(request))return json({ok:false,error:"Same origin required."},403);
- const stop=await authorizedStop(context);
- if(!stop)return json({ok:false,error:"Active assigned route stop required."},403);
- let connection;try{connection=resolvePhotoAiConnection(process.env,request.headers);}catch{return json({ok:false,error:"Invalid photo AI configuration."},503);}
- if(!connection)return json({ok:false,code:"PHOTO_AI_NOT_CONFIGURED",error:"No server-side AI credential is configured in Railway."},503);
+ const scope=await authorizedStop(context);
+ if(!scope)return json({ok:false,error:"Active assigned route stop required."},403);
  const db=getSupabaseAdminClient();if(!db)return json({ok:false,error:"Database unavailable."},503);
- let form:FormData;try{form=await request.formData();}catch{return json({ok:false,error:"Invalid photo submission."},400);}
- const machineId=String(stop.machine_id);const file=form.get("photo");
- if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(machineId)||!(file instanceof File)||!GALLERY_PHOTO_MIME_TYPES.has(file.type)||file.size<1||file.size>GALLERY_PHOTO_MAX_BYTES)return json({ok:false,error:"Choose a machine and one clear JPEG, PNG or WEBP under 4MB."},400);
+ let body:{proofPath?:unknown;retry?:unknown;action?:unknown;inspectionId?:unknown;reason?:unknown};
+ try{body=await request.json();if(!body||typeof body!=="object")throw Error();}catch{return json({ok:false,error:"Invalid inspection request."},400);}
+ let proofPath:string|null=null,startedId:string|null=null;
  try{
+  proofPath=await currentCompletionPhoto(db,scope);
+  if(!proofPath||proofPath!==body.proofPath)return json({ok:false,error:"Save the current completion photo first."},409);
+  const existing=await photoAuditState(db,scope,proofPath);
+  if(body.action==="defer"){
+   const reason=clean(body.reason).slice(0,500);
+   if(!existing.inspection||existing.inspection.inspectionId!==body.inspectionId||reason.length<10)return json({ok:false,error:"Enter a review reason of at least 10 characters for the current inspection."},400);
+   if(!existing.deferred)await writePhotoAudit(db,scope,{action:PHOTO_INSPECTION_DEFERRED,proofPath,inspectionId:existing.inspection.inspectionId,summary:"Remaining photo discrepancies sent to management",after:{reason}});
+   return json({ok:true,audit:await photoAuditState(db,scope,proofPath)});
+  }
+  if(body.action!==undefined&&body.action!=="scan")return json({ok:false,error:"Invalid inspection action."},400);
+  if(existing.inspection)return json({ok:true,reviewOnly:true,connectionVerified:true,...existing.inspection,audit:existing});
+  if(existing.pending||existing.attempts>=2||(existing.failed&&body.retry!==true))return json({ok:false,audit:existing,error:existing.pending?"Inspection already started. Reload status; do not submit again.":"Inspection failed. Use the permitted manual retry or physical review."},409);
+  const connection=resolvePhotoAiConnection(process.env,request.headers);
+  if(!connection)return json({ok:false,code:"PHOTO_AI_NOT_CONFIGURED",error:"AI connection unavailable."},503);
+  const {data:blob,error:downloadError}=await db.storage.from(REFILL_PHOTO_BUCKET).download(proofPath);
+  if(downloadError||!blob||!GALLERY_PHOTO_MIME_TYPES.has(blob.type)||blob.size<1||blob.size>GALLERY_PHOTO_MAX_BYTES)return json({ok:false,error:"Saved proof is not a readable JPEG, PNG or WEBP under 4MB."},400);
+  const file=blob;
+  const machineId=scope.machineId;
   const [{data:machine,error:machineError},{data:hidden,error:hiddenError},{data:products,error:productError},{data:mappings,error:mappingError}]=await Promise.all([
    db.from("machines").select("id,name,machine_code,vms_machine_id").eq("id",machineId).maybeSingle(),
    db.from("xy_hidden_machine_selections").select("slot_code").eq("machine_id",machineId),
    db.from("products").select("id,name").eq("active",true).order("name").limit(500),
-   db.from("vms_product_mappings").select("product_id,vms_product_id").limit(1500)
+   db.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").limit(1000)
   ]);
-  if(machineError||hiddenError||productError||mappingError||!machine?.vms_machine_id||!products?.length)return json({ok:false,error:"Machine or product mapping data is unavailable. No AI request sent."},503);
+  if(machineError||hiddenError||productError||mappingError||!machine?.vms_machine_id||!products?.length||products.length>=500||(mappings??[]).length>=1000)return json({ok:false,error:"Machine or product mapping data is unavailable. No AI request sent."},503);
   const hiddenCodes=new Set((hidden??[]).map(row=>inspectorSlotCode(row.slot_code)));
   const layout=(await readXyMachineLayout(String(machine.vms_machine_id))).filter(slot=>inspectorSlotCode(slot.slotCode)&&!hiddenCodes.has(inspectorSlotCode(slot.slotCode)));
   const codes=layout.map(slot=>inspectorSlotCode(slot.slotCode)!);
@@ -59,7 +83,9 @@ export async function POST(request:Request,context:Params){
   const xyReadAt=new Date().toISOString();
   const vendorByProduct=new Map<string,string[]>();
   for(const mapping of mappings??[]){const id=clean(mapping.product_id),vendorId=clean(mapping.vms_product_id);if(id&&vendorId)vendorByProduct.set(id,[...(vendorByProduct.get(id)??[]),vendorId]);}
-  const catalog:InspectorCatalogProduct[]=products.filter(row=>clean(row.name)).map(row=>({id:row.id,name:clean(row.name),vendorIds:vendorByProduct.get(row.id)??[]}));
+  const vendorOwners=new Map<string,Set<string>>();
+  for(const [id,ids] of vendorByProduct)for(const vendor of ids){const owners=vendorOwners.get(vendor)??new Set<string>();owners.add(id);vendorOwners.set(vendor,owners);}
+  const catalog:InspectorCatalogProduct[]=products.filter(row=>clean(row.name)).map(row=>({id:row.id,name:clean(row.name),vendorIds:[...new Set(vendorByProduct.get(row.id)??[])].filter(vendor=>vendorOwners.get(vendor)?.size===1)}));
   const prompt=[
    "Inspect one photograph of a Snacky vending machine, for product identity audit only.",
    "Read an actual clearly visible printed selection number and identify the front product immediately associated with that label. Only output allowed real selection codes. Never infer codes by counting visible columns or assuming consecutive positions. If a label is absent, blurry, ambiguous, or association is uncertain, omit that observation.",
@@ -68,15 +94,25 @@ export async function POST(request:Request,context:Params){
    "Allowed selection codes: "+JSON.stringify(codes),
    "Catalog (id,name): "+JSON.stringify(catalog.map(p=>[p.id,p.name]))
   ].join("\n");
+  const claimId=photoEventId("photo_scan",proofPath,String(existing.attempts+1));
+  try{await writePhotoAudit(db,scope,{id:claimId,action:PHOTO_INSPECTION_STARTED,proofPath,summary:"Automatic inspection of saved refill proof started"});startedId=claimId;}catch{return json({ok:false,error:"Inspection already started or audit could not be saved."},409);}
   const result=await fetch(connection.url,{method:"POST",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(35000),headers:{"Content-Type":"application/json",Authorization:`Bearer ${connection.token}`},body:JSON.stringify({
    model:connection.model,store:false,max_output_tokens:4500,
    input:[{role:"user",content:[{type:"input_text",text:prompt},{type:"input_image",image_url:`data:${file.type};base64,${Buffer.from(await file.arrayBuffer()).toString("base64")}`,detail:"high"}]}],
    text:{format:{type:"json_schema",name:"snacky_selection_inspector",schema:INSPECTOR_SCHEMA,strict:true}}
   })});
   const raw=await result.json().catch(()=>null);
-  if(!result.ok)return json({ok:false,...photoAiFailure(result.status,connection.provider)},503);
-  let parsed:{photoQuality?:unknown;observations?:unknown};try{parsed=JSON.parse(outputText(raw));if(!["good","partial","unreadable"].includes(String(parsed?.photoQuality))||!Array.isArray(parsed?.observations))throw Error();}catch{return json({ok:false,error:"AI returned an incomplete result. No changes made."},502);}
+  if(!result.ok){await writePhotoAudit(db,scope,{action:PHOTO_INSPECTION_FAILED,proofPath,summary:"Photo AI provider unavailable",after:{code:photoAiFailure(result.status,connection.provider).code}});startedId=null;return json({ok:false,...photoAiFailure(result.status,connection.provider)},503);}
+  let parsed:{photoQuality?:unknown;observations?:unknown};try{parsed=JSON.parse(outputText(raw));if(!["good","partial","unreadable"].includes(String(parsed?.photoQuality))||!Array.isArray(parsed?.observations))throw Error();}catch{await writePhotoAudit(db,scope,{action:PHOTO_INSPECTION_FAILED,proofPath,summary:"Photo AI returned incomplete output"});startedId=null;return json({ok:false,error:"AI returned an incomplete result. No changes made."},502);}
   const comparison=compareInspectorObservations(parsed.observations,layout,catalog,parsed.photoQuality);
-  return json({ok:true,reviewOnly:true,connectionVerified:true,machine:{id:machine.id,name:machine.name},xyReadAt,analyzedAt:new Date().toISOString(),photoQuality:parsed.photoQuality,...comparison,usage:raw?.usage?{inputTokens:raw.usage.input_tokens??null,outputTokens:raw.usage.output_tokens??null}:null});
- }catch{console.warn("[snacky:selection-inspector] Read-only analysis failed");return json({ok:false,error:"Could not complete live XY comparison or photo analysis. No changes made."},503);}
+  const inspectionId=photoEventId("photo_result",claimId);
+  const inspection:PhotoInspection={inspectionId,proofPath,xyReadAt,analyzedAt:new Date().toISOString(),photoQuality:parsed.photoQuality as PhotoInspection["photoQuality"],...comparison,usage:raw?.usage?{inputTokens:raw.usage.input_tokens??null,outputTokens:raw.usage.output_tokens??null}:null};
+  await writePhotoAudit(db,scope,{id:inspectionId,action:PHOTO_INSPECTION_ACTION,proofPath,inspectionId,summary:"Saved refill photo compared with live XY; no product or inventory writes",after:inspection});
+  startedId=null;
+  if(await currentCompletionPhoto(db,scope)!==proofPath||!await authorizedStop(context))return json({ok:false,error:"The proof or route changed during analysis. Review the current stop."},409);
+  return json({ok:true,reviewOnly:true,connectionVerified:true,...inspection,audit:await photoAuditState(db,scope,proofPath)});
+ }catch{
+  if(proofPath&&startedId)try{await writePhotoAudit(db,scope,{action:PHOTO_INSPECTION_FAILED,proofPath,summary:"Photo inspection failed before a verified result was recorded"});}catch{/* Started evidence remains visible; never fabricate a result. */}
+  console.warn("[snacky:selection-inspector] Analysis failed");return json({ok:false,error:"Could not complete live XY comparison or save analysis. No machine changes made."},503);
+ }
 }

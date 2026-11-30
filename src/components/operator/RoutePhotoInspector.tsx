@@ -1,29 +1,144 @@
 "use client";
-import {useEffect,useState} from "react";
+import {useCallback,useEffect,useRef,useState} from "react";
 import {useLanguage} from "@/components/I18nProvider";
-import type {InspectorResult} from "@/lib/xy-photo-selection-inspector";
-type Result={results:InspectorResult[];rejected:number;photoQuality:string;xyReadAt:string;usage?:{inputTokens:number|null;outputTokens:number|null}};
-export function RoutePhotoInspector({routeId,stopId,photo,disabled}:{routeId:string;stopId:string;photo:File|null;disabled:boolean}){
+import {isPhotoCorrectionCandidate,type InspectorResult,type PhotoInspection} from "@/lib/xy-photo-selection-inspector";
+
+type CorrectionState="verified"|"unverified"|"rejected"|"submitted";
+type Audit={inspection:PhotoInspection|null;attempts:number;pending:boolean;failed:boolean;deferred:boolean;corrections:Record<string,CorrectionState>};
+type Status={ok:boolean;configured:boolean;proofPath:string|null;audit:Audit|null};
+type ReviewState={blocking:boolean;working:boolean};
+type LaneApproval={checked:boolean;price:string};
+
+export function RoutePhotoInspector({routeId,stopId,proofReady,proofRevision,disabled,onReviewState,onCorrected}:{routeId:string;stopId:string;proofReady:boolean;proofRevision:number;disabled:boolean;onReviewState:(state:ReviewState)=>void;onCorrected:()=>void}){
  const {locale}=useLanguage(),ar=locale==="ar",tr=(en:string,arabic:string)=>ar?arabic:en;
  const endpoint=`/api/operator/routes/${routeId}/stops/${stopId}/photo-inspector`;
- const [configured,setConfigured]=useState<boolean|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[analysis,setAnalysis]=useState<{photo:File;result:Result}|null>(null),[all,setAll]=useState(false);
- const result=analysis?.photo===photo?analysis.result:null;
- useEffect(()=>{let active=true;fetch(endpoint,{cache:"no-store"}).then(async r=>({r,p:await r.json()})).then(({r,p})=>{if(!active)return;if(!r.ok||!p.ok)throw Error(p.error||"Inspector unavailable.");setConfigured(p.configured===true);}).catch(e=>{if(active)setError(e.message||"Inspector unavailable.");});return()=>{active=false;};},[endpoint]);
- async function analyze(){if(!photo||busy||!configured||disabled)return;setBusy(true);setAnalysis(null);setError("");try{
- const form=new FormData();form.set("photo",photo);
- const r=await fetch(endpoint,{method:"POST",body:form,cache:"no-store"});const p=await r.json();if(!r.ok||!p.ok)throw Error(p.error||"Analysis failed.");setAnalysis({photo,result:p});setAll(false);
- }catch(e){setError(e instanceof Error?e.message:"Analysis failed.");}finally{setBusy(false);}}
+ const [status,setStatus]=useState<Status|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(""),[all,setAll]=useState(false),[approvals,setApprovals]=useState<Record<string,LaneApproval>>({}),[reviewReason,setReviewReason]=useState(""),[activeCorrection,setActiveCorrection]=useState<string|null>(null);
+ const running=useRef(false),generation=useRef(0);
+ const loadStatus=useCallback(async()=>{
+  const response=await fetch(endpoint,{cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok||data?.ok!==true)throw Error(data?.error||"Inspector unavailable.");
+  return data as Status;
+ },[endpoint]);
+ const inspection=status?.audit?.inspection??null;
+ const audit=status?.audit;
+ const unresolved=inspection?.results.filter(row=>row.status!=="match"&&audit?.corrections[row.slotCode]!=="verified")??[];
+ const working=busy||activeCorrection!==null||(proofReady&&!status&&!error);
+ const blocking=working||Boolean(proofReady&&inspection&&unresolved.length>0&&!audit?.deferred);
+ useEffect(()=>{onReviewState({blocking,working});},[blocking,working,onReviewState]);
+
+ const requestAnalysis=useCallback(async(retry:boolean,auto:boolean)=>{
+  if(running.current)return;
+  const seq=++generation.current;running.current=true;setBusy(true);setError("");
+  try{
+   const next=await loadStatus();
+   if(seq!==generation.current)return;
+   setStatus(next);
+   if(!next.configured||!next.proofPath||next.audit?.inspection||next.audit?.pending||(next.audit?.failed&&!retry)||(next.audit?.attempts??0)>=2)return;
+   if(!auto&&!retry)return;
+   const response=await fetch(endpoint,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({proofPath:next.proofPath,retry})});
+   const data=await response.json().catch(()=>null);
+   const refreshed=await loadStatus();
+   if(seq!==generation.current)return;
+   setStatus(refreshed);
+   if(!response.ok||data?.ok!==true)setError(data?.error||"Photo analysis unavailable. Review the machine manually.");
+  }catch(cause){if(seq===generation.current)setError(cause instanceof Error?cause.message:"Photo analysis unavailable.");}
+  finally{running.current=false;if(seq===generation.current)setBusy(false);}
+ },[endpoint,loadStatus]);
+
+ // Start automatically ONLY after the server has durably saved completion proof.
+ // The server also deduplicates by exact proof path; remounts cannot bill it again.
+ useEffect(()=>{
+  if(!proofReady||disabled)return;
+  // Schedule the asynchronous inspection after React commits the saved proof.
+  // Cancel an unstarted request if the proof or the visit changes.
+  const timer=window.setTimeout(()=>{void requestAnalysis(false,true);},0);
+  return ()=>window.clearTimeout(timer);
+ },[proofReady,proofRevision,disabled,requestAnalysis]);
+
+ async function correct(row:InspectorResult){
+  if(!inspection||!status?.proofPath||!isPhotoCorrectionCandidate(row)||working||disabled||audit?.deferred||audit?.corrections[row.slotCode])return;
+  const approval=approvals[row.slotCode];
+  const price=Number(approval?.price??row.suggestedPriceLyd??"");
+  if(!approval?.checked||!Number.isFinite(price)||price<=0||price>1000||Math.abs(price*100-Math.round(price*100))>0.0001){
+   setError(tr("Confirm the physical lane and enter the correct selling price.","أكد الخانة الفعلية وأدخل سعر البيع الصحيح."));return;
+  }
+  setActiveCorrection(row.slotCode);setError("");
+  try{
+   const response=await fetch(`/api/operator/routes/${routeId}/stops/${stopId}/xy-slot-product`,{
+    method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({slotCode:row.slotCode,productId:row.detectedProductId,priceLyd:price,queueOnOffline:false,photoInspectionId:inspection.inspectionId,photoConfirmedQty:row.xyQuantity,photoLaneChecked:true,physicalChangeConfirmed:true,laneDisabledConfirmed:true})
+   });
+   const payload=await response.json().catch(()=>null);
+   // A successful HTTP status or XY acknowledgement alone is not verification.
+   const next=await loadStatus();setStatus(next);
+   if(!response.ok||payload?.success!==true||payload?.verified!==true||next.audit?.corrections[row.slotCode]!=="verified"){
+    setError(payload?.error||tr("Correction not verified. Do not resend; keep the lane disabled and ask management.","لم يتم التحقق من التصحيح. لا تعد الإرسال؛ أبقِ الخانة معطلة وراجع الإدارة."));
+   }
+   if(payload?.verified===true)onCorrected();
+  }catch{
+   setError(tr("Correction outcome is unknown. Do not resend. Refresh status and check XY manually.","نتيجة التصحيح غير معروفة. لا تعد الإرسال. حدّث الحالة وتحقق من XY يدوياً."));
+   try{setStatus(await loadStatus());}catch{/* existing audit remains */}
+  }finally{setActiveCorrection(null);}
+ }
+
+ async function defer(){
+  if(!inspection||!status?.proofPath||working||disabled||reviewReason.trim().length<10)return;
+  setBusy(true);setError("");
+  try{
+   const response=await fetch(endpoint,{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"defer",inspectionId:inspection.inspectionId,proofPath:status.proofPath,reason:reviewReason.trim()})});
+   const result=await response.json();if(!response.ok||result.ok!==true)throw Error(result.error||"Review was not saved.");
+   setStatus(await loadStatus());
+  }catch(cause){setError(cause instanceof Error?cause.message:"Review was not saved.");}
+  finally{setBusy(false);}
+ }
+
  const labels={match:tr("Possible match","مطابقة محتملة"),possible_mismatch:tr("Possible wrong product","احتمال منتج خاطئ"),needs_review:tr("Needs review","تحتاج مراجعة"),not_seen:tr("Not identified","لم يتم التعرف")};
+ const outcomes={verified:tr("XY correction verified","تم التحقق من التصحيح عبر XY"),unverified:tr("Sent, not verified","أُرسل دون تحقق"),rejected:tr("XY rejected correction","رفض XY التصحيح"),submitted:tr("Approval saved; outcome unknown","تم حفظ الموافقة؛ النتيجة غير مؤكدة")};
+
  return <section id="machine-photo-inspector" className="space-y-4 rounded-2xl border-2 border-emerald-300 bg-white p-4 sm:p-6" dir={ar?"rtl":"ltr"}>
- <header><p className="text-xs font-bold text-emerald-800">SNACKY · AI</p><h2 className="mt-1 text-xl font-extrabold">{tr("Verify products from refill photo","التحقق من المنتجات بصورة التعبئة")}</h2><p className="mt-2 text-sm leading-6 text-slate-600">{tr("Use the final refill photo already taken above. Check visible selection labels and products against live XY. Correct discrepancies on the machine or in the existing selection editor, then recheck if needed. AI never changes inventory or machine settings by itself.","استخدم صورة التعبئة النهائية الملتقطة أعلاه لمقارنة أرقام الخانات والمنتجات الظاهرة مع XY. صحّح الاختلافات من الماكينة أو محرر الخانات ثم أعد الفحص عند الحاجة. الذكاء الاصطناعي لا يعدّل المخزون أو إعدادات الماكينة تلقائياً.")}</p></header>
- {!photo?<p className="text-sm text-slate-600">{tr("Take a new refill photo above to analyze it. If you reopened this visit, the saved proof is preserved; take a new photo only for a fresh AI check.","التقط صورة تعبئة جديدة أعلاه للتحليل. إذا أعدت فتح الموقع فالإثبات السابق محفوظ؛ التقط صورة جديدة فقط لإجراء فحص جديد.")}</p>:null}
- {configured===false?<p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{tr("AI connection unavailable. Continue the normal physical refill checks.","اتصال الذكاء الاصطناعي غير متاح. تابع فحوصات التعبئة المعتادة.")}</p>:null}
- <button className="btn-primary w-full min-h-12" type="button" disabled={!photo||!configured||busy||disabled} onClick={()=>void analyze()}>{busy?tr("Analyzing…","جارٍ التحليل…"):tr("Analyze photo & compare with XY","تحليل الصورة ومقارنتها مع XY")}</button>
- {error?<p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error}</p>:null}
- {result?<div className="space-y-3" aria-live="polite"><div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{Object.entries(labels).map(([key,label])=><div className="rounded-lg border p-3" key={key}><div className="text-xs text-slate-500">{label}</div><strong className="text-xl">{result.results.filter(r=>r.status===key).length}</strong></div>)}</div>
- <p className="text-xs text-slate-600">{tr("Photo quality","جودة الصورة")}: {result.photoQuality} · XY: {new Date(result.xyReadAt).toLocaleString()} · {tr("Rejected detections","نتائج مرفوضة")}: {result.rejected}</p>
- <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={all} onChange={e=>setAll(e.target.checked)}/>{tr("Show matching selections too","عرض الخانات المطابقة أيضاً")}</label>
- {result.results.filter(r=>all||r.status!=="match").map(row=><article key={row.slotCode} className={`rounded-xl border p-3 ${row.status==="possible_mismatch"?"border-rose-300 bg-rose-50":"border-slate-200 bg-slate-50"}`}><div className="flex flex-wrap items-center justify-between gap-2"><strong dir="ltr">{row.slotCode}</strong><span className="text-xs font-bold">{labels[row.status]}</span></div><div className="mt-2 grid grid-cols-2 gap-3 text-sm"><div><p className="text-xs text-slate-500">XY</p><b>{row.xyProduct??"—"}</b><p>{tr("Stock","الكمية")}: {row.xyQuantity??"—"} · {row.xyPrice??"—"} LYD</p></div><div><p className="text-xs text-slate-500">{tr("Photo AI","الصورة")}</p><b>{row.detectedProduct??"—"}</b><p className="text-xs">{row.confidence??"—"}</p></div></div>{row.evidence?<p className="mt-2 text-xs text-slate-600">{row.evidence}</p>:null}</article>)}
- <p className="text-xs text-slate-500">{tr("Review every suggestion against the real machine. Unidentified selections are not matches. Correct actual discrepancies before completing the visit; nothing was updated.","راجع كل اقتراح مع الماكينة الفعلية. الخانات غير المعروفة ليست مطابقة. صحّح الاختلافات قبل إنهاء الموقع؛ لم يتم تحديث أي شيء.")}{result.usage?` · Tokens: ${result.usage.inputTokens??"—"} / ${result.usage.outputTokens??"—"}`:""}</p></div>:null}
+  <header><p className="text-xs font-bold text-emerald-800">SNACKY · AI</p><h2 className="mt-1 text-xl font-extrabold">{tr("Automatic product inspection","الفحص التلقائي للمنتجات")}</h2>
+   <p className="mt-2 text-sm leading-6 text-slate-600">{tr("After the refill photo is saved, Snacky compares visible product identities to live XY. Only approve a correction after checking the entire physical selection, count and price. No product change is sent without your approval.","بعد حفظ صورة التعبئة، يقارن سناكي المنتجات الظاهرة مع XY المباشر. لا توافق على التصحيح إلا بعد مراجعة محتوى الخانة الفعلي بالكامل والكمية والسعر. لا يتم إرسال تغيير دون موافقتك.")}</p>
+  </header>
+  {!proofReady?<p className="text-sm text-slate-600">{tr("Save the final refill photo above. Analysis starts automatically.","احفظ صورة التعبئة النهائية أعلاه ليبدأ التحليل تلقائياً.")}</p>:null}
+  {busy?<p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm font-semibold text-emerald-950">{tr("Checking saved proof, products and live XY…","جارٍ فحص الصورة المحفوظة والمنتجات وXY المباشر…")}</p>:null}
+  {proofReady&&!busy&&status?.configured===false?<p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{tr("AI connection unavailable. Perform the ordinary physical machine review.","اتصال الذكاء الاصطناعي غير متاح. نفّذ الفحص الفعلي المعتاد للماكينة.")}</p>:null}
+  {proofReady&&!busy&&audit?.pending?<p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{tr("Analysis was submitted; its result is not yet available. Refresh status rather than sending a duplicate. Manual verification remains available.","تم إرسال التحليل ولم تظهر النتيجة بعد. حدّث الحالة بدلاً من تكرار الطلب. الفحص اليدوي متاح.")}</p>:null}
+  {proofReady&&!busy&&!inspection?<div className="flex flex-wrap gap-2">
+   <button className="btn-secondary min-h-11" type="button" disabled={working||disabled} onClick={()=>void requestAnalysis(false,false)}>{tr("Refresh status","تحديث الحالة")}</button>
+   {status?.configured&&status.proofPath&&!audit?.pending&&(audit?.attempts??0)<2?<button className="btn-primary min-h-11" type="button" disabled={working||disabled} onClick={()=>void requestAnalysis(true,true)}>{tr("Retry analysis","إعادة محاولة التحليل")}</button>:null}
+  </div>:null}
+  {error?<p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-900">{error}</p>:null}
+  {inspection?<div className="space-y-3" aria-live="polite">
+   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{Object.entries(labels).map(([key,label])=><div className="rounded-lg border p-3" key={key}><div className="text-xs text-slate-500">{label}</div><strong className="text-xl">{inspection.results.filter(r=>r.status===key).length}</strong></div>)}</div>
+   <p className="text-xs text-slate-600">{tr("Photo quality","جودة الصورة")}: {inspection.photoQuality} · XY: {new Date(inspection.xyReadAt).toLocaleString()} · {tr("Rejected detections","نتائج مرفوضة")}: {inspection.rejected}</p>
+   <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={all} onChange={e=>setAll(e.target.checked)}/>{tr("Show matching selections too","عرض الخانات المطابقة أيضاً")}</label>
+   {inspection.results.filter(r=>all||r.status!=="match").map(row=>{
+    const outcome=audit?.corrections[row.slotCode],candidate=isPhotoCorrectionCandidate(row);
+    const approval=approvals[row.slotCode]??{checked:false,price:row.suggestedPriceLyd===null?"":String(row.suggestedPriceLyd)};
+    return <article key={row.slotCode} className={`rounded-xl border p-3 ${outcome==="verified"?"border-emerald-200 bg-emerald-50":row.status==="possible_mismatch"?"border-rose-300 bg-rose-50":"border-slate-200 bg-slate-50"}`}>
+     <div className="flex flex-wrap items-center justify-between gap-2"><strong dir="ltr">{row.slotCode}</strong><span className="text-xs font-bold">{outcome?outcomes[outcome]:labels[row.status]}</span></div>
+     <div className="mt-2 grid grid-cols-2 gap-3 text-sm"><div><p className="text-xs text-slate-500">XY</p><b>{row.xyProduct??"—"}</b><p>{tr("Stock","الكمية")}: {row.xyQuantity??"—"} · {row.xyPrice??"—"} LYD</p></div><div><p className="text-xs text-slate-500">{tr("Photo AI","الصورة")}</p><b>{row.detectedProduct??"—"}</b><p className="text-xs">{row.confidence??"—"}</p></div></div>
+     {row.evidence?<p className="mt-2 text-xs text-slate-600">{row.evidence}</p>:null}
+     {candidate&&!outcome&&!audit?.deferred?<div className="mt-3 space-y-2 rounded-lg border bg-white p-3">
+      <label className="block text-sm font-semibold">{tr("Correct selling price (LYD)","سعر البيع الصحيح (د.ل)")}
+       <input type="number" inputMode="decimal" min="0.01" max="1000" step="0.01" className="field-input mt-1 w-full" value={approval.price} disabled={working||disabled} onChange={e=>setApprovals(prev=>({...prev,[row.slotCode]:{...approval,price:e.target.value,checked:false}}))}/></label>
+      <label className="flex min-h-12 items-start gap-2 text-sm font-medium"><input type="checkbox" className="mt-1 size-5 shrink-0" checked={approval.checked} disabled={working||disabled} onChange={e=>setApprovals(prev=>({...prev,[row.slotCode]:{...approval,checked:e.target.checked}}))}/>
+       {tr(`I checked all ${row.xyQuantity} units are ${row.detectedProduct}, the lane is temporarily disabled from vending, and the price above is correct.`,`راجعت كل الوحدات وعددها ${row.xyQuantity} من منتج ${row.detectedProduct}، والخانة معطلة مؤقتاً عن البيع، والسعر أعلاه صحيح.`)}</label>
+      <button type="button" className="btn-primary min-h-12 w-full" disabled={working||disabled||!approval.checked||!(Number(approval.price)>0)} onClick={()=>void correct(row)}>{activeCorrection===row.slotCode?tr("Verifying XY…","جارٍ التحقق من XY…"):tr("Approve product correction & verify","اعتماد تصحيح المنتج والتحقق")}</button>
+      <p className="text-xs text-slate-600">{tr("If the physical count is different or the lane is mixed, correct it manually. Do not approve this suggestion.","إذا كانت الكمية الفعلية مختلفة أو الخانة مختلطة، صحّحها يدوياً ولا تعتمد هذا الاقتراح.")}</p>
+     </div>:null}
+     {outcome==="verified"?<p className="mt-2 text-xs font-medium text-emerald-900">{tr("Verified in XY. Re-enable the lane only after checking the machine.","تم التحقق عبر XY. أعد تفعيل الخانة بعد مراجعة الماكينة.")}</p>:outcome?<p className="mt-2 text-xs font-medium text-amber-900">{tr("Do not repeat this command. Verify the machine and notify management.","لا تكرر الأمر. تحقق من الماكينة وأبلغ الإدارة.")}</p>:null}
+    </article>;
+   })}
+   {unresolved.length>0&&!audit?.deferred?<div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+    <strong className="text-sm">{tr("Review remaining selections","مراجعة الخانات المتبقية")}: {unresolved.length}</strong>
+    <p className="text-sm">{tr("Record what you corrected manually, why an AI suggestion was wrong, or which issue needs management review. Unidentified products are not verified matches.","سجّل ما صححته يدوياً أو سبب عدم صحة الاقتراح أو ما يحتاج مراجعة الإدارة. المنتجات غير المعروفة ليست مطابقة مؤكدة.")}</p>
+    <textarea className="field-input w-full" rows={3} maxLength={500} value={reviewReason} disabled={working||disabled} onChange={e=>setReviewReason(e.target.value)} placeholder={tr("Reason / actions taken (min. 10 characters)","السبب / الإجراء المتخذ (10 أحرف على الأقل)")}/>
+    <button type="button" className="btn-secondary min-h-12 w-full" disabled={working||disabled||reviewReason.trim().length<10} onClick={()=>void defer()}>{tr("Save remaining issues for management","حفظ المتبقي لمراجعة الإدارة")}</button>
+   </div>:null}
+   {audit?.deferred?<p className="rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-950">{tr("Remaining review recorded for management. Finish the independent final machine check.","تم تسجيل المتبقي للإدارة. أكمل الفحص النهائي المستقل للماكينة.")}</p>:null}
+   {unresolved.length===0?<p className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-950">{tr("No unresolved photo detections. The independent final quantity and price check is still required.","لا توجد نتائج صور معلقة. لا يزال الفحص النهائي المستقل للكميات والأسعار مطلوباً.")}</p>:null}
+  </div>:null}
  </section>;
 }

@@ -5,6 +5,10 @@ import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { readXyMachineLayout, setXySlotProduct, verifyXySlot } from "@/lib/xy-vms-control";
 import { resolveXyProductChangeQuantity } from "@/lib/xy-product-change-quantity";
+import {strictSameOrigin} from "@/lib/request-origin";
+import {isTerminalRouteStatus} from "@/lib/route-workflow";
+import {inspectorSlotCode,isPhotoCorrectionCandidate,photoCorrectionBaselineMatches,type InspectorResult} from "@/lib/xy-photo-selection-inspector";
+import {currentCompletionPhoto,photoAuditState,photoEventId,writePhotoAudit,PHOTO_CORRECTION_APPROVED,PHOTO_CORRECTION_VERIFIED,PHOTO_CORRECTION_UNVERIFIED,PHOTO_CORRECTION_REJECTED,type PhotoScope} from "@/lib/route-photo-inspection-audit";
 
 function isUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -31,13 +35,16 @@ export async function POST(
     return NextResponse.json({ success: false, error: "Session expired." }, { status: 401 });
   }
 
-  let body: { slotCode?: unknown; productId?: unknown; smartRouteSwap?: unknown; queueOnOffline?: unknown; physicalChangeConfirmed?: unknown; laneDisabledConfirmed?: unknown; actualSlotQty?: unknown; priceLyd?: unknown };
+  let body: { slotCode?: unknown; productId?: unknown; smartRouteSwap?: unknown; queueOnOffline?: unknown; physicalChangeConfirmed?: unknown; laneDisabledConfirmed?: unknown; actualSlotQty?: unknown; priceLyd?: unknown; photoInspectionId?:unknown; photoConfirmedQty?:unknown; photoLaneChecked?:unknown };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ success: false, error: "Invalid request." }, { status: 400 });
   }
 
+  const photoInspectionId=String(body.photoInspectionId??"").trim();
+  const photoCorrection=body.photoInspectionId!==undefined;
+  if(photoCorrection&&(!isUuid(photoInspectionId)||!strictSameOrigin(request)||profile.active_status!=="active"||body.physicalChangeConfirmed!==true||body.laneDisabledConfirmed!==true||body.photoLaneChecked!==true||typeof body.photoConfirmedQty!=="number"||!Number.isSafeInteger(body.photoConfirmedQty)||body.photoConfirmedQty<=0||body.priceLyd===null||body.priceLyd===undefined||body.smartRouteSwap===true||body.actualSlotQty!==undefined&&body.actualSlotQty!==null))return NextResponse.json({success:false,error:"Confirm the entire physical lane, its unchanged count, disabled vending and correct price before approving."},{status:400});
   const slotCode = String(body.slotCode ?? "").trim();
   const productId = String(body.productId ?? "").trim();
   const requestedPrice = body.priceLyd === undefined || body.priceLyd === null
@@ -67,7 +74,7 @@ export async function POST(
   // A normal product-label change preserves the CURRENT XY lane quantity
   // unless an operator explicitly edited the final count. Offline retries are
   // allowed only when that unchanged baseline can be safely verified again.
-  const queueOnOffline = body.queueOnOffline !== false
+  const queueOnOffline = !photoCorrection && body.queueOnOffline !== false
     && ((!smartRouteSwapRequested && !quantityEdited) || verifiedPhysicalSwap);
   const zeroStockRelabel = false;
   const actualSlotQty = quantityEdited ? Number(body.actualSlotQty) : null;
@@ -94,7 +101,24 @@ export async function POST(
     return NextResponse.json({ success: false, error: "This stop is already closed." }, { status: 409 });
   }
 
-  const admin = getSupabaseAdminClient() ?? supabase;
+  const adminClient=getSupabaseAdminClient();
+  if(photoCorrection&&!adminClient)return NextResponse.json({success:false,error:"Protected photo audit unavailable."},{status:503});
+  const admin = adminClient ?? supabase;
+  const photoScope:PhotoScope={routeId,stopId,machineId:String(stop.machine_id),profile};
+  let photoProof:string|null=null,photoRow:InspectorResult|null=null;
+  if(photoCorrection){
+    if(isTerminalRouteStatus(route.status)||!["picked","in_progress","arrived","refilling","cash_collected","issue_reported"].includes(String(stop.status)))return NextResponse.json({success:false,error:"Photo corrections require an active visit at the actual machine."},{status:409});
+    try{
+      photoProof=await currentCompletionPhoto(admin,photoScope);
+      if(!photoProof)return NextResponse.json({success:false,error:"No current saved refill proof."},{status:409});
+      const state=await photoAuditState(admin,photoScope,photoProof);
+      const inspection=state.inspection;
+      const candidate=inspection?.results.find(row=>row.slotCode===inspectorSlotCode(slotCode));
+      const age=Date.now()-Date.parse(inspection?.analyzedAt??"");
+      if(!inspection||inspection.inspectionId!==photoInspectionId||!Number.isFinite(age)||age<0||age>60*60*1000||state.deferred||state.corrections[inspectorSlotCode(slotCode)??""]||!isPhotoCorrectionCandidate(candidate)||candidate.detectedProductId!==productId)return NextResponse.json({success:false,error:"This suggestion is stale, ambiguous, already submitted or no longer matches the saved photo. Use manual review."},{status:409});
+      photoRow=candidate;
+    }catch{return NextResponse.json({success:false,error:"Could not verify saved photo approval evidence."},{status:503});}
+  }
   const [{ data: machine, error: machineError }, { data: product, error: productError }, { data: mapping, error: mappingError }] = await Promise.all([
     admin
       .from("machines")
@@ -199,6 +223,20 @@ export async function POST(
     return NextResponse.json({ success: false, error: "XY no longer reports that slot. Refresh the machine layout." }, { status: 409 });
   }
 
+  if(photoCorrection){
+    if(!photoRow||!photoProof||!photoCorrectionBaselineMatches(photoRow,beforeSlot,body.photoConfirmedQty)||beforeLayout.filter(row=>inspectorSlotCode(row.slotCode)===photoRow?.slotCode).length!==1||String(mapping.vms_product_id)!==photoRow.detectedVmsProductId)return NextResponse.json({success:false,error:"The product, count, price, capacity or confirmed mapping changed since the photo inspection. Do not overwrite the lane; check it manually."},{status:409});
+    const [{data:targetRows,error:confirmedError},{data:ownerRows,error:ownerError},{data:hidden,error:hiddenError},{data:quantityPending,error:quantityError},{data:smartRows,error:smartError}]=await Promise.all([
+      admin.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").eq("product_id",productId).limit(100),
+      admin.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").eq("vms_product_id",String(mapping.vms_product_id)).limit(100),
+      admin.from("xy_hidden_machine_selections").select("slot_code").eq("machine_id",machine.id),
+      admin.from("xy_stop_quantity_syncs").select("slot_code").eq("machine_id",machine.id).eq("status","pending"),
+      admin.from("route_stop_items").select("slot_allocations").eq("route_stop_id",stopId).eq("source","smart_ai_plan")
+    ]);
+    if(confirmedError||ownerError||hiddenError||quantityError||smartError)return NextResponse.json({success:false,error:"Could not check pending writes and product mapping."},{status:503});
+    const targetMappings=targetRows??[];
+    const owners=ownerRows??[];
+    if(targetMappings.length>=100||owners.length>=100||new Set(targetMappings.map(row=>String(row.vms_product_id))).size!==1||targetMappings.some(row=>String(row.vms_product_id)!==String(mapping.vms_product_id))||owners.some(row=>String(row.product_id)!==productId)||!owners.length||(hidden??[]).some(row=>inspectorSlotCode(row.slot_code)===photoRow?.slotCode)||(quantityPending??[]).some(row=>inspectorSlotCode(row.slot_code)===photoRow?.slotCode)||(smartRows??[]).some(row=>Array.isArray(row.slot_allocations)&&row.slot_allocations.some((a:{slot_code?:unknown;substituted?:unknown;transition_mode?:unknown})=>inspectorSlotCode(a.slot_code)===photoRow?.slotCode&&(a.substituted===true||a.transition_mode==="replace_now"))))return NextResponse.json({success:false,error:"Unclear mapping, hidden selection, pending quantity change or planned product swap. Use the normal approved machine workflow."},{status:409});
+  }
   const currentStockQty = beforeSlot.currentQty;
   if (!smartRouteSwap && (currentStockQty === null || !Number.isSafeInteger(Number(currentStockQty)) || Number(currentStockQty) < 0)) {
     return NextResponse.json({
@@ -227,6 +265,7 @@ export async function POST(
     return NextResponse.json({ success: false, error: "Could not verify queued XY lane changes." }, { status: 500 });
   }
   if (pendingLane) {
+    if(photoCorrection)return NextResponse.json({success:false,error:"A pending XY change already exists. No photo correction sent."},{status:409});
     if (pendingLane.route_id === routeId && pendingLane.route_stop_id === stopId && pendingLane.target_product_id === productId) {
       if (queueOnOffline && verifiedPhysicalSwap && Number(pendingLane.target_stock_qty ?? -1) !== targetStockQty) {
         const { error: correctionError } = await admin.from("xy_pending_slot_changes")
@@ -296,6 +335,20 @@ export async function POST(
     }, { status: 409 });
   }
 
+  if(photoCorrection){
+    try{
+      if(!photoRow||!photoProof||await currentCompletionPhoto(admin,photoScope)!==photoProof)return NextResponse.json({success:false,error:"Photo was replaced. Analyze the current proof."},{status:409});
+      const {data:activeStop,error:activeError}=await admin.from("route_stops").select("status,route_id,machine_id").eq("id",stopId).maybeSingle();
+      const {data:activeRoute,error:activeRouteError}=await admin.from("routes").select("operator_id,status").eq("id",routeId).maybeSingle();
+      if(activeError||activeRouteError||!activeStop||!activeRoute||activeStop.route_id!==routeId||activeStop.machine_id!==stop.machine_id||activeRoute.operator_id!==route.operator_id||isTerminalRouteStatus(activeRoute.status)||!["picked","in_progress","arrived","refilling","cash_collected","issue_reported"].includes(String(activeStop.status)))return NextResponse.json({success:false,error:"Visit changed during approval. No correction sent."},{status:409});
+      const latestAudit=await photoAuditState(admin,photoScope,photoProof);
+      if(latestAudit.inspection?.inspectionId!==photoInspectionId||latestAudit.deferred||latestAudit.corrections[photoRow.slotCode])return NextResponse.json({success:false,error:"Photo review already closed or correction already submitted."},{status:409});
+      const fresh=await readXyMachineLayout(String(machine.vms_machine_id));
+      const slots=fresh.filter(row=>row.slotCode===slotCode);
+      if(slots.length!==1||!photoCorrectionBaselineMatches(photoRow,slots[0],body.photoConfirmedQty))return NextResponse.json({success:false,error:"Live XY changed before sending the correction. No write sent."},{status:409});
+      await writePhotoAudit(admin,photoScope,{id:photoEventId("photo_correction",photoInspectionId,photoRow.slotCode),action:PHOTO_CORRECTION_APPROVED,proofPath:photoProof,inspectionId:photoInspectionId,slotCode:photoRow.slotCode,summary:"Operator checked entire physical lane, paused vending and approved product, quantity and price",before:slots[0],after:{productId,priceLyd,stockQty:targetStockQty}});
+    }catch{return NextResponse.json({success:false,error:"Could not save a unique approval or recheck live XY. Do not resend an already submitted correction."},{status:409});}
+  }
   const write = await setXySlotProduct({
     vmsMachineId: String(machine.vms_machine_id),
     slotCode,
@@ -305,6 +358,9 @@ export async function POST(
   });
 
   if (!write.accepted) {
+    if(photoCorrection&&photoProof&&photoRow){
+      try{await writePhotoAudit(admin,photoScope,{action:PHOTO_CORRECTION_REJECTED,proofPath:photoProof,inspectionId:photoInspectionId,slotCode:photoRow.slotCode,summary:"XY rejected photo-approved correction",before:beforeSlot,after:{accepted:false,code:write.code??null}});}catch{return NextResponse.json({success:false,verified:false,error:"Correction was not verified and audit failed. Do not resend; check XY."},{status:503});}
+    }
     await admin.from("system_activity_logs").insert({
       actor_user_id: profile.id,
       actor_team_member_id: profile.team_member_id,
@@ -319,6 +375,7 @@ export async function POST(
       metadata: {
         route_id: routeId,
         route_stop_id: stopId,
+        ...(photoCorrection?{photo_inspection_id:photoInspectionId,proof_path:photoProof,source:"photo_inspector"}:{}),
         vms_machine_id: machine.vms_machine_id,
         selected_product_id: product.id,
         selected_vms_product_id: targetVmsProductId,
@@ -398,7 +455,7 @@ export async function POST(
     expectedStockQty: targetStockQty,
   });
 
-  await admin.from("system_activity_logs").insert({
+  const {error:verificationAuditError}=await admin.from("system_activity_logs").insert({
     actor_user_id: profile.id,
     actor_team_member_id: profile.team_member_id,
     actor_name: profile.full_name,
@@ -417,6 +474,7 @@ export async function POST(
     metadata: {
       route_id: routeId,
       route_stop_id: stopId,
+      ...(photoCorrection?{photo_inspection_id:photoInspectionId,proof_path:photoProof,source:"photo_inspector"}:{}),
       vms_machine_id: machine.vms_machine_id,
       selected_product_id: product.id,
       selected_vms_product_id: targetVmsProductId,
@@ -432,6 +490,14 @@ export async function POST(
     },
     summary: `XY slot ${slotCode}: ${beforeSlot.productName ?? beforeSlot.vmsProductId ?? "empty"} → ${product.name}`,
   });
+
+  if(photoCorrection){
+    try{
+      if(!photoProof||!photoRow)throw Error("No photo scope");
+      await writePhotoAudit(admin,photoScope,{action:verification.verified?PHOTO_CORRECTION_VERIFIED:PHOTO_CORRECTION_UNVERIFIED,proofPath:photoProof,inspectionId:photoInspectionId,slotCode:photoRow.slotCode,summary:verification.verified?"Photo-approved product, count and price verified by XY":"XY acknowledged photo-approved correction but readback did not verify",before:beforeSlot,after:{verified:verification.verified,state:verification.state??null}});
+    }catch{return NextResponse.json({success:false,verified:false,writeAccepted:true,error:"XY response was received, but the verification audit could not be saved. Do not resend; management must check the machine."},{status:503});}
+    if(verificationAuditError)console.warn("[photo-correction] Legacy activity log unavailable; signed verification saved");
+  }
 
   if (!verification.verified) {
     // XY's acknowledgement confirms delivery of an instruction, NOT the lane's

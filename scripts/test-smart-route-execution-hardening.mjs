@@ -268,7 +268,7 @@ test("one-tap manual XY changes preserve current stock without fake physical con
   const preserveQueue = read("supabase/migrations/20261018010000_xy_preserve_stock_offline_relabel.sql");
 
   assert.match(xyProductApi, /const zeroStockRelabel = false/);
-  assert.match(xyProductApi, /const queueOnOffline = body.queueOnOffline !== false/);
+  assert.match(xyProductApi, /const queueOnOffline = !photoCorrection && body.queueOnOffline !== false/);
   assert.match(xyProductApi, /target_stock_qty: targetStockQty/);
   assert.match(xyProductApi, /zero_stock_relabel: zeroStockRelabel/);
   assert.match(xyProductApi, /physical_change_confirmed: verifiedPhysicalSwap/);

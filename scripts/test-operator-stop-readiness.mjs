@@ -94,3 +94,14 @@ test("operator readiness contains no new network or inventory mutations",()=>{
     assert.doesNotMatch(src,/\bfetch\(|\.rpc\(|\.insert\(|\.update\(|\.delete\(|\.upsert\(/);
   }
 });
+
+test("photo review progress uses the same completion gate and links to the unresolved inspection",()=>{
+ const ready={...base,cleaningDone:true,savedPhoto:true,photoReviewRequired:true,finalMachineReviewRequired:true,finalMachineReviewReady:true};
+ const pending=getStopCompletionReadiness({...ready,photoReviewReady:false,photoReviewWorking:true});
+ assert.equal(pending.canComplete,false);assert.equal(pending.busy,true);assert.equal(pending.next?.anchor,"machine-photo-inspector");
+ const review=getStopCompletionReadiness({...ready,photoReviewReady:false,photoReviewWorking:false});
+ assert.equal(review.canComplete,false);assert.equal(review.busy,false);assert.equal(review.remainingCount,1);
+ assert.equal(getStopCompletionReadiness({...ready,photoReviewReady:true,photoReviewWorking:false}).canComplete,true);
+ assert.equal(getStopCompletionReadiness({...ready,photoReviewReady:true,photoReviewWorking:true}).canComplete,false);
+ assert.equal(getStopCompletionReadiness({...ready,photoReviewReady:true,finalMachineReviewReady:false}).canComplete,false);
+});
