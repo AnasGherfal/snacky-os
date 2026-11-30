@@ -221,6 +221,20 @@ try{
    // manager-only controls before testing keyboard focus on the live table.
    await p.getByRole('region',{name:label.includes('-ar-')?'تحديد تركيز الجهات':'Set lead focus',exact:true}).waitFor();
    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'Page overflow: '+label);
+   if(width<768){
+    const selector=p.locator('details[data-module-menu]:visible');
+    assert.equal(await selector.count(),1,'One mobile section selector: '+label);
+    await selector.locator('summary').click();
+    for(const href of ['/my-work','/issues','/locations-pipeline','/follow-ups']){
+      assert.equal(await selector.locator('a[href="'+href+'"]').isVisible(),true,'Missing daily destination '+href);
+    }
+    await selector.locator('summary').click();
+    assert.equal(await selector.getAttribute('open'),null);
+    assert.equal(await p.locator('[role="tablist"]').first().isVisible(),false);
+   }else{
+    assert.equal(await p.locator('details[data-module-menu][class*="md:hidden"]').isVisible(),false);
+    assert.ok(await p.locator('[role="tablist"]').first().isVisible(),'Desktop section tabs: '+label);
+   }
    if(width<768){assert.equal(await table(p).isVisible(),false);assert.equal(await p.locator('#crm-leads ol').isVisible(),true);assert.equal(await p.locator('#crm-leads').getAttribute('dir'),'rtl');}
    else{assert.equal(await table(p).isVisible(),true);await p.getByRole('region',{name:/Leads and visits table/}).focus();assert.equal(await p.getByRole('region',{name:/Leads and visits table/}).evaluate(el=>el===document.activeElement),true,'Hydrated table must retain keyboard focus: '+label);}
    await p.evaluate(()=>{window.scrollTo(0,0);document.querySelector('main')?.scrollTo(0,0);});
