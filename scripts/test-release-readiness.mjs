@@ -21,6 +21,9 @@ test("smoke cannot pass a redirect to login, unauthorized, a 404 or a server cra
  assert.equal(classifyQaPage({status:200,location:"/unauthorized"},"allowed"),false);
  assert.equal(classifyQaPage({status:307,location:"/unauthorized"},"denied"),true);
  assert.equal(classifyQaPage({status:307,location:"/login"},"denied"),false);
+ assert.equal(classifyQaPage({status:307,location:"http://localhost:3002/unauthorized"},"denied","http://localhost:3002"),true);
+ assert.equal(classifyQaPage({status:307,location:"https://external.example/unauthorized"},"denied"),false);
+ assert.equal(classifyQaPage({status:200,body:"NEXT_REDIRECT;replace;/unauthorized;307;"},"allowed"),false);
 });
 test("release workflow runs for PR and master and verifies typecheck plus actual build",()=>{
  const workflow=fs.readFileSync(".github/workflows/release-readiness.yml","utf8");
