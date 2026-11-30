@@ -15,7 +15,7 @@ import {
 import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { readXyMachineLayout } from "@/lib/xy-vms-control";
-import { compareFinalXyReadback,findFilledProductShortfalls,type FinalXySelection } from "@/lib/operator-xy-final-review";
+import { compareFinalXyReadback,prepareFinalXyReadback,findFilledProductShortfalls,type FinalXySelection } from "@/lib/operator-xy-final-review";
 import { strictSameOrigin } from "@/lib/request-origin";
 import {currentCompletionPhoto,photoAuditState,type PhotoScope} from "@/lib/route-photo-inspection-audit";
 import { verifyMachineQuantityRowsAgainstXy } from "@/lib/xy-quantity-verification";
@@ -290,11 +290,11 @@ export async function POST(
       ]);
       if(hiddenError||expectedError||pendingError||relabelError)return NextResponse.json({success:false,error:"Could not verify selection coverage or pending XY edits."},{status:503});
       if(pending?.length||relabels?.length)return NextResponse.json({success:false,error:"Machine has pending XY edits. Wait for them to settle or record an unresolved exception."},{status:409});
-      const hiddenCodes=new Set((hidden??[]).map(row=>clean(row.slot_code).padStart(3,"0")));
-      const expectedCodes=(expected??[]).map(row=>clean(row.slot_code)).filter(code=>/^\d{1,3}$/.test(code)&&Number(code)>=1&&Number(code)<=60&&!hiddenCodes.has(code.padStart(3,"0")));
       let layout;
       try{layout=await readXyMachineLayout(vmsMachineId);}catch{return NextResponse.json({success:false,code:"XY_LIVE_UNAVAILABLE",error:"XY unavailable. Recheck or record an unresolved exception."},{status:503});}
-      const result=compareFinalXyReadback(payload.reviewedSelections,layout.filter(slot=>!hiddenCodes.has(clean(slot.slotCode).padStart(3,"0"))),expectedCodes);
+      const prepared=prepareFinalXyReadback(layout,(expected??[]).map(row=>clean(row.slot_code)),(hidden??[]).map(row=>clean(row.slot_code)));
+      const result=compareFinalXyReadback(payload.reviewedSelections,prepared.rows,prepared.expectedCodes);
+      if(prepared.problems.length)return NextResponse.json({success:false,code:"XY_QUANTITY_MISMATCH",error:"Machine selection coverage is incomplete. Recheck the current machine.",mismatches:prepared.problems},{status:409});
       if(!result.verified)return NextResponse.json({success:false,code:"XY_QUANTITY_MISMATCH",error:"Machine selections changed or are incomplete. Read the final machine again before leaving.",mismatches:result.problems},{status:409});
       // Verify that the products actually reported as filled still exist in the current machine layout.
       // Slot positions are intentionally NOT taken from the original route plan.
