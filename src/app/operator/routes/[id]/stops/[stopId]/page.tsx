@@ -707,7 +707,8 @@ export default function MachineStopPage() {
   const [cleaningDone, setCleaningDone] = useState(false);
   const [finalPhotoName, setFinalPhotoName] = useState("");
   const [finalPhotoFile, setFinalPhotoFile] = useState<File | null>(null);
-  const [inspectorPhoto,setInspectorPhoto]=useState<File|null>(null);
+  const [inspectorRevision,setInspectorRevision]=useState(0);
+  const [photoReviewState,setPhotoReviewState]=useState({blocking:false,working:false});
   const [finalPhotoSaving, setFinalPhotoSaving] = useState(false);
   const [compressorSafetyInstalled, setCompressorSafetyInstalled] = useState(false);
   const [compressorProofReady, setCompressorProofReady] = useState(false);
@@ -1295,7 +1296,7 @@ export default function MachineStopPage() {
 
         const stopPayload = data as unknown as StopData;
         setStopData(stopPayload);
-        setInspectorPhoto(null);
+        setPhotoReviewState({blocking:false,working:false});
         setFullProductCatalog(stopPayload.productCatalogDeferred === false ? stopPayload.productOptions : null);
         if (stopPayload.stopStatus === ROUTE_STOP_PICKED_STATUS) {
           markStopInProgress(routeId, stopId).then((result) => {
@@ -1561,7 +1562,7 @@ export default function MachineStopPage() {
 
   const saveFinalMachinePhotoImmediately = async (file: File) => {
     if (!stopData) return;
-    setInspectorPhoto(null);
+    setPhotoReviewState({blocking:false,working:false});
     setFinalPhotoFile(file);
     setFinalPhotoName(file.name);
     setFinalPhotoSaving(true);
@@ -1569,8 +1570,6 @@ export default function MachineStopPage() {
     setError("");
     try {
       const preparedPhoto = await prepareProofPhoto(file);
-      // Reuse the same evidence image; prefer the higher-resolution original if supported.
-      setInspectorPhoto(SUPPORTED_PROOF_PHOTO_TYPES.has(file.type)&&file.size<=4*1024*1024?file:preparedPhoto);
       const photoFormData = new FormData();
       photoFormData.append("routeId", routeId);
       photoFormData.append("stopId", stopId);
@@ -1582,6 +1581,7 @@ export default function MachineStopPage() {
       }
 
       setPersistedMachinePhotoReady(true);
+      setInspectorRevision(previous=>previous+1);
       setStopData((current) => current ? { ...current, hasCompletionPhoto: true } : current);
       setFinalPhotoFile(null);
       window.dispatchEvent(new CustomEvent("snacky:machine-photo-persisted", { detail: { saved: true } }));
@@ -1631,6 +1631,11 @@ export default function MachineStopPage() {
     if (cashRequired && !cashReady) {
       setError(tr("Record cash collection or a valid exception first.", "سجّل سحب النقدية أو سبب تعذر السحب قبل إنهاء التعبئة."));
       document.getElementById("cash-collection")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    if(photoReviewState.blocking){
+      setError(tr("Finish the photo analysis or record the remaining review for management.","أكمل فحص الصورة أو سجّل المتبقي لمراجعة الإدارة."));
+      document.getElementById("machine-photo-inspector")?.scrollIntoView({behavior:"smooth",block:"center"});
       return;
     }
     if(!finalReviewDecision || (finalReviewDecision.kind==="readback" && unsavedSelectionEdits)){
@@ -1902,7 +1907,7 @@ export default function MachineStopPage() {
     finalMachineReviewRequired: true,
     finalMachineReviewReady: Boolean(finalReviewDecision && (finalReviewDecision.kind==="exception" || !unsavedSelectionEdits)),
   });
-  const canSubmitStop = stopReadiness.canComplete;
+  const canSubmitStop = stopReadiness.canComplete && !photoReviewState.blocking;
 
   return (
     <>
@@ -3048,7 +3053,7 @@ export default function MachineStopPage() {
                   const file = event.target.files?.[0] ?? null;
                   if (file) void saveFinalMachinePhotoImmediately(file);
                 }}
-                disabled={finalPhotoSaving}
+                disabled={finalPhotoSaving||photoReviewState.working}
                 className="field-input"
               />
               {finalPhotoSaving ? <p className="mt-2 text-sm font-semibold text-amber-700">{tr("Saving photo now... Keep this page open until it says saved.", "جارٍ حفظ الصورة الآن... أبقِ الصفحة مفتوحة حتى يظهر أنها محفوظة.")}</p> : null}
@@ -3069,7 +3074,7 @@ export default function MachineStopPage() {
           </div>
         </section>
 
-        <RoutePhotoInspector key={`${routeId}:${stopId}`} routeId={routeId} stopId={stopId} photo={inspectorPhoto} disabled={submitting||finalPhotoSaving}/>
+        <RoutePhotoInspector key={`${routeId}:${stopId}:${inspectorRevision}`} routeId={routeId} stopId={stopId} proofReady={!finalPhotoSaving&&Boolean(persistedMachinePhotoReady||stopData.hasCompletionPhoto)} proofRevision={inspectorRevision} disabled={submitting||finalPhotoSaving} onReviewState={setPhotoReviewState} onCorrected={()=>{setFinalMachineReview(null);setFinalReviewRevision(value=>value+1);void refreshLiveXy();}}/>
 
         <section id="cleaning-checklist" className="scroll-mt-24 rounded-lg border border-slate-200 bg-white p-4 md:p-6">
           <h2 className="mb-4 text-lg font-semibold">{tr("Cleaning and final check", "التنظيف والفحص النهائي")}</h2>
