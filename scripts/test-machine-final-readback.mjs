@@ -159,7 +159,8 @@ test("server completion respects machine-specific exclusions without suppressing
 test("final review UI consumes the same server scope as completion instead of stale phone selections",()=>{
  const api=fs.readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/xy-live-layout/route.ts","utf8");
  const ui=fs.readFileSync("src/components/operator/FinalMachineReview.tsx","utf8");
- assert.match(api,/finalReview: prepareFinalXyReadback\(slots/);
+ assert.match(api,/const finalReview = prepareFinalXyReadback\(slots/);
+ assert.match(api,/ignoredFinalCodes\.has/);
  assert.match(source,/prepareFinalXyReadback\(layout/);
  assert.match(ui,/payload\.finalReview/);
  assert.doesNotMatch(ui,/normalizeFinalXySelections\(payload\.slots/);
