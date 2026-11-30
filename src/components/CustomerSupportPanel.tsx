@@ -21,7 +21,11 @@ type SupportRow={
 
 export function CustomerSupportPanel({data,ar}:{data:any;ar:boolean}){
  const tr=(en:string,arabic:string)=>ar?arabic:en;
- const counts=data?.counts??{},rows=(data?.rows??[]) as SupportRow[];
+ const counts=data?.counts??{},rows=Array.isArray(data?.rows)?data.rows as SupportRow[]:[];
+ const verifiedCount=(key:string)=>typeof counts[key]==='number'&&Number.isSafeInteger(counts[key])&&counts[key]>=0?counts[key]:null;
+ // Only reorder the returned authorized cases. Keep the backend's total counts separate from this preview.
+ const rank=(row:SupportRow)=>row.needs_management?0:row.overdue?1:row.due_today?2:row.waiting_operator?4:row.waiting_customer?5:3;
+ const orderedRows=[...rows].sort((a,b)=>rank(a)-rank(b));
  const cards=[
   ['open',tr('Open cases','الحالات المفتوحة')],
   ['waiting_operator',tr('Waiting for operator','بانتظار المشغّل')],
@@ -40,17 +44,18 @@ export function CustomerSupportPanel({data,ar}:{data:any;ar:boolean}){
    </div>
    <div className="flex flex-wrap gap-2">
     <Link className="btn-primary" href="/issues/new">+ {tr('Quick issue','بلاغ عميل سريع')}</Link>
-    <Link className="btn-secondary" href="/issues?scope=mine">{tr('All cases','كل الحالات')}</Link>
+    <Link className="btn-secondary" href="/issues?scope=mine">{tr('My cases','بلاغاتي')}</Link>
    </div>
   </div>
-  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-7">
    {cards.map(([key,label])=><div key={key} className={`rounded-xl border p-3 ${key==='overdue'&&Number(counts[key]??0)>0?'border-rose-200 bg-rose-50':key==='needs_management'&&Number(counts[key]??0)>0?'border-amber-200 bg-amber-50':'border-slate-200 bg-slate-50'}`}>
     <span className="text-xs text-slate-600">{label}</span>
-    <strong className="mt-1 block text-2xl">{Number(counts[key]??0)}</strong>
+    <strong className="mt-1 block text-2xl">{verifiedCount(key)??'—'}</strong>
    </div>)}
   </div>
   {rows.length?<div className="space-y-2">
-   {rows.map(row=>{
+   <p className="text-xs text-slate-600">{tr('Cases in this preview: management approval, overdue and today first. Open the cases list for all permitted records.','البلاغات في هذا العرض: موافقة الإدارة ثم المتأخرة ثم متابعة اليوم. افتح قائمة البلاغات لعرض جميع السجلات المسموح بها.')}</p>
+   {orderedRows.map(row=>{
     const phone=row.customer_phone;
     const whatsapp=row.customer_whatsapp??phone;
     const callHref=crmContactLink('phone',phone);
@@ -70,7 +75,7 @@ export function CustomerSupportPanel({data,ar}:{data:any;ar:boolean}){
         {flags.map(flag=><span key={String(flag)} className="rounded-full border border-slate-200 px-2 py-0.5 text-xs text-slate-700">{flag}</span>)}
        </div>
        <p className="mt-1 line-clamp-2 text-sm text-slate-600">{row.description||tr('No description recorded','لا يوجد وصف مسجّل')}</p>
-       <p className="mt-2 text-xs text-slate-500">{row.location_name??tr('Location not identified','الموقع غير محدد')} · {tr('Next','التالي')}: {row.next_action||tr('Open the case and set the next action','افتح الحالة وحدد الخطوة القادمة')} {row.next_action_date?`· ${row.next_action_date}`:''}</p>
+       <p className="mt-2 text-xs text-slate-500">{row.location_name??tr('Location not identified','الموقع غير محدد')}</p><div className="mt-2 rounded-lg bg-slate-50 p-2 text-sm"><span className="block text-xs text-slate-600">{tr('Next action','الخطوة القادمة')}</span><strong className="block break-words text-slate-950">{row.next_action||tr('Open the case and set the next action','افتح الحالة وحدد الخطوة القادمة')}</strong>{row.next_action_date?<bdi className="text-xs text-slate-600">{row.next_action_date}</bdi>:null}</div>
       </div>
       <div className="flex flex-wrap gap-2">
        {callHref?<a className="btn-secondary min-h-10 text-xs" href={callHref}>{tr('Call','اتصال')}</a>:null}
@@ -80,6 +85,6 @@ export function CustomerSupportPanel({data,ar}:{data:any;ar:boolean}){
      </div>
     </article>;
    })}
-  </div>:<div className="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-600">{tr('No open customer cases are assigned to you.','لا توجد حالات عملاء مفتوحة مسندة إليك.')}</div>}
+  </div>:<div className="rounded-xl border border-dashed border-slate-300 p-4 text-sm text-slate-600">{(verifiedCount('open')===0?tr('No open customer cases in this queue.','لا توجد حالات عملاء مفتوحة في هذه القائمة.'):tr('No cases in this preview. Open the cases list to check the current records.','لا توجد حالات في هذا العرض. افتح قائمة البلاغات للتحقق من السجلات الحالية.'))}</div>}
  </section>;
 }
