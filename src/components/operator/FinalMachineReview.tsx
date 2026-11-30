@@ -15,7 +15,7 @@ export function FinalMachineReview({routeId,stopId,locale,expectedCodes,filledPr
   try{
    const response=await fetch(`/api/operator/routes/${routeId}/stops/${stopId}/xy-live-layout`,{cache:"no-store",signal:controller.signal});
    const payload=await response.json();if(!response.ok||payload.ok!==true||payload.source!=="xy_live")throw Error(payload.error||tr("XY unavailable.","تعذر الاتصال بـ XY."));
-   const normalized=normalizeFinalXySelections(payload.slots);
+   const normalized=normalizeFinalXySelections(payload.slots,expectedCodes);
    const codes=new Set(normalized.rows.map(row=>row.slotCode));
    const missing=expectedCodes.filter(code=>!codes.has(code.padStart(3,"0")));
    if(normalized.problems.length||missing.length)throw Error(tr("Incomplete or invalid XY selection data. Check the machine or report an exception.","بيانات خانات XY ناقصة أو غير صحيحة. راجع الماكينة أو سجّل استثناء.")+" "+[...normalized.problems,...missing].slice(0,5).join(" · "));

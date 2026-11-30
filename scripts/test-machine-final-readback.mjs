@@ -101,3 +101,32 @@ test("actual endpoint rejects cross-site, foreign, closed and mismatched visits 
 });
 
 test("known photo mismatch cannot bypass explicit review on final quantity confirmation",async()=>{const state={inspection:{results:[{slotCode:"021",status:"possible_mismatch"}]},deferred:false,corrections:{}};const h=harness({photoState:state});const r=await h.POST(request(reviewedPayload),scope);assert.equal(r.status,409);assert.equal((await r.json()).code,"PHOTO_REVIEW_REQUIRED");assert.equal(h.saved.length,0);const reviewed=harness({photoState:{...state,deferred:true}});assert.equal((await reviewed.POST(request(reviewedPayload),scope)).status,200);});
+
+
+test("Attahadi sparse layout ignores only known XY placeholder channels absent from expected physical layout",()=>{
+ const real=["001","003","005","007","009"].map(code=>lane(code,"chips",8,3,12));
+ const codes=real.map(row=>row.slotCode);
+ const phantom=["002","004","006","008","010"].map(code=>lane(code,"0000",255,null,255));
+ const live=[...real,...phantom];
+ const normalized=normalizeFinalXySelections(live,codes);
+ assert.deepEqual(normalized.rows,real);
+ assert.deepEqual(normalized.problems,[]);
+ assert.equal(compareFinalXyReadback(real,live,codes).verified,true);
+ assert.equal(compareFinalXyReadback(real,live,[...codes,"002"]).verified,false);
+ assert.equal(compareFinalXyReadback(real,live,[]).verified,false);
+ assert.equal(compareFinalXyReadback(real,[...real,lane("002",null,2,null,12)],codes).verified,false);
+ assert.equal(compareFinalXyReadback(real,[...real,lane("002","new-product",3,4,12)],codes).verified,false);
+ assert.equal(compareFinalXyReadback(real,[...real.slice(1),...phantom],codes).verified,false);
+ assert.equal(compareFinalXyReadback(live,live,codes).verified,false);
+ assert.ok(normalizeFinalXySelections(phantom,codes).rows.length===0);
+});
+test("actual endpoint ignores unconfigured sentinel but rejects malformed expected lanes",async()=>{
+ const phantom=lane("022","0000",255,null,255);
+ const h=harness({live:[...current,phantom]});
+ const r=await h.POST(request(reviewedPayload),scope);
+ assert.equal(r.status,200,JSON.stringify(await r.json()));
+ assert.equal(h.saved[0].quantity_rows[0].finalMachineReadback.selections.length,1);
+ const expected=harness({live:[...current,phantom],expected:["021","022"]});
+ assert.equal((await expected.POST(request(reviewedPayload),scope)).status,409);
+ assert.equal(expected.saved.length,0);
+});
