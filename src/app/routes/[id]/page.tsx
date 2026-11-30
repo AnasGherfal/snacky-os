@@ -1126,7 +1126,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
           </WorkspaceDisclosure>
         ) : null}
 
-        <WorkspaceDisclosure title={tr(locale,"Refill photo inspection audit","تدقيق صور التعبئة")} hint={photoInspectionEventsResult.error?tr(locale,"Audit unavailable","السجل غير متاح"):tr(locale,`${photoInspectionEvents.filter(event=>event.action==="xy_photo_inspection").length} saved inspections · open for outcomes`,`${photoInspectionEvents.filter(event=>event.action==="xy_photo_inspection").length} فحوصات محفوظة · عرض النتائج`)}>
+        {photoInspectionEventsResult.error || photoInspectionEvents.length > 0 || completedStopCount > 0 ? <WorkspaceDisclosure title={tr(locale,"Refill photo inspection audit","تدقيق صور التعبئة")} hint={photoInspectionEventsResult.error?tr(locale,"Audit unavailable","السجل غير متاح"):tr(locale,`${photoInspectionEvents.filter(event=>event.action==="xy_photo_inspection").length} saved inspections · open for outcomes`,`${photoInspectionEvents.filter(event=>event.action==="xy_photo_inspection").length} فحوصات محفوظة · عرض النتائج`)}>
         <section className="surface-card border-emerald-200 p-4">
           <h2 className="text-lg font-semibold">{tr(locale,"Refill photo inspection audit","تدقيق صور التعبئة")}</h2>
           <p className="mt-1 text-sm text-slate-600">{tr(locale,"Saved AI detections and operator-approved XY corrections. Possible matches are not physical verification. Earlier completed stops may have no AI record.","نتائج الذكاء الاصطناعي المحفوظة وتصحيحات XY المعتمدة من المشغّل. المطابقة المحتملة ليست تحققاً فعلياً. المواقع السابقة قد لا تحتوي على سجل للفحص.")}</p>
@@ -1162,7 +1162,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
             {photoInspectionEvents.length>=300?<p className="text-xs text-amber-800">{tr(locale,"Audit list reached its display limit; older events may not be shown.","بلغ السجل حد العرض؛ قد لا تظهر الأحداث الأقدم.")}</p>:null}
           </div>}
         </section>
-        </WorkspaceDisclosure>
+        </WorkspaceDisclosure> : null}
 
         {smartRouteLaneRows.length ? (
           <section className="surface-card border-violet-200 p-4">

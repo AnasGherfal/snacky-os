@@ -138,3 +138,8 @@ export function isFocusedWorkFormPath(pathname: string): boolean {
     /^\/relationships\/obligations\/new(?:\/|$)/,
   ].some((pattern) => pattern.test(pathname));
 }
+
+/** Record detail pages already provide a local breadcrumb back to their list. */
+export function isFocusedRecordPath(pathname: string): boolean {
+  return /^\/(?:routes|machines|purchases)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/?$/i.test(pathname);
+}
