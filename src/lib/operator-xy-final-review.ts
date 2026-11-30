@@ -48,15 +48,18 @@ export function prepareFinalXyReadback(live:unknown, configured:readonly string[
    if(assigned){conflicts.push("Previously absent selection now assigned: "+slotCode);return true;}
    ignoredCodes.push(slotCode);return false;
   }
-  // An unassigned identity alone does not prove a physical lane is absent.
-  // Only the established 255/255 sentinel outside the configured layout is
-  // automatically ignored. Ordinary positive stock with no product still fails.
-  if(known.size>0&&!known.has(slotCode)&&!assigned&&row.currentQty===255&&row.capacity===255){
+  // Raw XY unassigned channels are not configured products. Use the same
+  // vendor classification as the stock importer, not a guessed qty/capacity.
+  // Only outside this machine's known configured layout; assigned products,
+  // ambiguous rows and configured lanes remain subject to verification.
+  if(known.size>0&&!known.has(slotCode)&&!assigned&&(row.vendorUnassigned===true||(row.currentQty===255&&row.capacity===255))){
    ignoredCodes.push(slotCode);return false;
   }
   return true;
  }):live;
- const normalized=normalizeFinalXySelections(filtered,expectedCodes);
+ const normalized=normalizeFinalXySelections(filtered);
+ // A configured lane must still have a real product even if XY returns zero stock.
+ for(const row of normalized.rows)if(known.has(row.slotCode)&&row.vmsProductId===null)conflicts.push("Configured selection has no product identity: "+row.slotCode);
  const seen=new Set(normalized.rows.map(row=>row.slotCode));
  const missing=expectedCodes.filter(v=>!seen.has(v)).map(v=>"Missing configured selection "+v);
  return {rows:normalized.rows,expectedCodes,ignoredCodes:[...new Set(ignoredCodes)].sort(),problems:[...conflicts,...normalized.problems,...missing]};
