@@ -66,6 +66,8 @@ export async function GET(
       shipmentLookup=history.error?"unavailable":(history.data?.length??0)>=1000?"limited":"complete";
       if(!history.error)shipments=(history.data??[]).map((row:any)=>({slotCode:row.lane,date:row.business_date}));
     }catch{shipmentLookup="unavailable";}
+    const finalReview = prepareFinalXyReadback(slots, (expected ?? []).map(row=>clean(row.slot_code)), (hidden ?? []).map(row=>clean(row.slot_code)));
+    const ignoredFinalCodes = new Set(finalReview.ignoredCodes);
     const layoutEvidence = buildXyLayoutEvidence(slots, expectedCodes, [...hiddenCodes].filter((code): code is string => code !== null), shipments, shipmentLookup);
     const productIds = Array.from(new Set(slots.map((slot) => clean(slot.vmsProductId)).filter(Boolean)));
     const { data: mappings, error: mappingError } = await admin
@@ -97,9 +99,9 @@ export async function GET(
       source: "xy_live",
       fetchedAt: new Date().toISOString(),
       expectedCodes,
-      finalReview: prepareFinalXyReadback(slots, (expected ?? []).map(row=>clean(row.slot_code)), (hidden ?? []).map(row=>clean(row.slot_code))),
+      finalReview,
       layoutEvidence,
-      slots: slots.filter((slot) => !hiddenCodes.has(xyEvidenceCode(slot.slotCode))).map((slot) => {
+      slots: slots.filter((slot) => !hiddenCodes.has(xyEvidenceCode(slot.slotCode)) && !ignoredFinalCodes.has(xyEvidenceCode(slot.slotCode) ?? "")).map((slot) => {
         const mapping = mappingByCode.get(clean(slot.vmsProductId));
         return {
           slotCode: slot.slotCode,
