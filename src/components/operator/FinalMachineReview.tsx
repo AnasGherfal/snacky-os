@@ -4,7 +4,7 @@ import {groupMachineLayoutRows} from "@/lib/xy-machine-layout-groups";
 import {normalizeFinalXySelections,findFilledProductShortfalls,type FinalXyReviewDecision,type FinalXySelection} from "@/lib/operator-xy-final-review";
 type Row=FinalXySelection&{productName:string;productId:string|null};
 type FilledProduct={productId:string;productName:string;quantity:number};
-export function FinalMachineReview({routeId,stopId,locale,expectedCodes,filledProducts,unsaved,disabled,onDecision}:{routeId:string;stopId:string;locale:"en"|"ar";expectedCodes:string[];filledProducts:FilledProduct[];unsaved:boolean;disabled:boolean;onDecision:(decision:FinalXyReviewDecision|null)=>void}){
+export function FinalMachineReview({routeId,stopId,locale,filledProducts,unsaved,disabled,onDecision}:{routeId:string;stopId:string;locale:"en"|"ar";filledProducts:FilledProduct[];unsaved:boolean;disabled:boolean;onDecision:(decision:FinalXyReviewDecision|null)=>void}){
  const ar=locale==="ar",tr=(en:string,arabic:string)=>ar?arabic:en;
  const [rows,setRows]=useState<Row[]>([]),[checked,setChecked]=useState<number[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(""),[attempted,setAttempted]=useState(false),[exception,setException]=useState(""),[reviewed,setReviewed]=useState(false);
  const shelves=groupMachineLayoutRows(rows).filter(row=>row.slots.length>0);
@@ -15,10 +15,12 @@ export function FinalMachineReview({routeId,stopId,locale,expectedCodes,filledPr
   try{
    const response=await fetch(`/api/operator/routes/${routeId}/stops/${stopId}/xy-live-layout`,{cache:"no-store",signal:controller.signal});
    const payload=await response.json();if(!response.ok||payload.ok!==true||payload.source!=="xy_live")throw Error(payload.error||tr("XY unavailable.","تعذر الاتصال بـ XY."));
-   const normalized=normalizeFinalXySelections(payload.slots,expectedCodes);
+   const finalReview=payload.finalReview;
+   if(!finalReview||!Array.isArray(finalReview.rows)||!Array.isArray(finalReview.problems)||!Array.isArray(finalReview.expectedCodes))throw Error(tr("Refresh Snacky OS to load the current machine verification service.","حدّث سناكي لتحميل خدمة التحقق الحالية."));
+   const normalized=normalizeFinalXySelections(finalReview.rows);
    const codes=new Set(normalized.rows.map(row=>row.slotCode));
-   const missing=expectedCodes.filter(code=>!codes.has(code.padStart(3,"0")));
-   if(normalized.problems.length||missing.length)throw Error(tr("Incomplete or invalid XY selection data. Check the machine or report an exception.","بيانات خانات XY ناقصة أو غير صحيحة. راجع الماكينة أو سجّل استثناء.")+" "+[...normalized.problems,...missing].slice(0,5).join(" · "));
+   const missing=finalReview.expectedCodes.filter((code:string)=>!codes.has(code));
+   if(finalReview.problems.length||normalized.problems.length||missing.length||!normalized.rows.length)throw Error(tr("Incomplete or invalid XY selection data. Check the machine or report an exception.","بيانات خانات XY ناقصة أو غير صحيحة. راجع الماكينة أو سجّل استثناء.")+" "+[...finalReview.problems,...normalized.problems,...missing].slice(0,5).join(" · "));
    const products=new Map<string,{productName:string;productId:string|null}>((payload.slots as {slotCode:string;productName:string;productId:string|null}[]).map(row=>[String(row.slotCode).padStart(3,"0"),row]));
    setRows(normalized.rows.map(row=>({...row,productId:products.get(row.slotCode)?.productId??null,productName:products.get(row.slotCode)?.productName||row.vmsProductId||tr("Unassigned","غير مخصصة")})));
   }catch(cause){setError(cause instanceof Error?cause.message:tr("XY read failed.","فشلت قراءة XY."));}
