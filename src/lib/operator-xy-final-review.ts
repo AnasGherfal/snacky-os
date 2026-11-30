@@ -51,7 +51,7 @@ export function prepareFinalXyReadback(live:unknown, configured:readonly string[
   // The same explicit unassigned vendor identity used by the XY stock importer.
   // Only exclude outside a known configured layout; do not suppress a missing
   // identity on a configured lane or an ambiguous positive-stock row.
-  if(known.size>0&&!known.has(slotCode)&&/^(?:0+|null|undefined)$/i.test(raw)){
+  if(known.size>0&&!known.has(slotCode)&&!assigned&&(/^(?:0+|null|undefined)$/i.test(raw)||row.vendorUnassigned===true)){
    ignoredCodes.push(slotCode);return false;
   }
   return true;
