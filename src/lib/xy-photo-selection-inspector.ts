@@ -6,7 +6,7 @@ export type InspectorResult={slotCode:string;status:"match"|"possible_mismatch"|
 const clean=(v:unknown)=>String(v??"").trim();
 export function inspectorSlotCode(v:unknown){const s=clean(v);return /^\d{1,3}$/.test(s)&&Number(s)>=1&&Number(s)<=60?s.padStart(3,"0"):null;}
 export const INSPECTOR_SCHEMA={type:"object",additionalProperties:false,required:["photoQuality","observations"],properties:{photoQuality:{type:"string",enum:["good","partial","unreadable"]},observations:{type:"array",items:{type:"object",additionalProperties:false,required:["slotCode","productId","confidence","visualEvidence"],properties:{slotCode:{type:"string"},productId:{type:"string"},confidence:{type:"string",enum:["high","medium","low"]},visualEvidence:{type:"string"}}}}}} as const;
-export function compareInspectorObservations(raw:unknown,slots:readonly InspectorSlot[],catalog:readonly InspectorCatalogProduct[],quality:unknown,references?:{uniqueIds:ReadonlySet<string>;urls:ReadonlyMap<string,string>}){
+export function compareInspectorObservations(raw:unknown,slots:readonly InspectorSlot[],catalog:readonly InspectorCatalogProduct[],quality:unknown,references?:{uniqueIds:ReadonlySet<string>;urls:ReadonlyMap<string,string>;labels:ReadonlyMap<string,string>}){
  const allowed=new Map(catalog.map(p=>[p.id,p]));
  const bySlot=new Map<string,InspectorSlot>();const ambiguous=new Set<string>();
  for(const slot of slots){const code=inspectorSlotCode(slot.slotCode);if(!code)continue;if(bySlot.has(code))ambiguous.add(code);else bySlot.set(code,slot);}
@@ -24,7 +24,9 @@ export function compareInspectorObservations(raw:unknown,slots:readonly Inspecto
   const xyProducts=slot.vmsProductId===null?[]:catalog.filter(p=>p.vendorIds.includes(slot.vmsProductId!));
   const mapped=xyProducts.length===1;
   const expectedProduct=mapped?xyProducts[0]:null;
-  const referenceChecked=Boolean(references&&expectedProduct&&detection&&references.uniqueIds.has(expectedProduct.id)&&references.uniqueIds.has(detection.product.id));
+  const referenceLabel=detection?references?.labels.get(detection.product.id):null;
+  const citedReference=Boolean(referenceLabel&&detection?.evidence.toUpperCase().split(/[^A-Z0-9]+/).includes(referenceLabel));
+  const referenceChecked=Boolean(references&&expectedProduct&&detection&&citedReference&&references.uniqueIds.has(expectedProduct.id)&&references.uniqueIds.has(detection.product.id));
   const target=detection?.product.vendorIds.length===1?detection.product.vendorIds[0]:null;
   const prices=target?[...new Set(slots.filter(s=>s.vmsProductId===target&&typeof s.priceLyd==="number"&&s.priceLyd>0).map(s=>s.priceLyd!))]:[];
   const status=ambiguous.has(slotCode)||duplicates.has(slotCode)?"needs_review":!detection||quality==="unreadable"?"not_seen":!trustworthy||!mapped||detection.product.vendorIds.length!==1||(references&&!referenceChecked)?"needs_review":detection.product.vendorIds.includes(slot.vmsProductId!)?"match":"possible_mismatch";
