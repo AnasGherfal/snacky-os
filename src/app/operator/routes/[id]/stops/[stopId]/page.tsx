@@ -873,16 +873,18 @@ export default function MachineStopPage() {
       if (data.layoutEvidence) setXyLayoutEvidence({routeId,stopId,evidence:data.layoutEvidence});
       // Unassigned channels are visible in the evidence panel, not invented as stock cards.
       // Preserve an existing configured slot if a later read omits its product identity.
-      const priorCodes = new Set((latestStopDataRef.current?.machineLayout ?? []).filter(slot=>hasXyAssignedProduct(slot.vmsProductId)).map(slot=>xyEvidenceCode(slot.slotCode)));
+      const excludedCodes = new Set(data.layoutEvidence?.confirmedAbsentCodes ?? []);
+      const retainConfigured = (slot: MachineLayoutSlot) => hasXyAssignedProduct(slot.vmsProductId) && !excludedCodes.has(xyEvidenceCode(slot.slotCode) ?? "");
+      const priorCodes = new Set((latestStopDataRef.current?.machineLayout ?? []).filter(retainConfigured).map(slot=>xyEvidenceCode(slot.slotCode)));
       const configuredRead = data.slots.filter(slot=>hasXyAssignedProduct(slot.vmsProductId)||priorCodes.has(xyEvidenceCode(slot.slotCode)));
       const catalog = fullProductCatalog ?? latestStopDataRef.current?.productOptions ?? [];
       const initialMerge = mergeOperatorXyLiveLayout(
-        (latestStopDataRef.current?.machineLayout ?? []).filter(slot=>hasXyAssignedProduct(slot.vmsProductId)), configuredRead, catalog, fetchedAt,
+        (latestStopDataRef.current?.machineLayout ?? []).filter(retainConfigured), configuredRead, catalog, fetchedAt,
       );
       setStopData((current) => {
         if (!current) return current;
         const merged = mergeOperatorXyLiveLayout(
-          (current.machineLayout ?? []).filter(slot=>hasXyAssignedProduct(slot.vmsProductId)), configuredRead, fullProductCatalog ?? current.productOptions, fetchedAt,
+          (current.machineLayout ?? []).filter(retainConfigured), configuredRead, fullProductCatalog ?? current.productOptions, fetchedAt,
         );
         return { ...current, machineLayout: merged.slots };
       });
