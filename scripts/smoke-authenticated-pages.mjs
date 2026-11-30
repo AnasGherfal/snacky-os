@@ -107,7 +107,7 @@ async function assertPageOk(path, cookie) {
 }
 async function assertPageDenied(path,cookie){
   const response=await fetchPage(path,cookie);
-  assert.ok(classifyQaPage({status:response.status,location:response.headers.get("location")},"denied"),`${path}: expected unauthorized redirect; got ${response.status}`);
+  assert.ok(classifyQaPage({status:response.status,location:response.headers.get("location")},"denied",baseUrl),`${path}: expected unauthorized redirect; got ${response.status}`);
 }
 
 test("authenticated high-risk pages render without crash and denied roles are redirected", {skip:readiness.run?false:readiness.reason}, async () => {
@@ -126,7 +126,6 @@ test("authenticated high-risk pages render without crash and denied roles are re
       roles: ["owner"],
     });
 
-
     const warehouse = await createQaUser({
       service,
       created,
@@ -135,7 +134,6 @@ test("authenticated high-risk pages render without crash and denied roles are re
       role: "warehouse",
       roles: ["operator", "warehouse"],
     });
-
 
     const operator = await createQaUser({
       service,
@@ -146,7 +144,6 @@ test("authenticated high-risk pages render without crash and denied roles are re
       roles: ["operator"],
     });
 
-
     const viewer = await createQaUser({
       service,
       created,
@@ -155,7 +152,6 @@ test("authenticated high-risk pages render without crash and denied roles are re
       role: "viewer",
       roles: ["viewer"],
     });
-
 
     const crm=await createQaUser({service,created,email:`smoke-crm-${id}@snacky.test`,password,role:"crm",roles:["crm"]});
 
