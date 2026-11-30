@@ -23,7 +23,7 @@ async function authorizedStop({params}:Params){
  const [{data:route,error:routeError},{data:stop,error:stopError}]=await Promise.all([client.from("routes").select("id,operator_id,status").eq("id",routeId).maybeSingle(),client.from("route_stops").select("id,route_id,machine_id,status").eq("id",stopId).maybeSingle()]);
  if(routeError||stopError||!route||!stop||stop.route_id!==routeId)return null;
  if(!canAccessOperatorRoute(await buildOperatorRouteAccessContext(client,profile),route.operator_id))return null;
- if(["completed","reviewed","skipped","cancelled","canceled"].includes(String(stop.status))||isTerminalRouteStatus(route.status))return null;
+ if(!route.operator_id||!["picked","in_progress","arrived","refilling","cash_collected","issue_reported"].includes(String(stop.status))||isTerminalRouteStatus(route.status))return null;
  return {routeId,stopId,machineId:String(stop.machine_id),profile} satisfies PhotoScope;
 }
 const clean=(v:unknown)=>String(v??"").trim();
@@ -60,6 +60,7 @@ export async function POST(request:Request,context:Params){
    if(!existing.deferred)await writePhotoAudit(db,scope,{action:PHOTO_INSPECTION_DEFERRED,proofPath,inspectionId:existing.inspection.inspectionId,summary:"Remaining photo discrepancies sent to management",after:{reason}});
    return json({ok:true,audit:await photoAuditState(db,scope,proofPath)});
   }
+  if(body.action!==undefined&&body.action!=="scan")return json({ok:false,error:"Invalid inspection action."},400);
   if(existing.inspection)return json({ok:true,reviewOnly:true,connectionVerified:true,...existing.inspection,audit:existing});
   if(existing.pending||existing.attempts>=2||(existing.failed&&body.retry!==true))return json({ok:false,audit:existing,error:existing.pending?"Inspection already started. Reload status; do not submit again.":"Inspection failed. Use the permitted manual retry or physical review."},409);
   const connection=resolvePhotoAiConnection(process.env,request.headers);

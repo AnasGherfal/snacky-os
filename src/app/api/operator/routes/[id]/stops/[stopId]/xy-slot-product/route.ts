@@ -43,7 +43,7 @@ export async function POST(
   }
 
   const photoInspectionId=String(body.photoInspectionId??"").trim();
-  const photoCorrection=Boolean(photoInspectionId);
+  const photoCorrection=body.photoInspectionId!==undefined;
   if(photoCorrection&&(!isUuid(photoInspectionId)||!strictSameOrigin(request)||profile.active_status!=="active"||body.physicalChangeConfirmed!==true||body.laneDisabledConfirmed!==true||body.photoLaneChecked!==true||typeof body.photoConfirmedQty!=="number"||!Number.isSafeInteger(body.photoConfirmedQty)||body.photoConfirmedQty<=0||body.priceLyd===null||body.priceLyd===undefined||body.smartRouteSwap===true||body.actualSlotQty!==undefined&&body.actualSlotQty!==null))return NextResponse.json({success:false,error:"Confirm the entire physical lane, its unchanged count, disabled vending and correct price before approving."},{status:400});
   const slotCode = String(body.slotCode ?? "").trim();
   const productId = String(body.productId ?? "").trim();
@@ -115,7 +115,7 @@ export async function POST(
       const inspection=state.inspection;
       const candidate=inspection?.results.find(row=>row.slotCode===inspectorSlotCode(slotCode));
       const age=Date.now()-Date.parse(inspection?.analyzedAt??"");
-      if(!inspection||inspection.inspectionId!==photoInspectionId||!Number.isFinite(age)||age<0||age>60*60*1000||state.deferred||state.corrections[slotCode]||!isPhotoCorrectionCandidate(candidate)||candidate.detectedProductId!==productId)return NextResponse.json({success:false,error:"This suggestion is stale, ambiguous, already submitted or no longer matches the saved photo. Use manual review."},{status:409});
+      if(!inspection||inspection.inspectionId!==photoInspectionId||!Number.isFinite(age)||age<0||age>60*60*1000||state.deferred||state.corrections[inspectorSlotCode(slotCode)??""]||!isPhotoCorrectionCandidate(candidate)||candidate.detectedProductId!==productId)return NextResponse.json({success:false,error:"This suggestion is stale, ambiguous, already submitted or no longer matches the saved photo. Use manual review."},{status:409});
       photoRow=candidate;
     }catch{return NextResponse.json({success:false,error:"Could not verify saved photo approval evidence."},{status:503});}
   }
@@ -341,6 +341,8 @@ export async function POST(
       const {data:activeStop,error:activeError}=await admin.from("route_stops").select("status,route_id,machine_id").eq("id",stopId).maybeSingle();
       const {data:activeRoute,error:activeRouteError}=await admin.from("routes").select("operator_id,status").eq("id",routeId).maybeSingle();
       if(activeError||activeRouteError||!activeStop||!activeRoute||activeStop.route_id!==routeId||activeStop.machine_id!==stop.machine_id||activeRoute.operator_id!==route.operator_id||isTerminalRouteStatus(activeRoute.status)||!["picked","in_progress","arrived","refilling","cash_collected","issue_reported"].includes(String(activeStop.status)))return NextResponse.json({success:false,error:"Visit changed during approval. No correction sent."},{status:409});
+      const latestAudit=await photoAuditState(admin,photoScope,photoProof);
+      if(latestAudit.inspection?.inspectionId!==photoInspectionId||latestAudit.deferred||latestAudit.corrections[photoRow.slotCode])return NextResponse.json({success:false,error:"Photo review already closed or correction already submitted."},{status:409});
       const fresh=await readXyMachineLayout(String(machine.vms_machine_id));
       const slots=fresh.filter(row=>row.slotCode===slotCode);
       if(slots.length!==1||!photoCorrectionBaselineMatches(photoRow,slots[0],body.photoConfirmedQty))return NextResponse.json({success:false,error:"Live XY changed before sending the correction. No write sent."},{status:409});

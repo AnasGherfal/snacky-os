@@ -20,12 +20,12 @@ function canonical(value:unknown):string{
  if(value===null||value===undefined)return "null";
  if(Array.isArray(value))return "["+value.map(canonical).join(",")+"]";
  if(typeof value==="object"){const object=value as Record<string,unknown>;return "{"+Object.keys(object).sort().map(key=>JSON.stringify(key)+":"+canonical(object[key])).join(",")+"}";}
- return JSON.stringify(value);
+ return JSON.stringify(value)??"null";
 }
 function signPhotoAudit(event:Record<string,unknown>,metadata:Record<string,unknown>){
  const time=String(event.created_at??"");
  const timestamp=new Date(time).toISOString();
- return createHmac("sha256",auditKey()).update("snacky-photo-audit-v1\\0"+canonical([event.id,event.action,event.entity_id,event.entity_type,event.actor_user_id,timestamp,event.before_data??null,event.after_data??null,metadata])).digest("hex");
+ return createHmac("sha256",auditKey()).update("snacky-photo-audit-v1\\0"+canonical([event.id,event.action,event.entity_id,event.entity_type,event.actor_user_id,event.actor_team_member_id??null,event.actor_name??null,event.actor_role??null,timestamp,event.before_data??null,event.after_data??null,metadata])).digest("hex");
 }
 export function isSignedPhotoAuditEvent(event:Record<string,unknown>){
  try{
@@ -54,7 +54,7 @@ export async function writePhotoAudit(db:DB,scope:PhotoScope,args:{id?:string;ac
  return String(data.id);
 }
 export async function photoAuditState(db:DB,scope:PhotoScope,proofPath:string){
- const {data,error}=await db.from("system_activity_logs").select("id,action,entity_id,entity_type,actor_user_id,before_data,after_data,metadata,created_at").eq("entity_id",scope.machineId).contains("metadata",{route_id:scope.routeId,route_stop_id:scope.stopId,proof_path:proofPath}).in("action",[PHOTO_INSPECTION_ACTION,PHOTO_INSPECTION_STARTED,PHOTO_INSPECTION_FAILED,PHOTO_INSPECTION_DEFERRED,PHOTO_CORRECTION_APPROVED,PHOTO_CORRECTION_VERIFIED,PHOTO_CORRECTION_UNVERIFIED,PHOTO_CORRECTION_REJECTED]).order("created_at",{ascending:false}).limit(180);
+ const {data,error}=await db.from("system_activity_logs").select("id,action,entity_id,entity_type,actor_user_id,actor_team_member_id,actor_name,actor_role,before_data,after_data,metadata,created_at").eq("entity_id",scope.machineId).contains("metadata",{route_id:scope.routeId,route_stop_id:scope.stopId,proof_path:proofPath}).in("action",[PHOTO_INSPECTION_ACTION,PHOTO_INSPECTION_STARTED,PHOTO_INSPECTION_FAILED,PHOTO_INSPECTION_DEFERRED,PHOTO_CORRECTION_APPROVED,PHOTO_CORRECTION_VERIFIED,PHOTO_CORRECTION_UNVERIFIED,PHOTO_CORRECTION_REJECTED]).order("created_at",{ascending:false}).limit(180);
  if(error)throw Error("Could not load photo inspection audit.");
  const events=(data??[]).filter(event=>isSignedPhotoAuditEvent(event));
  const latest=events.find(e=>e.action===PHOTO_INSPECTION_ACTION);

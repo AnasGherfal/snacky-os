@@ -382,7 +382,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
       .contains("metadata", { route_id: id })
       .in("action", ["xy_slot_product_change", "xy_slot_product_change_unverified", "xy_slot_product_change_rejected"])
       .order("created_at", { ascending: true }),
-    supportClient.from("system_activity_logs").select("id,action,entity_id,entity_type,actor_user_id,before_data,metadata,summary,after_data,actor_name,created_at").contains("metadata",{route_id:id,source:"photo_inspector"}).order("created_at",{ascending:false}).limit(300),
+    supportClient.from("system_activity_logs").select("id,action,entity_id,entity_type,actor_user_id,actor_team_member_id,actor_role,before_data,metadata,summary,after_data,actor_name,created_at").contains("metadata",{route_id:id,source:"photo_inspector"}).order("created_at",{ascending:false}).limit(300),
   ]);
   if (routePayError) console.error("[routes:detail] Failed to load route pay breakdown", { id, error: routePayError });
   if (terminalReconciliationResult.error && !isMissingRouteInventoryReviewSchema(terminalReconciliationResult.error)) {
