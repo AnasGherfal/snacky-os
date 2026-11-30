@@ -33,6 +33,7 @@ function StorageStocktakeClient({userId,initialId}:{userId:string;initialId:stri
  const [workspace,setWorkspace]=useState<StocktakeWorkspace|null>(null);
  const [selected,setSelected]=useState<string|null>(initialId);
  const [loading,setLoading]=useState(true);
+ const [sourceStale,setSourceStale]=useState(false);
  const [error,setError]=useState('');
  const key='snacky:stocktake:pending:'+userId;
  const [pending,setPending]=useState<StocktakeCommand|null>(()=>{
@@ -45,13 +46,13 @@ function StorageStocktakeClient({userId,initialId}:{userId:string;initialId:stri
  const [view,setView]=useState<'all'|'remaining'|'unsaved'>('all');
  const [invalidProduct,setInvalidProduct]=useState<string|null>(null);
  const dirtyCount=Object.values(dirty).filter(Boolean).length;
- const disabled=busy||Boolean(pending)||loading;
+ const disabled=busy||Boolean(pending)||loading||sourceStale;
  const localeRef=useRef(ar);
  useEffect(()=>{localeRef.current=ar;},[ar]);
  const lock=useRef(false);
 
  function acceptWorkspace(data:StocktakeWorkspace){
-  setWorkspace(data);
+  setWorkspace(data);setSourceStale(false);
   const next:Record<string,Draft>={};for(const line of data.lines??[])next[line.product_id]=splitCount(line);
   setDrafts(next);setDirty({});setInvalidProduct(null);
  }
@@ -61,19 +62,19 @@ function StorageStocktakeClient({userId,initialId}:{userId:string;initialId:stri
   return fetch(url,{cache:'no-store'}).then(async response=>{
     const body=await response.json();if(!response.ok||!body.ok)throw Error(body.code??'unavailable');
     acceptWorkspace(body.data);setError('');return body.data as StocktakeWorkspace;
-  }).catch(reason=>{setError(stocktakeError(String(reason?.message??'unavailable'),ar));throw reason;}).finally(()=>setLoading(false));
+  }).catch(reason=>{setSourceStale(true);setError(stocktakeError(String(reason?.message??'unavailable'),ar));throw reason;}).finally(()=>setLoading(false));
  }
  useEffect(()=>{
   const url=selected?'/api/storage-stocktake?id='+encodeURIComponent(selected):'/api/storage-stocktake';
   const controller=new AbortController();
   fetch(url,{cache:'no-store',signal:controller.signal}).then(r=>r.json().then(body=>({r,body}))).then(({r,body})=>{
     if(!r.ok||!body.ok)throw Error(body.code??'unavailable');acceptWorkspace(body.data);setError('');setLoading(false);
-  }).catch(e=>{if(e?.name!=='AbortError'){setError(stocktakeError(String(e?.message??'unavailable'),localeRef.current));setLoading(false);}});
+  }).catch(e=>{if(e?.name!=='AbortError'){setSourceStale(true);setError(stocktakeError(String(e?.message??'unavailable'),localeRef.current));setLoading(false);}});
   return()=>controller.abort();
  },[selected]);
 
  async function send(command:StocktakeCommand,onSuccess?:(result:Record<string,unknown>)=>void){
-  if(lock.current)return;lock.current=true;setBusy(true);setError('');
+  if(lock.current||sourceStale)return;lock.current=true;setBusy(true);setError('');
   let saved=pending;
   try{
    if(!saved){saved=validateStocktakeCommand(command);sessionStorage.setItem(key,JSON.stringify(saved));setPending(saved);}
@@ -83,10 +84,10 @@ function StorageStocktakeClient({userId,initialId}:{userId:string;initialId:stri
     const result=await response.json();
     if(response.ok&&stocktakeReceiptMatches(saved,result)){
      sessionStorage.removeItem(key);setPending(null);onSuccess?.(result);
-     if(selected!==saved.assignment_id){setSelected(saved.assignment_id);setLoading(true);}else await load(saved.assignment_id);
+     if(selected!==saved.assignment_id){setSelected(saved.assignment_id);setLoading(true);}else await load(saved.assignment_id).catch(()=>{});
     }else if(result.ok===false){
      setError(stocktakeError(result.code,ar));
-     if(result.retryable===false){sessionStorage.removeItem(key);setPending(null);}
+     if(result.retryable===false){sessionStorage.removeItem(key);setPending(null);if(result.code==='conflict')setSourceStale(true);}
     }else throw Error('uncertain');
    }finally{clearTimeout(timer);}
   }catch{setError(stocktakeError('uncertain',ar));}finally{setBusy(false);lock.current=false;}
@@ -99,7 +100,7 @@ function StorageStocktakeClient({userId,initialId}:{userId:string;initialId:stri
  const visibleLines=filterStocktakeLines(lines,query,view,dirty);
  const remaining=lines.length-counted;
  function chooseStocktake(id:string|null){
-  if(disabled)return;
+  if(busy||Boolean(pending)||loading)return;
   if(dirtyCount&&!confirm(ar?'لديك عدّ غير محفوظ. هل تريد مغادرة الجرد دون حفظه؟':'You have unsaved counts. Leave without saving?'))return;
   setWorkspace(null);setSelected(id);setLoading(true);setQuery('');setView('all');setDirty({});setInvalidProduct(null);
  }
@@ -122,7 +123,7 @@ function StorageStocktakeClient({userId,initialId}:{userId:string;initialId:stri
  }
 
  if(loading&&!workspace)return <p role="status">{ar?'جارٍ التحميل…':'Loading…'}</p>;
- if(!workspace)return <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-800"><p>{error||stocktakeError('unavailable',ar)}</p><button type="button" className="btn-secondary mt-3" onClick={()=>void load().catch(()=>{})}>{ar?'إعادة المحاولة':'Retry'}</button>{selected?<button type="button" className="btn-secondary mt-3 ms-2" disabled={disabled} onClick={()=>chooseStocktake(null)}>{ar?'كل عمليات الجرد':'All stocktakes'}</button>:null}</div>;
+ if(!workspace)return <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-800"><p>{error||stocktakeError('unavailable',ar)}</p><button type="button" className="btn-secondary mt-3" onClick={()=>void load().catch(()=>{})}>{ar?'إعادة المحاولة':'Retry'}</button>{selected?<button type="button" className="btn-secondary mt-3 ms-2" disabled={busy||Boolean(pending)||loading} onClick={()=>chooseStocktake(null)}>{ar?'كل عمليات الجرد':'All stocktakes'}</button>:null}</div>;
 
  return <div className="space-y-6" dir={ar?'rtl':'ltr'}>
   <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -131,7 +132,8 @@ function StorageStocktakeClient({userId,initialId}:{userId:string;initialId:stri
   </header>
 
   {error?<p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</p>:null}
-  {pending?<div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><p>{ar?'يوجد إجراء محفوظ لم نتأكد من نتيجته. أعد نفس الطلب قبل أي تغيير آخر.':'A saved action has an uncertain result. Retry the exact same action before doing anything else.'}</p><button className="btn-primary mt-3" disabled={busy} onClick={()=>void send(pending)}>{ar?'إعادة الطلب المحفوظ':'Retry saved action'}</button></div>:null}
+  {sourceStale?<div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><p>{ar?'تعذر التحقق من أحدث نسخة للجرد. لا يمكن تعديلها حتى يتم تحميلها مجدداً.':'The current stocktake revision could not be verified. Reload before editing.'}</p><button type="button" className="btn-secondary mt-2" disabled={loading||busy} onClick={()=>{if(dirtyCount&&!confirm(ar?'إعادة التحميل ستستبدل العد غير المحفوظ. هل تريد المتابعة؟':'Reloading replaces unsaved counts. Continue?'))return;void load().catch(()=>{});}}>{ar?'إعادة التحميل':'Reload stocktake'}</button></div>:null}
+  {pending?<div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><p>{ar?'يوجد إجراء محفوظ لم نتأكد من نتيجته. أعد نفس الطلب قبل أي تغيير آخر.':'A saved action has an uncertain result. Retry the exact same action before doing anything else.'}</p><button className="btn-primary mt-3" disabled={busy||loading||sourceStale} onClick={()=>void send(pending)}>{ar?'إعادة الطلب المحفوظ':'Retry saved action'}</button></div>:null}
 
   {!selected&&workspace.manager?<CreateStocktake workspace={workspace} ar={ar} disabled={disabled} create={command=>send(command,result=>{setSelected(String(result.assignment_id));setLoading(true);})}/>:null}
 
