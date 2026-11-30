@@ -69,13 +69,13 @@ export function Breadcrumbs({ items }: { items: BreadcrumbItem[] }) {
 
 export function PageHeader({ title, subtitle, action, breadcrumbs }: { title: string; subtitle?: ReactNode; action?: ReactNode; breadcrumbs?: BreadcrumbItem[] }) {
   return (
-    <div className="mb-6 flex flex-col gap-4 border-b border-slate-200 pb-5 sm:flex-row sm:items-start sm:justify-between">
+    <div className="workspace-header flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div className="min-w-0">
         {breadcrumbs ? <Breadcrumbs items={breadcrumbs} /> : null}
-        <h1 className="break-words text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">{title}</h1>
+        <h1 className="break-words text-[1.45rem] font-bold tracking-tight text-slate-950 sm:text-[1.8rem]">{title}</h1>
         {subtitle ? <div className="mt-1 max-w-3xl text-sm leading-6 text-slate-500">{subtitle}</div> : null}
       </div>
-      {action ? <div className="w-full shrink-0 sm:w-auto [&>*]:w-full sm:[&>*]:w-auto">{action}</div> : null}
+      {action ? <div className="workspace-header-actions w-full min-w-0 sm:w-auto sm:max-w-[58%] [&>*]:max-w-full">{action}</div> : null}
     </div>
   );
 }
@@ -97,8 +97,8 @@ export const SecondaryButton = ({ children, href, type = "button" }: { children:
 export const StatusBadge = ({ status, label }: { status: string | null | undefined; label?: string }) => <span className={`status-badge status-${statusTone(status)}`}>{formatDisplayText(label, formatStatusLabel(status))}</span>;
 export const DataTable = ({ headers, children, className = "", sortable, showSummary }: { headers: string[]; children: ReactNode; className?: string; sortable?: boolean; showSummary?: boolean }) => <SortableDataTable headers={headers} className={className} sortable={sortable} showSummary={showSummary}>{children}</SortableDataTable>;
 export const MobileCardList = ({ children, className = "" }: { children: ReactNode; className?: string }) => <div className={`grid gap-3 md:hidden ${className}`}>{children}</div>;
-export const MobileRecordCard = ({ children, className = "" }: { children: ReactNode; className?: string }) => <article className={`rounded-lg border border-slate-200 bg-white p-4 shadow-sm ${className}`}>{children}</article>;
-export const MobileField = ({ label, children }: { label: string; children: ReactNode }) => <div className="min-w-0"><div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</div><div className="mt-1 break-words text-sm text-slate-800">{children}</div></div>;
+export const MobileRecordCard = ({ children, className = "" }: { children: ReactNode; className?: string }) => <article className={`rounded-xl border border-slate-200 bg-white p-3 sm:p-4 ${className}`}>{children}</article>;
+export const MobileField = ({ label, children }: { label: string; children: ReactNode }) => <div className="min-w-0"><div className="text-xs font-medium text-slate-500">{label}</div><div className="mt-1 break-words text-sm text-slate-800">{children}</div></div>;
 export const EmptyState = ({ title, body, action }: { title: string; body: unknown; action?: ReactNode }) => <div className="surface-card flex min-h-36 items-center justify-center text-center"><div className="mx-auto max-w-md"><h3 className="text-base font-semibold text-slate-900">{formatDisplayText(title, "Nothing to show yet")}</h3><p className="mt-2 text-sm leading-6 text-slate-500">{formatDisplayText(body, "Create or import records to start using this area.")}</p>{action ? <div className="mt-4">{action}</div> : null}</div></div>;
 export const ErrorState = ({ title, body, action }: { title: string; body: unknown; action?: ReactNode }) => <div className="surface-card flex min-h-40 items-center justify-center border-rose-200 bg-white text-center"><div className="mx-auto max-w-md"><div className="mx-auto mb-4 flex h-10 w-10 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-sm font-semibold text-rose-700">!</div><h3 className="text-base font-semibold text-slate-950">{formatDisplayText(title, "Something went wrong")}</h3><p className="mt-2 text-sm leading-6 text-slate-600">{formatDisplayText(body, "Snacky OS could not load this information. Please try again or contact an admin.")}</p>{action ? <div className="mt-5 flex flex-col justify-center gap-2 sm:flex-row">{action}</div> : null}</div></div>;
 type LoadingStateVariant = "page" | "dashboard" | "table" | "cards" | "form" | "detail";
@@ -125,3 +125,8 @@ export function LoadingState({ variant = "page", rows = 6, cards = 3, fields = 6
   );
 }
 export const SearchInput = ({ name="q", placeholder="Search...", defaultValue = "" }: { name?: string; placeholder?: string; defaultValue?: string }) => <input name={name} placeholder={placeholder} defaultValue={defaultValue} className="field-input md:w-72" />;
+
+/** Keep operational and diagnostic details accessible, without making every screen a wall of cards. */
+export function WorkspaceDisclosure({ title, hint, children, open, id }: { title: string; hint?: string; children: ReactNode; open?: boolean; id?: string }) {
+  return <details id={id} open={open || undefined} className="workspace-disclosure mb-4"><summary><span className="min-w-0"><span className="block text-sm font-semibold text-slate-900">{title}</span>{hint ? <span className="mt-1 block text-xs leading-5 text-slate-500">{hint}</span> : null}</span></summary><div className="workspace-disclosure-body space-y-4">{children}</div></details>;
+}
