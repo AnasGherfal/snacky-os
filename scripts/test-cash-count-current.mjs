@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { currentLibyaCashMonth } from "../src/lib/cash-current-period.ts";
+import { cashCollectionReturnHref, cashHistoryHref, cashMonthRange, currentLibyaCashMonth, shiftCashMonth } from "../src/lib/cash-current-period.ts";
 
 const file = (path) => readFileSync(path, "utf8");
 
@@ -51,4 +51,25 @@ test("photos are private and allow matching removal and stored bag before count"
   assert.match(detail, /Photo at machine removal/);
   assert.match(detail, /Photo when placed in storage/);
   assert.match(detail, /id="cash-count"/);
+});
+
+test("cash history month ranges handle month-end, leap year and year rollover", () => {
+  assert.deepEqual(cashMonthRange("2026-11"), { start: "2026-11-01", end: "2026-11-30" });
+  assert.deepEqual(cashMonthRange("2028-02"), { start: "2028-02-01", end: "2028-02-29" });
+  assert.equal(cashMonthRange("2026-13"), null);
+  assert.equal(shiftCashMonth("2026-01", -1), "2025-12");
+  assert.equal(shiftCashMonth("2026-12", 1), "2027-01");
+});
+test("return from photos preserves list filters and cannot redirect outside the cash list", () => {
+  const href = cashHistoryHref({ month: "2026-11", status: "counted", machine_id: "example-machine", page: "2", pageSize: "50", error: "ignore" });
+  assert.equal(cashCollectionReturnHref(href, null), href);
+  assert.equal(cashCollectionReturnHref("https://evil.example/", "2026-11-30T22:00:00Z"), "/cash-collections?month=2026-12");
+  assert.equal(cashCollectionReturnHref(undefined, "2026-11-30T21:59:59Z"), "/cash-collections?month=2026-11");
+  assert.equal(cashCollectionReturnHref("/cash-collections?scope=all&next=https%3A%2F%2Fevil.example", null), "/cash-collections?scope=all");
+  const page = file("src/app/cash-collections/page.tsx");
+  const detail = file("src/app/cash-collections/[id]/page.tsx");
+  assert.match(page, /name="month"/);
+  assert.match(page, /return_to: cashHistoryHref\(listContext\)/);
+  assert.match(page, /Photos & details/);
+  assert.match(detail, /cashCollectionReturnHref\(messages.return_to, collectedAt\)/);
 });

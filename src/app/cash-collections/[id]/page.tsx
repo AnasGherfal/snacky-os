@@ -37,6 +37,7 @@ import { CASH_EVIDENCE_BUCKET, privateStorageObjectUrl } from "@/lib/storage-buc
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { isUnnumberedCashReference } from "@/lib/cash-handover";
 import { savedOwnerVmsForCollection } from "@/lib/cash-vms-window";
+import { cashCollectionReturnHref } from "@/lib/cash-current-period";
 
 function formatDate(value: string | null | undefined) {
   if (!value) return "—";
@@ -98,7 +99,7 @@ export default async function CashCollectionDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; success?: string }>;
+  searchParams: Promise<{ error?: string; success?: string; return_to?: string }>;
 }) {
   const { id } = await params;
   const messages = await searchParams;
@@ -121,7 +122,7 @@ export default async function CashCollectionDetailPage({
   const canReconcile = canReconcileCash(context);
   const canResolve = canApproveCashVariance(context);
   const isOwnerOrAdmin = hasAnyRole(context, ["owner", "admin"]);
-  const backHref = canSeeMoney || canReceive ? "/cash-collections" : "/operator/routes";
+  const backToList = (collectedAt: string | null | undefined) => canSeeMoney || canReceive ? cashCollectionReturnHref(messages.return_to, collectedAt) : "/operator/routes";
   const supabase = await getAuthenticatedSupabaseServerClient();
   if (!supabase) notFound();
   // Read the cash-to-stop link only after page authentication; it is shown
@@ -140,6 +141,7 @@ export default async function CashCollectionDetailPage({
     if (receiptError) console.error("[cash] Failed to load amount-free custody receipt", receiptError);
     if (!receipt) notFound();
     const row: any = receipt;
+    const backHref = backToList(row.collected_at);
     const machines = (row.machine_links ?? []) as any[];
     const summary = machineSummary(machines);
     const isOwnCollection = row.operator_id === profile.team_member_id;
@@ -215,6 +217,7 @@ export default async function CashCollectionDetailPage({
   if (!collection) notFound();
 
   const row: any = collection;
+  const backHref = backToList(row.collected_at);
   const machines = (row.machine_links ?? []) as any[];
   const ownerVms = savedOwnerVmsForCollection(row);
   const summary = machineSummary(machines);
@@ -246,8 +249,8 @@ export default async function CashCollectionDetailPage({
       <PageHeader
         title={`Cash Bag ${row.cash_bag_id ?? id.slice(0, 8)}`}
         subtitle={`${summary} removed ${formatDate(row.collected_at)}. Reconciliation is always on the combined batch total.`}
-        breadcrumbs={[{ label: "Cash Custody", href: "/cash-collections" }, { label: row.cash_bag_id ?? id.slice(0, 8) }]}
-        action={<div className="flex flex-wrap gap-2"><SecondaryButton href="/cash-collections">Back</SecondaryButton>{canSeeMoney ? <><SecondaryButton href={`/cash-collections/compare?collection=${id}`}>{ownerVms ? "View saved XY cash comparison" : "Enter XY VMS cash total"}</SecondaryButton><SecondaryButton href={`/cash-collections/interval-comparison?collection=${id}`}>Advanced XY sales by hour</SecondaryButton></> : null}{canResolve && status !== "voided" ? <ConfirmDialog action={voidCashCollection} triggerLabel="Void batch" title="Void this immutable cash batch?" description="Use this only for a duplicate or invalid record. History and evidence remain." confirmLabel="Void batch" buttonClassName="btn-danger" confirmButtonClassName="btn-danger" hiddenFields={[{ name: "id", value: id }]} /> : null}</div>}
+        breadcrumbs={[{ label: "Cash Custody", href: backHref }, { label: row.cash_bag_id ?? id.slice(0, 8) }]}
+        action={<div className="flex flex-wrap gap-2"><SecondaryButton href={backHref}>{tr("Back to collections", "العودة إلى سجل التحصيل")}</SecondaryButton>{canSeeMoney ? <><SecondaryButton href={`/cash-collections/compare?collection=${id}`}>{ownerVms ? "View saved XY cash comparison" : "Enter XY VMS cash total"}</SecondaryButton><SecondaryButton href={`/cash-collections/interval-comparison?collection=${id}`}>Advanced XY sales by hour</SecondaryButton></> : null}{canResolve && status !== "voided" ? <ConfirmDialog action={voidCashCollection} triggerLabel="Void batch" title="Void this immutable cash batch?" description="Use this only for a duplicate or invalid record. History and evidence remain." confirmLabel="Void batch" buttonClassName="btn-danger" confirmButtonClassName="btn-danger" hiddenFields={[{ name: "id", value: id }]} /> : null}</div>}
       />
       {messages.error ? <div className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{messages.error}</div> : null}
       {messages.success ? <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">{messages.success}</div> : null}
