@@ -30,9 +30,11 @@ test("route completion and report keep declarations separate from cash transacti
   assert.match(api,/parseBanknoteTopup\(payload\.banknoteTopup\)/);
   const completion=actions.slice(actions.indexOf("export async function completeStop("));
   const access=completion.indexOf("canAccessOperatorRoute(routeAccessProfile, route.operator_id)");
-  const save=completion.indexOf('rpc("record_route_stop_banknote_topup_v1"');
+  const save=completion.indexOf("await saveRouteStopBanknoteTopup(");
   const inventory=completion.indexOf('"snacky_commit_route_stop_inventory_v1"');
   assert.ok(access>=0 && save>access && inventory>save);
+  assert.match(read("src/lib/banknote-topup-server.ts"),/db\.rpc\("record_route_stop_banknote_topup_v1"/);
+  assert.doesNotMatch(completion,/\bp_stop_id\s*:/);
   assert.match(completion,/sameBanknoteTopup\(savedBanknotes,suppliedBanknotes\)/);
   assert.match(report,/Not recorded/);assert.match(report,/declaredSameBagCents/);assert.match(report,/Raw net difference/);
   const sql=read("supabase/migrations/20261202193905_route_stop_banknote_topup_v1.sql");

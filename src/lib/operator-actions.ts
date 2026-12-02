@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { parseBanknoteTopup, readBanknoteTopup, sameBanknoteTopup, type BanknoteTopup } from "@/lib/banknote-topup";
+import { saveRouteStopBanknoteTopup } from "@/lib/banknote-topup-server";
 import { compactCompressorIndicator } from "@/lib/compressor-proof-preview";
 import { compactMachineOverview } from "@/lib/machine-overview-compression";
 import { revalidatePath } from "next/cache";
@@ -2729,13 +2730,9 @@ export async function completeStop({
 
     if(finalBanknotes && !savedBanknotes) {
       if(!profile?.team_member_id || profile.active_status !== "active" || !canExecuteRoutes(profile)) throw new Error("An active route operator must record the banknote declaration.");
-      const {data: declaration,error: declarationError} = await completionWorkflowClient.rpc("record_route_stop_banknote_topup_v1",{
-        p_route_id:rpcRouteId,p_stop_id:rpcStopId,p_machine_id:rpcMachineId,p_recorded_by:profile.team_member_id,
-        p_notes_added:finalBanknotes.amount,p_source:finalBanknotes.source,
+      await saveRouteStopBanknoteTopup(completionWorkflowClient,{
+        routeId:rpcRouteId,stopId:rpcStopId,machineId:rpcMachineId,recordedBy:profile.team_member_id,value:finalBanknotes,
       });
-      if(declarationError) throwActionError(declarationError,"Could not save the banknote declaration.");
-      const confirmedBanknotes=readBanknoteTopup(declaration);
-      if(!confirmedBanknotes || !sameBanknoteTopup(confirmedBanknotes,finalBanknotes)) throw new Error("Banknote declaration not confirmed. Retry before completing the stop.");
     }
 
     const { data: stopInventoryData, error: stopInventoryError } = await supabase.rpc(
