@@ -72,7 +72,9 @@ test("operator UI offers action links, accessible progress, and keeps quantity a
   const stop = readFileSync("src/app/operator/routes/[id]/stops/[stopId]/page.tsx","utf8");
   const card = readFileSync("src/components/operator/StopCompletionReadinessCard.tsx","utf8");
   assert.ok(stop.includes("const stopReadiness = getStopCompletionReadiness({"));
-  assert.ok(stop.includes("const canSubmitStop = stopReadiness.canComplete;"));
+  assert.match(stop, /const canSubmitStop = stopReadiness\.canComplete && Boolean\(banknoteTopup\) && !stopData\.banknoteTopupUnavailable;/);
+  assert.match(stop, /if \(!banknoteTopup \|\| stopData\.banknoteTopupUnavailable\)/);
+  assert.match(stop, /onClick=\{handleCompleteStop\} disabled=\{!canSubmitStop\}/);
   assert.ok(stop.includes("<StopCompletionReadinessCard"));
   assert.ok(stop.includes('id="refill-proof"'));
   assert.ok(stop.includes('id="cleaning-checklist"'));
