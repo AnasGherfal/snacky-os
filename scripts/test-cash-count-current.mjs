@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cashCollectionReturnHref, cashHistoryHref, cashMonthRange, currentLibyaCashMonth, shiftCashMonth } from "../src/lib/cash-current-period.ts";
+import { cashCollectionReturnHref, cashHistoryHref, cashMonthRange, currentLibyaCashMonth, shiftCashMonth, cashCountHistoryHref, resolveCashCountMonth } from "../src/lib/cash-current-period.ts";
 
 const file = (path) => readFileSync(path, "utf8");
 
@@ -72,4 +72,26 @@ test("return from photos preserves list filters and cannot redirect outside the 
   assert.match(page, /return_to: cashHistoryHref\(listContext\)/);
   assert.match(page, /Photos & details/);
   assert.match(detail, /cashCollectionReturnHref\(messages.return_to, collectedAt\)/);
+});
+
+test("Count cash itself supports previous month review, including already counted photos", () => {
+  const now = new Date("2026-12-02T15:39:00Z");
+  assert.deepEqual(resolveCashCountMonth(undefined, undefined, now), { current: "2026-12", selected: "2026-12", view: "waiting", range: { start: "2026-12-01", end: "2026-12-31" } });
+  assert.equal(resolveCashCountMonth("2026-11", undefined, now).view, "all");
+  assert.equal(resolveCashCountMonth("2026-11", "waiting", now).view, "waiting");
+  assert.equal(resolveCashCountMonth("2026-11", "counted", now).view, "counted");
+  assert.equal(resolveCashCountMonth("2026-13", "invalid", now).selected, "2026-12");
+  assert.equal(resolveCashCountMonth("2027-01", undefined, now).selected, "2026-12");
+  const href = cashCountHistoryHref({month: "2026-11", view: "all", page: "2", pageSize: "25"});
+  assert.equal(cashCollectionReturnHref(href, null), href);
+  assert.equal(cashCollectionReturnHref("/cash-collections/count?month=2026-11&view=counted&next=https://evil.example", null), "/cash-collections/count?month=2026-11&view=counted");
+  const page = file("src/app/cash-collections/count/page.tsx");
+  assert.match(page, /href\(lastMonth, "all"\)/);
+  assert.match(page, /name="month"/);
+  assert.match(page, /\.gte\("collected_at", start\)\.lt\("collected_at", end\)/);
+  assert.match(page, /if \(view === "counted"\) query = query\.not\("actual_cash_collected", "is", null\)/);
+  assert.match(page, /awaitingPhysicalCount && row\.custody_status === "in_storage"/);
+  assert.match(page, /Actual cash already counted/);
+  assert.match(page, /return_to: listHref/);
+  assert.match(page, /<Photo path=\{removalPath\}/);
 });
