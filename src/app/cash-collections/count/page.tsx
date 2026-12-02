@@ -144,7 +144,7 @@ export default async function CashCountCurrentMonthPage({ searchParams }: { sear
 
       <PageHeader title={isCurrentMonth ? tr("Count cash — this month", "عد نقدية هذا الشهر") : tr("Count cash & review history", "عد النقد ومراجعة السجل")}
         subtitle={`${label}: ${tr("Review original cash removals and their photos. Record actual cash only once, against the existing bag.", "راجع السحوبات الأصلية وصورها. سجل العد الفعلي مرة واحدة للكيس الموجود.")}`}
-        action={<div className="flex flex-wrap gap-2"><SecondaryButton href="/cash-collections/owner-reported">{tr("Finish Anas reported counts", "إكمال عدّ النقد المبلّغ عنه")}</SecondaryButton><SecondaryButton href={cashHistoryHref({ month: selected })}>{tr("Cash custody", "عهدة النقد")}</SecondaryButton></div>} />
+        action={<div className="flex flex-wrap gap-2"><Link className="btn-primary" href="/cash-collections/report">{tr("Cash closing report", "تقرير إقفال النقدية")}</Link><SecondaryButton href="/cash-collections/owner-reported">{tr("Finish Anas reported counts", "إكمال عدّ النقد المبلّغ عنه")}</SecondaryButton><SecondaryButton href={cashHistoryHref({ month: selected })}>{tr("Cash custody", "عهدة النقد")}</SecondaryButton></div>} />
       <section aria-label={tr("Cash count month and history", "شهر عد النقد والسجل")} className="surface-card space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div><h2 className="text-lg font-bold">{label}</h2><p className="text-xs text-slate-600">{tr("Removal month · Libya time", "شهر السحب · توقيت ليبيا")}</p></div>

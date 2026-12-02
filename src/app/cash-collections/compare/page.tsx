@@ -66,7 +66,7 @@ export default async function CompareCashWithXyPage({
         subtitle="One machine, two consecutive cash removal timestamps. Previous counting or VMS comparisons never change the start."
         breadcrumbs={[{label:"Cash Custody",href:"/cash-collections"},{label:"XY comparison"}]}
         action={<div className="flex flex-wrap gap-2">
-          <SecondaryButton href={"/cash-collections/"+chosenId}>Original cash removal</SecondaryButton>
+          <SecondaryButton href="/cash-collections/report">Cash closing report</SecondaryButton><SecondaryButton href={"/cash-collections/"+chosenId}>Original cash removal</SecondaryButton>
           <SecondaryButton href={"/cash-collections/interval-comparison?collection="+chosenId}>Advanced hourly sales</SecondaryButton>
         </div>} />
       {params.error ? <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900">{params.error}</div>:null}

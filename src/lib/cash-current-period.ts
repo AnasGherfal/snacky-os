@@ -52,6 +52,13 @@ export function cashHistoryHref(params: CashHistoryParams) {
 
 /** Only internal list destinations are allowed; direct links return to the removal month. */
 export function cashCollectionReturnHref(returnTo: string | undefined, collectedAt: string | null | undefined) {
+  if (typeof returnTo === "string" && (returnTo === "/cash-collections/report" || returnTo.startsWith("/cash-collections/report?"))) {
+    const query = new URLSearchParams(returnTo.slice("/cash-collections/report?".length));
+    const allowed = new URLSearchParams();
+    for (const key of ["from_date","from_time","to_date","to_time","threshold"]) { const value=query.get(key); if(value)allowed.set(key,value); }
+    const suffix=allowed.toString();
+    return "/cash-collections/report"+(suffix?"?"+suffix:"");
+  }
   if (typeof returnTo === "string" && (returnTo === "/cash-collections/count" || returnTo.startsWith("/cash-collections/count?"))) {
     const query = new URLSearchParams(returnTo.slice("/cash-collections/count?".length));
     return cashCountHistoryHref({ month: query.get("month") ?? undefined, view: query.get("view") ?? undefined,
