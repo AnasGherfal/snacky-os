@@ -1,0 +1,39 @@
+name: Isolated dependency lock repair (no deployment)
+on:
+  push:
+    branches: ['qa/cash-audit-lock-repair-20261202']
+permissions:
+  contents: read
+jobs:
+  repair-lock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Resolve patched dependencies with npm
+        run: |
+          npm view minimatch@11.0.8 version --registry=https://registry.npmjs.org
+          npm view cross-spawn@7.1.0 version --registry=https://registry.npmjs.org
+          npm pkg set 'overrides.minimatch=11.0.8' 'overrides.cross-spawn=7.1.0'
+          npm install --package-lock-only --ignore-scripts --no-audit --registry=https://registry.npmjs.org
+          mkdir -p diagnostics
+          git diff -- package.json package-lock.json > diagnostics/lock.patch
+          cat diagnostics/lock.patch
+      - name: Enforce existing security policy
+        run: |
+          npm install --global npm@11.19.1 --ignore-scripts --no-audit
+          node scripts/ci-npm-audit.mjs all diagnostics/all-dependencies-audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: repaired-dependency-lock
+          path: |
+            package.json
+            package-lock.json
+            diagnostics/
+          retention-days: 3
