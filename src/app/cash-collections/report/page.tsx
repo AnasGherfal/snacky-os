@@ -92,7 +92,8 @@ export default async function CashRemovalReportPage({searchParams}:{searchParams
         if(part.length<chunkSize)break;
       }
       const needed=new Set(collections.flatMap(c=>(c.machine_links??[]).map(l=>l.machine_id)));
-      for(let offset=0;needed.size;offset+=chunkSize){
+      const foundMachines=new Set<string>();
+      for(let offset=0;foundMachines.size<needed.size;offset+=chunkSize){
         if(offset>=maxRows)throw new Error("Earlier cash history incomplete");
         const {data,error}=await db.from("cash_collections")
           .select("id,collected_at,machine_links:cash_collection_machines(machine_id)")
@@ -101,8 +102,8 @@ export default async function CashRemovalReportPage({searchParams}:{searchParams
         if(error)throw error;
         const part=(data??[]) as unknown as ReportBoundary[];
         for(const r of part){
-          const matched=(r.machine_links??[]).filter(l=>needed.has(l.machine_id));
-          if(matched.length){boundaries.push({...r,machine_links:matched});for(const l of matched)needed.delete(l.machine_id);}
+          const matched=(r.machine_links??[]).filter(l=>needed.has(l.machine_id)&&!foundMachines.has(l.machine_id));
+          if(matched.length){boundaries.push({...r,machine_links:matched});for(const l of matched)foundMachines.add(l.machine_id);}
         }
         if(part.length<chunkSize)break;
       }
