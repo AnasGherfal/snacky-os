@@ -10,6 +10,7 @@ import type { FinalXyReviewDecision } from "@/lib/operator-xy-final-review";
 import { MachineQuantityConfirmationCard } from "@/components/operator/MachineQuantityConfirmationCard";
 import { StopCompletionReadinessCard } from "@/components/operator/StopCompletionReadinessCard";
 import { RouteStopCashCard } from "@/components/operator/RouteStopCashCard";
+import { parseBanknoteTopup, type BanknoteTopup } from "@/lib/banknote-topup";
 import { getStopCompletionReadiness } from "@/lib/operator-stop-readiness";
 import { RoutePhotoInspector } from "@/components/operator/RoutePhotoInspector";
 import { actualLaneEntryLimit } from "@/lib/morning-pickup-refresh";
@@ -262,6 +263,8 @@ interface StopData {
   }>;
   machineIssues?: MachineIssueSummary[];
   hasCompletionPhoto?: boolean;
+  banknoteTopup?: BanknoteTopup | null;
+  banknoteTopupUnavailable?: boolean;
   debug?: StopDebugDetails;
 }
 
@@ -313,6 +316,8 @@ type StopDraft = {
   cleaningDone: boolean;
   finalPhotoName: string;
   hasFinalPhotoMetadata: boolean;
+  banknoteAmount?: string;
+  banknoteSource?: string;
 };
 function newClientId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
@@ -683,6 +688,9 @@ export default function MachineStopPage() {
   // Fail closed until the authoritative cash-policy status has loaded.
   const [cashRequired, setCashRequired] = useState(true);
   const [cashReady, setCashReady] = useState(false);
+  const [banknoteAmount, setBanknoteAmount] = useState("");
+  const [banknoteSource, setBanknoteSource] = useState("");
+  const banknoteTopup = stopData?.banknoteTopup ?? (banknoteAmount.trim() === "" ? null : parseBanknoteTopup({ amount: Number(banknoteAmount), source: Number(banknoteAmount) === 0 ? "none" : banknoteSource }));
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState<StopLoadError | null>(null);
   const [notes, setNotes] = useState("");
@@ -790,7 +798,11 @@ export default function MachineStopPage() {
     cleaningDone,
     finalPhotoName,
     hasFinalPhotoMetadata: Boolean(finalPhotoName),
+    banknoteAmount,
+    banknoteSource,
   }), [
+    banknoteAmount,
+    banknoteSource,
     cleaningDone,
     extraProducts,
     filledQtys,
@@ -827,6 +839,8 @@ export default function MachineStopPage() {
       setExtraProducts((draft.extraProducts ?? []).map((line) => ({ ...line, id: line.id || newClientId(), reason: line.reason || "extra_stock_left_at_machine" })));
       setMissingReports((draft.missingReports ?? []).map((line) => ({ ...line, id: line.id || newClientId() })));
       setNotes(draft.notes ?? "");
+      setBanknoteAmount(draft.banknoteAmount ?? "");
+      setBanknoteSource(draft.banknoteSource ?? "");
       setIssueType(draft.issueType ?? "");
       setIssuePriority(draft.issuePriority ?? "normal");
       setIssueDescription(draft.issueDescription ?? "");
@@ -1307,6 +1321,8 @@ export default function MachineStopPage() {
 
         const stopPayload = data as unknown as StopData;
         setStopData(stopPayload);
+        setBanknoteAmount(stopPayload.banknoteTopup ? String(stopPayload.banknoteTopup.amount) : "");
+        setBanknoteSource(stopPayload.banknoteTopup?.source ?? "");
         setPhotoReviewState({blocking:Boolean(stopPayload.hasCompletionPhoto),working:Boolean(stopPayload.hasCompletionPhoto)});
         setFullProductCatalog(stopPayload.productCatalogDeferred === false ? stopPayload.productOptions : null);
         if (stopPayload.stopStatus === ROUTE_STOP_PICKED_STATUS) {
@@ -1358,6 +1374,8 @@ export default function MachineStopPage() {
           cleaningDone: false,
           finalPhotoName: initialFinalPhotoName,
           hasFinalPhotoMetadata: Boolean(initialFinalPhotoName),
+          banknoteAmount: stopPayload.banknoteTopup ? String(stopPayload.banknoteTopup.amount) : "",
+          banknoteSource: stopPayload.banknoteTopup?.source ?? "",
         });
       } catch (err) {
         setLoadError({
@@ -1645,6 +1663,11 @@ export default function MachineStopPage() {
       document.getElementById("cash-collection")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
+    if (!banknoteTopup || stopData.banknoteTopupUnavailable) {
+      setError(tr("Record how many 1 LYD notes you added for change, including zero.", "سجّل كم ورقة من فئة دينار زدت للفكة، حتى لو صفر."));
+      document.getElementById("banknote-topup")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     if(photoReviewState.blocking){
       setError(tr("Finish the photo analysis or record the remaining review for management.","أكمل فحص الصورة أو سجّل المتبقي لمراجعة الإدارة."));
       document.getElementById("machine-photo-inspector")?.scrollIntoView({behavior:"smooth",block:"center"});
@@ -1770,6 +1793,7 @@ export default function MachineStopPage() {
         // collection flags in the refill/inventory completion payload.
         cashCollected: false,
         cashBagId: "",
+        banknoteTopup,
         notes,
         completionPhotoUrl: uploadedProof?.photoUrl,
         completionPhotoPath: uploadedProof?.photoPath,
@@ -1895,6 +1919,7 @@ export default function MachineStopPage() {
             <Metric label={t("Filled now")} value={stopExecutionSummary.filledUnits} />
             <Metric label={tr("Machine storage units", "وحدات مخزن الجهاز")} value={stopExecutionSummary.extraUnits} />
             <Metric label={t("Proof photo")} value={stopExecutionSummary.proofReady ? t("Ready") : t("Needed")} tone={stopExecutionSummary.proofReady ? "neutral" : "warn"} />
+            <Metric label={tr("1 LYD notes added", "أوراق الدينار المضافة")} value={stopData.banknoteTopup ? `${stopData.banknoteTopup.amount} LYD` : tr("Not recorded", "غير مسجل")} />
           </section>
         ) : null}
         <SecondaryButton href={routeHref}>{tr("View route outcome", "عرض نتيجة الجولة")}</SecondaryButton>
@@ -1922,7 +1947,7 @@ export default function MachineStopPage() {
     finalMachineReviewRequired: true,
     finalMachineReviewReady: Boolean(finalReviewDecision && (finalReviewDecision.kind==="exception" || !unsavedSelectionEdits)),
   });
-  const canSubmitStop = stopReadiness.canComplete;
+  const canSubmitStop = stopReadiness.canComplete && Boolean(banknoteTopup) && !stopData.banknoteTopupUnavailable;
 
   return (
     <>
@@ -3025,6 +3050,17 @@ export default function MachineStopPage() {
             setCashReady(ready);
           }}
         />
+
+        <section id="banknote-topup" dir={locale === "ar" ? "rtl" : "ltr"} className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 md:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-bold">{tr("1 LYD notes added for change", "أوراق الدينار للفكة")}</h2><span className="text-xs font-semibold text-slate-600">{stopData.banknoteTopup ? tr("Saved", "محفوظ") : tr("Required", "مطلوب")}</span></div>
+          <p className="mt-1 text-sm text-slate-600">{tr("How many one-dinar notes did you actually add to the recycler during this visit? Choose 0 if none. Maximum 30. No photo needed.", "كم ورقة من فئة دينار زدت للفكة في الزيارة هذي؟ اختار صفر لو ما زدت شي. الحد 30. بدون صورة.")}</p>
+          {stopData.banknoteTopupUnavailable ? <p role="alert" className="mt-3 text-sm text-rose-700">{tr("Could not verify the saved declaration. Refresh and retry.", "تعذر التحقق من سجل الفكة. حدّث الصفحة وحاول مجدداً.")}</p> : stopData.banknoteTopup ? <p className="mt-3 rounded-xl bg-emerald-50 p-3 font-semibold">{stopData.banknoteTopup.amount} LYD · {stopData.banknoteTopup.source === "collected_cash" ? tr("From collected cash", "من الكاش المسحوب") : stopData.banknoteTopup.source === "other_funds" ? tr("Other funds", "من مصدر آخر") : tr("None added", "لم تتم إضافة فكة")}</p> : <>
+            <div className="mt-3 flex flex-wrap gap-2">{[0,5,10,20,30].map(n => <button key={n} type="button" aria-pressed={banknoteAmount === String(n)} className={banknoteAmount === String(n) ? "btn-primary min-h-11" : "btn-secondary min-h-11"} onClick={() => { setBanknoteAmount(String(n)); if(n===0)setBanknoteSource(""); }}>{n}</button>)}</div>
+            <label className="mt-3 block text-sm font-semibold">{tr("Or enter exact number", "أو اكتب العدد بالضبط")}<input type="number" inputMode="numeric" min="0" max="30" step="1" value={banknoteAmount} onChange={e=>{setBanknoteAmount(e.target.value);if(e.target.value==="0")setBanknoteSource("");}} className="field-input mt-1 w-full" placeholder="0–30" /></label>
+            {Number(banknoteAmount)>0 ? <fieldset className="mt-3 space-y-2"><legend className="text-sm font-semibold">{tr("Where did these notes come from?", "من وين خديت أوراق الفكة؟")}</legend><label className="flex min-h-11 items-center gap-2 rounded-lg border p-2 text-sm"><input type="radio" name="banknoteSource" checked={banknoteSource==="collected_cash"} onChange={()=>setBanknoteSource("collected_cash")}/>{tr("From cash removed from this machine", "من الكاش اللي سحبته من نفس الماكينة")}</label><label className="flex min-h-11 items-center gap-2 rounded-lg border p-2 text-sm"><input type="radio" name="banknoteSource" checked={banknoteSource==="other_funds"} onChange={()=>setBanknoteSource("other_funds")}/>{tr("Other funds (not from this cash bag)", "من مصدر آخر (مش من الكيس هذا)")}</label></fieldset> : null}
+          </>}
+          <p className="mt-3 text-xs text-slate-500">{tr("Saved with Complete Stop; this does not create another cash removal.", "يتحفظ مع إنهاء الموقع، وما ينشئش سحب نقدية ثاني.")}</p>
+        </section>
 
         <CashAndIssueSections
           machineId={stopData.machineId}

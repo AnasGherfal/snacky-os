@@ -4,6 +4,7 @@ import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
 import { canAccessOperatorRoute, getEffectivePermissions } from "@/lib/authz";
 import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { completeStop } from "@/lib/operator-actions";
+import { parseBanknoteTopup, readBanknoteTopup } from "@/lib/banknote-topup";
 import { ROUTE_STOP_PENDING_STATUS } from "@/lib/route-workflow";
 import { formatMachineDisplayName } from "@/lib/machine-site-display";
 import { normalizeRouteManualSale, type RouteManualSaleRow } from "@/lib/manual-route-sales";
@@ -772,6 +773,10 @@ export async function GET(
       }
     }
     const refillHistoryRow = refillHistoryError ? null : refillHistory;
+    const banknoteAdmin = getSupabaseAdminClient();
+    const banknoteResult = banknoteAdmin ? await banknoteAdmin.from("route_stop_banknote_topups").select("notes_added,source").eq("route_stop_id",stopId).eq("route_id",routeId).eq("machine_id",stop.machine_id).maybeSingle() : null;
+    const banknoteTopup = banknoteResult?.error ? null : readBanknoteTopup(banknoteResult?.data);
+    const banknoteTopupUnavailable = !banknoteResult || Boolean(banknoteResult.error) || Boolean(banknoteResult.data && !banknoteTopup);
     if (refillHistoryError) logOptionalStopDataIssue({ step: "load_refill_history", query: "machine_refill_history", routeId, stopId, profile, route, stop, error: refillHistoryError });
     if (latestStockResult.error && !isMissingTable(latestStockResult.error, "latest_vms_stock_by_slot")) {
       console.warn("[operator:stop-data] Could not load latest VMS stock products for picker priority", { routeId, stopId, error: latestStockResult.error });
@@ -1099,6 +1104,8 @@ export async function GET(
       machineIssues,
       queuedXyChanges: queuedXyError ? [] : queuedXyChanges ?? [],
       hasCompletionPhoto: Boolean(refillHistoryRow?.machine_photo_url || refillHistoryRow?.machine_photo_path),
+      banknoteTopup,
+      banknoteTopupUnavailable,
       debug: buildDebugDetails({ profile, routeId, stopId, route, stop }),
     });
   } catch (error) {
@@ -1202,6 +1209,8 @@ export async function POST(
       );
     }
 
+    const suppliedBanknoteTopup = payload.banknoteTopup === undefined ? undefined : parseBanknoteTopup(payload.banknoteTopup);
+    if (suppliedBanknoteTopup === null) return NextResponse.json({success:false,code:"INVALID_BANKNOTE_TOPUP",error:"Enter 0–30 one-dinar notes and confirm the source for a positive amount."},{status:400,headers:jsonHeaders()});
     const machineId = String(payload.machineId ?? "").trim();
     if (!isUuid(machineId)) {
       statusCode = 400;
@@ -1411,6 +1420,7 @@ export async function POST(
       // ledger; never propagate client cash flags into inventory completion.
       cashCollected: false,
       cashBagId: "",
+      banknoteTopup: suppliedBanknoteTopup,
       notes: String(payload.notes ?? ""),
       completionPhotoUrl: payload.completionPhotoUrl ? String(payload.completionPhotoUrl) : null,
       completionPhotoPath: payload.completionPhotoPath ? String(payload.completionPhotoPath) : null,

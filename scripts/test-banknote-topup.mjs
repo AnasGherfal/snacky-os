@@ -1,0 +1,45 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { parseBanknoteTopup, readBanknoteTopup, sameBanknoteTopup, declaredSameBagCents } from "../src/lib/banknote-topup.ts";
+test("only explicit whole 1-LYD notes from zero to thirty, with a valid source",()=>{
+  assert.deepEqual(parseBanknoteTopup({amount:0,source:"none"}),{amount:0,source:"none"});
+  assert.deepEqual(parseBanknoteTopup({amount:30,source:"collected_cash"}),{amount:30,source:"collected_cash"});
+  assert.deepEqual(parseBanknoteTopup({amount:17,source:"other_funds"}),{amount:17,source:"other_funds"});
+  for(const v of [null,undefined,{}, {amount:"10",source:"collected_cash"},{amount:31,source:"collected_cash"},{amount:-1,source:"other_funds"},{amount:1.5,source:"other_funds"},{amount:0,source:"collected_cash"},{amount:10,source:"none"},{amount:10,source:"unknown"}])assert.equal(parseBanknoteTopup(v),null);
+  assert.equal(readBanknoteTopup(null),null);
+  assert.deepEqual(readBanknoteTopup({notes_added:0,source:"none"}),{amount:0,source:"none"});
+  assert.equal(sameBanknoteTopup({amount:10,source:"collected_cash"},{amount:10,source:"other_funds"}),false);
+});
+test("only a recorded same-bag allocation can contribute to a provisional adjustment",()=>{
+  assert.equal(declaredSameBagCents({amount:20,source:"collected_cash"},"bag-a","bag-a"),2000);
+  assert.equal(declaredSameBagCents({amount:20,source:"collected_cash"},"bag-b","bag-a"),0);
+  assert.equal(declaredSameBagCents({amount:20,source:"collected_cash"},null,"bag-a"),0);
+  assert.equal(declaredSameBagCents({amount:20,source:"other_funds"},"bag-a","bag-a"),0);
+  assert.equal(declaredSameBagCents(null,null,"bag-a"),0);
+});
+test("route completion and report keep declarations separate from cash transactions",()=>{
+  const read=p=>readFileSync(p,"utf8");
+  const page=read("src/app/operator/routes/[id]/stops/[stopId]/page.tsx");
+  const api=read("src/app/api/operator/routes/[id]/stops/[stopId]/route.ts");
+  const actions=read("src/lib/operator-actions.ts");
+  const report=read("src/app/cash-collections/report/page.tsx");
+  assert.match(page,/stopReadiness\.canComplete && Boolean\(banknoteTopup\)/);
+  assert.match(page,/banknoteTopup,\s*notes,/);
+  assert.match(page,/No photo needed/);
+  assert.match(api,/parseBanknoteTopup\(payload\.banknoteTopup\)/);
+  const completion=actions.slice(actions.indexOf("export async function completeStop("));
+  const access=completion.indexOf("canAccessOperatorRoute(routeAccessProfile, route.operator_id)");
+  const save=completion.indexOf('rpc("record_route_stop_banknote_topup_v1"');
+  const inventory=completion.indexOf('"snacky_commit_route_stop_inventory_v1"');
+  assert.ok(access>=0 && save>access && inventory>save);
+  assert.match(completion,/sameBanknoteTopup\(savedBanknotes,suppliedBanknotes\)/);
+  assert.match(report,/Not recorded/);assert.match(report,/declaredSameBagCents/);assert.match(report,/Raw net difference/);
+  const sql=read("supabase/migrations/20261202193905_route_stop_banknote_topup_v1.sql");
+  assert.match(sql,/notes_added between 0 and 30/);
+  assert.match(sql,/enable row level security/);
+  assert.match(sql,/revoke all on public\.route_stop_banknote_topups from public, anon, authenticated/);
+  assert.match(sql,/where cr\.route_stop_id=p_stop_id/);
+  assert.match(sql,/return to_jsonb\(v\)/);
+  assert.doesNotMatch(sql,/insert into public\.financial_transactions|update public\.cash_collections/);
+});
