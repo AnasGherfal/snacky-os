@@ -205,3 +205,16 @@ test('operator sees one Cash workflow instead of duplicate cash menus', () => {
   assert.match(actions, /\/cash-handling\?id=\$\{collectionIds\[0\]\}/);
   assert.match(actions, /redirect\(target\)/);
 });
+
+test('numbered bag seal review uses a scoped server read without granting operators Finance access', () => {
+  const api = read('src/app/api/cash-handling/route.ts');
+  const post = api.slice(api.indexOf('export async function POST'));
+  const scoped = post.indexOf("ctx.db.rpc('snacky_cash_handover_workspace_v1'");
+  const authorized = post.indexOf('if (!recorded || !recorded.actions.includes(command.action)) return denied()');
+  const readSeal = post.indexOf("storageEvidence.from('cash_collections')");
+  assert.ok(scoped >= 0 && authorized > scoped && readSeal > authorized);
+  assert.match(post, /\.select\('storage_seal_condition,storage_notes'\)\s*\.eq\('id',recorded\.id\)/);
+  assert.doesNotMatch(post, /ctx\.db\.from\('cash_collections'\)/);
+  assert.match(post, /legacyUnnumberedDropoff/);
+  assert.match(post, /ctx\.db\.rpc\('snacky_cash_handover_command_v1'/);
+});
