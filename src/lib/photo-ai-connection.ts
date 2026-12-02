@@ -61,8 +61,11 @@ export function publicPhotoAiConnection(connection: PhotoAiConnection | null) {
   };
 }
 
-export function photoAiFailure(status: number, provider: PhotoAiConnection["provider"]) {
+export function photoAiFailure(status: number, provider: PhotoAiConnection["provider"], response?:unknown) {
   const gateway = provider === "vercel_gateway";
+  const payload=response&&typeof response==="object"?response as {error?:{code?:unknown;type?:unknown};code?:unknown;type?:unknown}:null;
+  const providerCodes=[payload?.error?.code,payload?.error?.type,payload?.code,payload?.type];
+  if(gateway&&status===403&&providerCodes.includes("customer_verification_required"))return {code:"PHOTO_AI_ACCOUNT_VERIFICATION_REQUIRED",error:"AI Gateway account verification is required. Check the owning Vercel team and its payment verification. No photo was analyzed or billing changed."};
   if (status === 402) return {
     code: "PHOTO_AI_CREDITS_REQUIRED",
     error: gateway
@@ -72,7 +75,7 @@ export function photoAiFailure(status: number, provider: PhotoAiConnection["prov
   if (status === 401 || status === 403) return {
     code: "PHOTO_AI_ACCESS_REQUIRED",
     error: gateway
-      ? "Vercel did not authorize AI Gateway access. The project's OIDC identity or team AI Gateway access needs attention; no photo was analyzed."
+      ? "AI Gateway did not authorize the server credential. On Railway, check the private AI_GATEWAY_API_KEY and the owning team access or account verification. No photo was analyzed."
       : "OpenAI did not authorize this API key. Check the server-side key and its project permissions.",
   };
   if (status === 429) return {

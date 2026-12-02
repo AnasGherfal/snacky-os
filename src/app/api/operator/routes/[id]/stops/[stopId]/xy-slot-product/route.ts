@@ -115,7 +115,7 @@ export async function POST(
       const inspection=state.inspection;
       const candidate=inspection?.results.find(row=>row.slotCode===inspectorSlotCode(slotCode));
       const age=Date.now()-Date.parse(inspection?.analyzedAt??"");
-      if(!inspection||inspection.inspectionId!==photoInspectionId||!Number.isFinite(age)||age<0||age>60*60*1000||state.deferred||state.corrections[inspectorSlotCode(slotCode)??""]||!isPhotoCorrectionCandidate(candidate)||candidate.detectedProductId!==productId)return NextResponse.json({success:false,error:"This suggestion is stale, ambiguous, already submitted or no longer matches the saved photo. Use manual review."},{status:409});
+      if(!inspection||inspection.inspectionId!==photoInspectionId||!Number.isFinite(age)||age<0||age>60*60*1000||state.deferred||state.corrections[inspectorSlotCode(slotCode)??""]||!isPhotoCorrectionCandidate(candidate)||candidate.referenceChecked!==true||candidate.detectedProductId!==productId)return NextResponse.json({success:false,error:"This suggestion is stale, ambiguous, already submitted or no longer matches the saved photo. Use manual review."},{status:409});
       photoRow=candidate;
     }catch{return NextResponse.json({success:false,error:"Could not verify saved photo approval evidence."},{status:503});}
   }

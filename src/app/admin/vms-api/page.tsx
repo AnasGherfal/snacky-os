@@ -1,9 +1,9 @@
 import { redirect } from "next/navigation";
 import { PaginationControls } from "@/components/PaginationControls";
 import { XyAdminLiveProbe } from "@/components/XyAdminLiveProbe";
-import { DataTable, EmptyState, ErrorState, PageHeader, StatusBadge } from "@/components/ui";
+import { DataTable, EmptyState, ErrorState, PageHeader, StatusBadge, SecondaryButton } from "@/components/ui";
 import { getCurrentProfile } from "@/lib/auth";
-import { isOwnerAdminRole } from "@/lib/authz";
+import { isOwnerAdminRole, hasRole } from "@/lib/authz";
 import { cleanSearchParams, getPagination, SearchParamsRecord } from "@/lib/pagination";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { getXyVmsConfig } from "@/lib/xy-vms-api";
@@ -334,6 +334,7 @@ export default async function AdminVmsApiPage({ searchParams }: { searchParams: 
       <PageHeader
         title="XY VMS API"
         subtitle="Server-side Xingyuan sync for machines, VMS products, aisle goods stock, and machine status."
+        action={hasRole(profile,"owner")?<SecondaryButton href="/admin/photo-inspection">Test AI product recognition / اختبار التعرف بالصور</SecondaryButton>:undefined}
       />
 
       <div className="mb-6 grid gap-4 md:grid-cols-2 xl:grid-cols-6">

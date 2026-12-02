@@ -18,8 +18,12 @@ test("missing, duplicate, uncertain or invented selection never marked a match",
 });
 test("unmapped vendor product is review only",()=>{assert.equal(compareInspectorObservations([found("021","w")],[{...slots[0],vmsProductId:"unknown"}],catalog,"good").results[0].status,"needs_review");});
 test("pilot is owner only, real XY read, strict schema and has no machine or inventory writes",()=>{
- const api=fs.readFileSync("src/app/api/admin/xy-photo-selection-inspector/route.ts","utf8");
+ const api=fs.readFileSync("src/lib/owner-photo-inspection.ts","utf8");
+ const legacy=fs.readFileSync("src/app/api/admin/xy-photo-selection-inspector/route.ts","utf8");
+ const ownerPage=fs.readFileSync("src/app/admin/photo-inspection/page.tsx","utf8");
+ assert.match(legacy,/SNACKY_ENABLE_QA_LAB/);assert.match(ownerPage,/hasRole\(profile,"owner"\)/);
  assert.match(api,/hasRole\(profile,"owner"\)/);assert.match(api,/strictSameOrigin/);assert.match(api,/readXyMachineLayout/);assert.match(api,/store:false/);assert.match(api,/strict:true/);
  assert.doesNotMatch(api,/setXySlotProduct\(|\.update\(|\.insert\(|\.upsert\(|\.delete\(/);
  assert.match(api,/Never infer codes by counting visible columns/);
+ assert.match(api,/references\.sheets\.map/);assert.match(api,/prepareFinalXyReadback/);
 });
