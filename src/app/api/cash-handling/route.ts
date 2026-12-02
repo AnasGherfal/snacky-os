@@ -89,10 +89,17 @@ export async function POST(request: Request) {
       });
       if (current.error || !current.data) return rpcFailure(current.error ?? {}, true);
       const recorded = (current.data as CashWorkspace).rows.find(row => row.id === command.collection_id);
-      if (!recorded) return denied();
-      const collection = await ctx.db.from('cash_collections')
-        .select('id,storage_seal_condition,storage_notes')
-        .eq('id',command.collection_id).maybeSingle();
+      if (!recorded || !recorded.actions.includes(command.action)) return denied();
+      // The actor-scoped workspace has verified this exact box and action.
+      // Operators cannot read the Finance cash table. Read only its two
+      // legacy seal fields on the server after that authorization, never
+      // expose those fields or any amounts to the caller. The command RPC
+      // still checks custody, permissions, revision and idempotency.
+      const storageEvidence = getSupabaseAdminClient();
+      if (!storageEvidence) return rpcFailure({}, true);
+      const collection = await storageEvidence.from('cash_collections')
+        .select('storage_seal_condition,storage_notes')
+        .eq('id',recorded.id).maybeSingle();
       if (collection.error || !collection.data) return rpcFailure(collection.error ?? {}, true);
       const legacyUnnumberedDropoff = collection.data.storage_seal_condition === 'mismatch'
         && String(collection.data.storage_notes ?? '').includes('UNNUMBERED CASH BAG');
