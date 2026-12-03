@@ -349,7 +349,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
     supabase.from("route_pay_breakdowns").select("id, total_pay_lyd, payroll_period_id, recalculated_at").eq("route_id", id).maybeSingle(),
     supportClient
       .from("route_inventory_reconciliations")
-      .select("id, action, status, returned_units, discrepancy_units, reason, finalized_at")
+      .select("id, action, status, returned_units, discrepancy_units, reason, finalized_at, details")
       .eq("route_id", id)
       .maybeSingle(),
     supabase.rpc("snacky_route_bag_snapshot", { p_route_id: id }),
@@ -434,6 +434,8 @@ export default async function RouteDetailPage({ params, searchParams }: { params
   const productsPendingAtStorage = routeStops.length > 0 && !routeProductsPrepared && isAvailableRouteStatus(routeRow.status);
   const hasPickMovements = Boolean(movements?.some((movement: any) => movement.reason === "storage_to_operator_bag"));
   const terminalInventoryReconciliation = terminalReconciliationResult.error ? null : terminalReconciliationResult.data;
+  const historicalReturnReview = terminalInventoryReconciliation?.details?.historical_return_review;
+  const historicalReturnsDisputed = historicalReturnReview?.status === "disputed";
   const operatorClosingNote = String(terminalInventoryReconciliation?.reason ?? "").trim();
   const showOperatorClosingNote = operatorClosingNote.length > 1 && /[\p{L}\p{N}]/u.test(operatorClosingNote);
   const canonicalRouteBagSnapshot = !canonicalRouteBagSnapshotResult.error
@@ -445,7 +447,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
   const canonicalRouteBagBalances = Array.isArray(canonicalRouteBagSnapshot?.balances) ? canonicalRouteBagSnapshot.balances : [];
   const hasAuthoritativeZeroRouteBag = canonicalRouteBagBalances.length > 0
     && canonicalRouteBagBalances.every((balance) => Number(balance.signed_quantity ?? 0) === 0);
-  const leftoversReconciled = Boolean(terminalInventoryReconciliation) || hasAuthoritativeZeroRouteBag;
+  const leftoversReconciled = !historicalReturnsDisputed && (Boolean(terminalInventoryReconciliation) || hasAuthoritativeZeroRouteBag);
   const hasPendingStopInventoryCommit = Boolean(pendingStopInventoryCommitResult.error)
     || Number(pendingStopInventoryCommitResult.count ?? 0) > 0;
   const pendingStopInventoryCommits = pendingStopInventoryCommitResult.error
@@ -653,7 +655,9 @@ export default async function RouteDetailPage({ params, searchParams }: { params
     && routeStops.length > 0
     && completedStopCount === routeStops.length
     && !hasPendingStopInventoryCommit;
-  const leftoverReturnDetail = terminalInventoryReconciliation
+  const leftoverReturnDetail = historicalReturnsDisputed
+    ? tr(locale, "Recorded returns disputed — review required", "المرتجعات المسجلة محل مراجعة")
+    : terminalInventoryReconciliation
     ? tr(locale, "Terminal inventory count finalized", "تم اعتماد العدّ النهائي للمخزون")
     : hasAuthoritativeZeroRouteBag
       ? tr(locale, "Canonical operator bag balance is zero", "الرصيد المعتمد لحقيبة المشغل يساوي صفرًا")
@@ -756,6 +760,15 @@ export default async function RouteDetailPage({ params, searchParams }: { params
               {tr(locale, "Recover this stop", "استعادة هذا الموقع")}
             </Link>
           </div>
+        ) : null}
+        {historicalReturnsDisputed ? (
+          <section role="alert" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
+            <h2 className="font-semibold">{tr(locale, "Historical returns are disputed", "المرتجعات التاريخية محل مراجعة")}</h2>
+            <p className="mt-2 text-sm">{tr(locale,
+              "Management confirmed this machine was refilled, but the route recorded zero fills and credited products back to storage. The original return quantities below are historical reports, not verified physical returns. Do not deduct the same units again after a warehouse stocktake.",
+              "أكدت الإدارة أن الجهاز تمت تعبئته، لكن الجولة سجلت صفراً للتعبئة وأعادت الأصناف للمخزن في النظام. كميات المرتجع أدناه سجلات تاريخية وليست مرتجعات فعلية مؤكدة. لا تخصم نفس الأصناف مرة أخرى بعد جرد المخزن.")}</p>
+            <p className="mt-2 text-sm font-medium">{tr(locale, "Reported returns under review", "المرتجعات المسجلة قيد المراجعة")}: {Number(historicalReturnReview?.reported_returned_units ?? terminalInventoryReconciliation?.returned_units ?? 0)}</p>
+          </section>
         ) : null}
         {showOperatorClosingNote ? (
           <section className="rounded-2xl border border-sky-200 bg-sky-50 p-4">
@@ -954,7 +967,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
           {!routeStock?.length ? (
             <EmptyState title={tr(locale, "No route stock", "لا يوجد مخزون للجولة")} body={tr(locale, "No storage stock has been planned for this route yet.", "لم يتم تخطيط أي مخزون من المخزن لهذه الجولة بعد.")} />
           ) : (
-            <DataTable headers={[tr(locale, "Product", "المنتج"), tr(locale, "Planned", "المخطط"), tr(locale, "Picked", "المسحوب"), tr(locale, "Returned", "المرتجع")]}>
+            <DataTable headers={[tr(locale, "Product", "المنتج"), tr(locale, "Planned", "المخطط"), tr(locale, "Picked", "المسحوب"), historicalReturnsDisputed ? tr(locale, "Reported return (disputed)", "المرتجع المسجل (محل مراجعة)") : tr(locale, "Returned", "المرتجع")]}>
               {routeStock.map((item: any) => (
                 <tr key={item.id}>
                   <td>{item.product?.name ?? productById.get(item.product_id)?.name ?? tr(locale, "Unknown product", "منتج غير معروف")}</td>
