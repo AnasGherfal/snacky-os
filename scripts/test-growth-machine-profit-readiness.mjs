@@ -67,7 +67,9 @@ test("site comparison ranks verified after-rent contributions and shows rent evi
  assert.ok(page.includes('const sitePerformanceRows = [...machineProfitRows].sort('));
  assert.ok(page.includes('if (a.profitAfterRent === null)'));
  assert.ok(page.includes('return b.profitAfterRent - a.profitAfterRent'));
- assert.ok(page.includes('{sitePerformanceRows.map((machine) => ('));
+ assert.ok(page.includes('{sitePerformanceRows.map((machine) => {'));
+ assert.ok(page.includes('const contribution=recordedMachineContribution(machine)'));
+ assert.ok(page.includes('Contribution after rent and recorded direct costs'));
  assert.ok(page.includes('machine.site ??'));
  assert.ok(page.includes('machine.recordedRent === null'));
  assert.ok(page.includes('Recorded rent'));

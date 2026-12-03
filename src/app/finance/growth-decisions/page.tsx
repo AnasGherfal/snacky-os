@@ -32,7 +32,7 @@ import {
 } from "@/lib/finance-ledger";
 import { buildGrowthDecision } from "@/lib/growth-decision";
 import { calculateLiquidityPosition, isCurrentLiquidityAttestation } from "@/lib/liquidity-position";
-import { summarizeDirectMachineExpenses } from "@/lib/machine-direct-operating-costs";
+import { summarizeDirectMachineExpenses, hasCompleteMachineProfitEvidence, recordedMachineContribution } from "@/lib/machine-direct-operating-costs";
 import {
   calculateInvestorMonth,
   manualRouteSalesAsProfitRows,
@@ -176,7 +176,9 @@ function conservativeVmsProfit(row: VmsProfitBreakdownRow | null | undefined) {
   const revenue = numeric(row?.revenue_amount);
   const reportedGrossProfit = numeric(row?.gross_profit_amount);
   const missingCostRevenue = numeric(row?.missing_cost_revenue_amount);
-  const grossProfit = money(Math.max(0, reportedGrossProfit - missingCostRevenue));
+  // Missing-cost revenue contributes zero estimated profit, but known losses
+  // must remain negative rather than being silently floored at zero.
+  const grossProfit = money(reportedGrossProfit - missingCostRevenue);
   return {
     revenue,
     cogs: money(Math.max(0, revenue - grossProfit)),
@@ -579,12 +581,22 @@ export default async function GrowthDecisionsPage({
     const date = String(sale.sale_time ?? "").slice(0, 10);
     return date >= latestStart && date <= latestEnd;
   });
-  const vmsMachineByName = new Map(
-    vmsProfitResult.machineData.map((row) => [
-      normalizeMachineName(row.bucket_key ?? row.bucket_label),
-      row,
-    ]),
-  );
+  // Refuse ambiguous normalized names instead of silently using the last
+  // row or attributing one VMS bucket to multiple machines.
+  const machineNameCounts = new Map<string,number>();
+  for (const machine of machines) {
+    const key=normalizeMachineName(machine.name);
+    machineNameCounts.set(key,(machineNameCounts.get(key)??0)+1);
+  }
+  const vmsMachineByName = new Map<string,VmsProfitBreakdownRow>();
+  const ambiguousVmsNames = new Set<string>();
+  for (const row of vmsProfitResult.machineData) {
+    const key=normalizeMachineName(row.bucket_key ?? row.bucket_label);
+    if (!key || key==="unknown machine") continue;
+    if (vmsMachineByName.has(key)) ambiguousVmsNames.add(key);
+    vmsMachineByName.set(key,row);
+  }
+  for (const key of ambiguousVmsNames) vmsMachineByName.delete(key);
   const vmsCoverageComplete =
     monthsWithRevenue.length > 0 &&
     decisionCostCoverageAccepted &&
@@ -593,12 +605,17 @@ export default async function GrowthDecisionsPage({
     (machine) => String(machine.status ?? "active") === "active",
   );
   const machineProfitRows = activeMachines.map((machine) => {
-    const vmsRow = vmsMachineByName.get(normalizeMachineName(machine.name));
+    const machineName=normalizeMachineName(machine.name);
+    const vmsRow = machineNameCounts.get(machineName)===1 ? vmsMachineByName.get(machineName) : undefined;
     const vmsGrossProfit = vmsRow
       ? conservativeVmsProfit(vmsRow).grossProfit
       : 0;
-    const manualGrossProfit = latestManualSales
-      .filter((sale) => sale.machine_id === machine.id)
+    const machineManualSales=latestManualSales.filter((sale) => sale.machine_id === machine.id);
+    const manualMachineCostsReady=machineManualSales.every(sale=>{
+      const row=manualProfitBySaleId.get(String(sale.id));
+      return Boolean(row && !row.cost_missing);
+    });
+    const manualGrossProfit = machineManualSales
       .reduce((sum, sale) => {
         const profitRow = manualProfitBySaleId.get(String(sale.id));
         return (
@@ -612,8 +629,9 @@ export default async function GrowthDecisionsPage({
     const rentValue = machine.rent_amount === null || machine.rent_amount === undefined
       ? null : Number(machine.rent_amount);
     const rentVerified = rentValue !== null && Number.isFinite(rentValue) && rentValue >= 0;
+    const machineCostsReady=hasCompleteMachineProfitEvidence(vmsRow);
     const sourceReady = hasVmsMachineMatch && rentVerified
-      && vmsCoverageComplete && manualCoverageComplete;
+      && vmsCoverageComplete && manualCoverageComplete && machineCostsReady && manualMachineCostsReady;
     return {
       id: machine.id,
       name: machine.name ?? machine.id,
@@ -623,12 +641,12 @@ export default async function GrowthDecisionsPage({
       hasVmsMachineMatch,
       rentVerified,
       reviewReason: !hasVmsMachineMatch
-        ? (ar ? "ربط مبيعات الجهاز غير مؤكد" : "No verified machine sales match")
+        ? (ar ? "ربط مبيعات الجهاز غير مؤكد أو الاسم مكرر" : "No verified machine sales match (missing or ambiguous name)")
         : !rentVerified
           ? (ar ? "الإيجار الشهري غير موثق" : "Monthly rent not verified")
-          : !vmsCoverageComplete
-            ? (ar ? "تغطية مبيعات أو تكاليف VMS غير مكتملة" : "VMS sales or cost coverage incomplete")
-            : !manualCoverageComplete
+          : !vmsCoverageComplete || !machineCostsReady
+            ? (ar ? "تغطية مبيعات أو تكاليف VMS غير مكتملة لهذا الجهاز" : "VMS sales or cost coverage incomplete for this machine")
+            : !manualCoverageComplete || !manualMachineCostsReady
               ? (ar ? "بيانات المبيعات اليدوية غير مكتملة" : "Manual sales data incomplete")
               : null,
       profitAfterRent: sourceReady
@@ -950,14 +968,18 @@ export default async function GrowthDecisionsPage({
             <div>
               <h2 className="text-lg font-semibold">{ar ? "مقارنة ربحية الأجهزة" : "Machine profitability comparison"}</h2>
               <p className="mt-1 text-sm text-slate-600">{ar
-                ? "ربح إجمالي المبيعات ناقص الإيجار المسجل فقط. لا يشمل مصاريف النقل أو الخدمة أو المصاريف غير الموزعة، ولا يُعتبر صافي ربح نهائياً."
-                : "Sales gross profit less recorded rent only. Excludes unallocated route, service and overhead costs; this is not final net profit."}</p>
+                ? "الربح الإجمالي ناقص الإيجار المسجل، وتُخصم مصاريف الخدمة المباشرة المسجلة في رقم المساهمة الإضافي. لا يشمل مصاريف الجولات المشتركة والمصاريف العامة، ولا يُعتبر صافي ربح نهائياً."
+                : "Sales gross profit less recorded rent only. The additional contribution figure deducts recorded direct service costs. Shared route costs and overhead remain excluded; this is not final net profit."}</p>
+              <p className="mt-2 text-xs font-medium text-slate-600">{ar ? "فترة المبيعات والمصاريف المباشرة" : "Sales and direct-cost period"}: <span dir="ltr">{latestStart} – {latestEnd}</span>. {ar ? "الإيجار هو القيمة الشهرية المسجلة حالياً، وليس إثبات إيجار تلك الفترة." : "Rent is the currently recorded monthly amount, not verified historical rent."}</p>
             </div>
             <Link className="text-sm font-medium underline underline-offset-2" href="/finance/operations">{ar ? "التقرير المالي" : "Finance operations"}</Link>
           </div>
           <div className="space-y-2">
-            {sitePerformanceRows.map((machine) => (
-              <div key={machine.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3">
+            {sitePerformanceRows.map((machine) => {
+              const contribution=recordedMachineContribution(machine);
+              return (
+              <div key={machine.id} className="rounded-xl border border-slate-200 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="font-medium text-slate-950">{machine.name}</div>
                   <p className="mt-1 text-xs text-slate-500">{machine.site ?? (ar ? "الموقع غير مسجل" : "Site not recorded")} · {ar ? "الإيجار المسجل" : "Recorded rent"}: {machine.recordedRent === null ? (ar ? "غير موثق" : "Unverified") : formatFinanceMoney(machine.recordedRent)}</p>
@@ -969,11 +991,30 @@ export default async function GrowthDecisionsPage({
                     <p className="mt-1 text-xs text-slate-500">{ar ? "بعد الإيجار المسجل، قبل المصاريف المشتركة" : "After recorded rent, before shared overhead"}</p>
                   )}
                 </div>
-                <strong className={machine.profitAfterRent === null ? "text-amber-900" : machine.profitAfterRent < 0 ? "text-rose-800" : "text-emerald-800"}>
-                  {machine.profitAfterRent === null ? (ar ? "غير مؤكد" : "Unverified") : formatFinanceMoney(machine.profitAfterRent)}
-                </strong>
+                <div className="text-end">
+                  <div className="text-xs text-slate-500">{ar ? "بعد الإيجار المسجل" : "After recorded rent"}</div>
+                  <strong className={machine.profitAfterRent === null ? "text-amber-900" : machine.profitAfterRent < 0 ? "text-rose-800" : "text-emerald-800"}>
+                    {machine.profitAfterRent === null ? (ar ? "غير مؤكد" : "Unverified") : formatFinanceMoney(machine.profitAfterRent)}
+                  </strong>
+                </div>
+                </div>
+                {contribution ? <div className="mt-3 grid gap-2 border-t border-slate-200 pt-3 sm:grid-cols-2">
+                  <div>
+                    <div className="text-xs text-slate-600">{ar ? "المساهمة بعد الإيجار والمصاريف المباشرة المسجلة" : "Contribution after rent and recorded direct costs"}</div>
+                    <strong className={contribution.contribution<=0 ? "text-rose-800" : "text-emerald-800"} dir="ltr">{formatFinanceMoney(contribution.contribution)}</strong>
+                  </div>
+                  <div>
+                    <div className="text-xs text-slate-600">{ar ? "سقف إيجار التعادل قبل المصاريف المشتركة" : "Break-even rent ceiling before shared costs"}</div>
+                    <strong dir="ltr">{formatFinanceMoney(contribution.breakEvenRentCeiling)}</strong>
+                  </div>
+                  {contribution.lossEvenWithNoRent ? <p className="text-xs font-medium text-rose-800 sm:col-span-2">{ar ? "المساهمة سالبة حتى بدون إيجار. راجع المبيعات والتكاليف قبل قرار النقل." : "Recorded contribution remains negative even without rent. Review sales and costs before considering relocation."}</p>
+                    : contribution.contribution<0 ? <p className="text-xs font-medium text-amber-900 sm:col-span-2">{ar ? "خفض الإيجار اللازم للتعادل قبل المصاريف المشتركة" : "Rent reduction needed just to break even before shared costs"}: <strong dir="ltr">{formatFinanceMoney(contribution.rentReductionToBreakEven)}</strong></p> : null}
+                  <p className="text-xs text-slate-500 sm:col-span-2">{ar ? "تقدير للمراجعة فقط. المصاريف غير المسجلة غير معروفة، وسقف التعادل ليس عرض إيجار موصى به." : "Review estimate only. Unrecorded costs remain unknown; the ceiling is not a recommended rent offer."}</p>
+                </div> : <p className="mt-2 border-t pt-2 text-xs text-amber-900">{ar ? "المساهمة وسقف الإيجار غير متاحين حتى تكتمل أدلة الربح والمصاريف المباشرة." : "Contribution and rent ceiling unavailable until profit and direct-cost evidence can be read."}</p>}
+                <Link className="mt-2 inline-block text-xs font-semibold underline underline-offset-2" href={`/machines/${machine.id}`}>{ar ? "مراجعة الجهاز" : "Review machine"}</Link>
               </div>
-            ))}
+              );
+            })}
             {!machineProfitRows.length ? <p className="text-sm text-slate-600">{ar ? "لا توجد أجهزة نشطة للمقارنة" : "No active machines to compare"}</p> : null}
           </div>
         </section>

@@ -68,3 +68,44 @@ export function summarizeDirectMachineExpenses(rows: OperatingExpenseEvidence[],
     needsMappingCount,
   };
 }
+
+/** Require complete numeric evidence for an individual machine, even when a
+ * small aggregate cost gap is tolerated for the wider growth overview. */
+export function hasCompleteMachineProfitEvidence(row: {
+  revenue_amount?: number|string|null;
+  cogs_amount?: number|string|null;
+  gross_profit_amount?: number|string|null;
+  missing_cost_sales_count?: number|string|null;
+  missing_cost_revenue_amount?: number|string|null;
+} | null | undefined) {
+  if (!row) return false;
+  const values = [row.revenue_amount,row.cogs_amount,row.gross_profit_amount,
+    row.missing_cost_sales_count,row.missing_cost_revenue_amount];
+  if (values.some(value=>value==null || String(value).trim()==="" || !Number.isFinite(Number(value)))) return false;
+  const [revenue,cogs,gross,missingCount,missingRevenue] = values.map(Number);
+  return revenue>=0 && cogs>=0 && missingCount===0 && missingRevenue===0
+    && Math.abs(revenue-cogs-gross)<0.011;
+}
+
+/** Last completed month's recorded contribution, not net profit. A zero
+ * recorded service cost means no linked costs were found, not zero actual cost.
+ * The rent ceiling ignores shared operating costs and is not a rent offer. */
+export function recordedMachineContribution(input: {
+  profitAfterRent: number|null;
+  recordedRent: number|null;
+  directRecordedServiceCost: number|null;
+}) {
+  const {profitAfterRent,recordedRent,directRecordedServiceCost}=input;
+  if (profitAfterRent===null || recordedRent===null || directRecordedServiceCost===null
+      || !Number.isFinite(profitAfterRent) || !Number.isFinite(recordedRent)
+      || !Number.isFinite(directRecordedServiceCost) || recordedRent<0 || directRecordedServiceCost<0) return null;
+  const cents=(n:number)=>Math.round(n*100);
+  const contribution=cents(profitAfterRent)-cents(directRecordedServiceCost);
+  const beforeRent=contribution+cents(recordedRent);
+  return {
+    contribution: contribution/100,
+    breakEvenRentCeiling: Math.max(0,beforeRent)/100,
+    lossEvenWithNoRent: beforeRent<0,
+    rentReductionToBreakEven: Math.min(cents(recordedRent),Math.max(0,-contribution))/100,
+  };
+}
