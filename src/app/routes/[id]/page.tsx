@@ -808,7 +808,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
                 <p className="mt-1 text-sm">
                   {openRouteDiscrepancyUnits === null
                     ? tr(locale, "The complete unit total could not be loaded. Open the review before making a decision.", "تعذر تحميل إجمالي الوحدات الكامل. افتح المراجعة قبل اتخاذ قرار.")
-                    : tr(locale, `${openRouteDiscrepancyUnits} unit${openRouteDiscrepancyUnits === 1 ? "" : "s"} are represented. Review status actions do not move inventory.`, `تشمل الفروقات ${openRouteDiscrepancyUnits} وحدة. إجراءات حالة المراجعة لا تنقل المخزون.`)}
+                    : tr(locale, `${openRouteDiscrepancyUnits} unit${openRouteDiscrepancyUnits === 1 ? "" : "s"} are represented. Ordinary review actions do not move inventory; approval of new held excess returns releases only those verified units.`, `تشمل الفروقات ${openRouteDiscrepancyUnits} وحدة. إجراءات حالة المراجعة لا تنقل المخزون عادةً؛ اعتماد المرتجعات الزائدة المعزولة الجديدة يتيح الوحدات المتحقق منها فقط.`)}
                 </p>
               </div>
               <Link href={`/routes/inventory-review?route=${id}`} className="btn-secondary shrink-0">{tr(locale, "Open review", "فتح المراجعة")}</Link>

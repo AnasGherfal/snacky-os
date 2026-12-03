@@ -111,7 +111,7 @@ test("operator closeout uses anchored bilingual physical progress and preserves 
  for(const anchor of ["bag-empty-confirmation","return-storage-location","route-cancellation-reason","return-variance-reason"]){
   assert.ok(page.includes('id="'+anchor+'"'),anchor);
  }
- assert.ok(page.includes("confirmed: confirmedCountKeys.includes(custodyKey(item))"));
+ assert.ok(page.includes("confirmed: Object.hasOwn(countedQtys, custodyKey(item)) && confirmedCountKeys.includes(custodyKey(item))"));
  assert.ok(page.includes("returnReadiness.physicalCountComplete"));
  assert.ok(page.includes("inventoryServiceReady={inventoryFinalizationAvailable}"));
  assert.ok(component.includes("Verified inventory closeout is unavailable"));
@@ -124,7 +124,10 @@ test("operator closeout uses anchored bilingual physical progress and preserves 
  assert.ok(page.includes('Optional: detailed route stock movements'));
  assert.ok(page.includes('View stops'));
  assert.ok(page.indexOf("<RouteReturnProgress") < page.indexOf("<SectionCard>"));
- assert.ok(page.includes('Prefill ledger quantities — still count physically'));
+ assert.ok(!page.includes('Prefill ledger quantities — still count physically'));
+ assert.ok(page.includes('const initialQtys: Record<string, number> = {};'));
+ assert.ok(page.includes('I counted zero'));
+ assert.ok(page.includes('Excess units awaiting management approval'));
 
  assert.ok(page.includes("finalizeRouteInventory({"));
  assert.ok(page.includes("ledgerToken,"));

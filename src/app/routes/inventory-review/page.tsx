@@ -194,6 +194,14 @@ function ReviewActions({
   );
 }
 
+function heldReturnQuantity(row: RouteInventoryDiscrepancyRow) {
+  const hold = row.details?.excess_return_hold;
+  if (!hold || typeof hold !== "object") return 0;
+  const record = hold as Record<string, unknown>;
+  const quantity = Number(record.quantity);
+  return record.status === "held" && Number.isSafeInteger(quantity) && quantity > 0 ? quantity : 0;
+}
+
 function AcceptAction({
   row,
   locale,
@@ -204,12 +212,16 @@ function AcceptAction({
   hiddenFields: Array<{ name: string; value: string }>;
 }) {
   const tr = (en: string, ar: string) => (locale === "ar" ? ar : en);
+  const held = heldReturnQuantity(row);
   return (
     <ConfirmDialog
       action={reviewRouteInventoryDiscrepancy}
-      triggerLabel={tr("Accept reconciled variance", "اعتماد الفرق الذي تمت تسويته")}
-      title={tr("Accept and close this reconciled variance?", "اعتماد وإغلاق هذا الفرق الذي تمت تسويته؟")}
-      description={tr(
+      triggerLabel={held ? tr("Verify and release stock", "التحقق وإتاحة المخزون") : tr("Accept reconciled variance", "اعتماد الفرق الذي تمت تسويته")}
+      title={held ? tr("Approve verified physical excess stock?", "اعتماد المخزون الزائد بعد التحقق الفعلي؟") : tr("Accept and close this reconciled variance?", "اعتماد وإغلاق هذا الفرق الذي تمت تسويته؟")}
+      description={held ? tr(
+        `${formatQuantity(held)} units are held outside available stock. Confirm their physical presence, storage location and origin before releasing them. Approval adds exactly these units to available storage once.`,
+        `${formatQuantity(held)} وحدة معزولة خارج المخزون المتاح. تحقق من وجودها الفعلي وموقعها ومصدرها قبل إتاحتها. يضيف الاعتماد هذه الوحدات فقط إلى المخزون المتاح مرة واحدة.`,
+      ) : tr(
         `A correcting movement is already linked for ${formatQuantity(row.absolute_quantity)} unit(s). This action records review approval only and will not move inventory.`,
         `توجد حركة تصحيح مرتبطة بالفعل لعدد ${formatQuantity(row.absolute_quantity)} وحدة. يسجل هذا الإجراء موافقة المراجعة فقط ولن ينقل المخزون.`,
       )}
@@ -217,7 +229,7 @@ function AcceptAction({
       pendingConfirmLabel={tr("Closing review...", "جارٍ إغلاق المراجعة...")}
       cancelLabel={tr("Cancel", "إلغاء")}
       reasonLabel={tr("Review notes", "ملاحظات المراجعة")}
-      reasonPlaceholder={tr("Explain why the existing correction is accepted.", "اشرح سبب اعتماد التصحيح الحالي.")}
+      reasonPlaceholder={held ? tr("Record who counted the held stock, where it is, and its verified origin.", "سجّل من عدّ المخزون المعزول وأين يوجد ومصدره المتحقق منه.") : tr("Explain why the existing correction is accepted.", "اشرح سبب اعتماد التصحيح الحالي.")}
       buttonClassName="btn-primary w-full"
       confirmButtonClassName="btn-primary"
       hiddenFields={hiddenFields}
@@ -340,7 +352,14 @@ export default async function RouteInventoryReviewPage({
   };
 
   const actionsFor = (row: RouteInventoryDiscrepancyRow) => (
-    <ReviewActions row={row} evidence={evidenceByDiscrepancyId.get(row.id)} returnTo={returnTo} locale={locale} />
+    <>
+      {heldReturnQuantity(row) > 0 ? (
+        <p className="mb-2 rounded bg-amber-50 p-2 text-xs font-semibold text-amber-900">
+          {tr("Held outside available stock", "معزول خارج المخزون المتاح")}: {formatQuantity(heldReturnQuantity(row))}
+        </p>
+      ) : null}
+      <ReviewActions row={row} evidence={evidenceByDiscrepancyId.get(row.id)} returnTo={returnTo} locale={locale} />
+    </>
   );
   const operatorNoteFor = (row: RouteInventoryDiscrepancyRow) => {
     const note = String(row.details?.discrepancy_reason ?? "").trim();
@@ -351,7 +370,7 @@ export default async function RouteInventoryReviewPage({
     <>
       <PageHeader
         title={tr("Route inventory review", "مراجعة مخزون الجولات")}
-        subtitle={tr("Review recorded-versus-actual stock differences. A linked correction may already have changed stock; accepting a case only closes its review, never moves stock again.", "راجع الفروق بين المخزون المسجل والفعلي. قد يكون التصحيح المسجل حرّك المخزون بالفعل؛ قبول الحالة يغلق المراجعة فقط ولا ينقل المخزون مرة ثانية.")}
+        subtitle={tr("Review recorded-versus-actual stock differences. New unexplained excess returns are held outside available stock until physically verified and approved. Historical cases and ordinary variance approvals do not add stock again.", "راجع الفروق بين المخزون المسجل والفعلي. تُعزل المرتجعات الزائدة الجديدة خارج المخزون المتاح حتى التحقق الفعلي والاعتماد. لا تضيف الحالات التاريخية واعتمادات الفروق العادية مخزوناً مرة أخرى.")}
         breadcrumbs={[{ label: tr("Operations", "العمليات"), href: "/routes" }, { label: tr("Inventory review", "مراجعة المخزون") }]}
         action={<SecondaryButton href={routeFilter ? `/routes/${routeFilter}` : "/routes"}>{routeFilter ? tr("Back to route", "العودة إلى الجولة") : tr("Back to routes", "العودة إلى الجولات")}</SecondaryButton>}
       />

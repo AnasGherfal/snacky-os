@@ -252,3 +252,26 @@ test("route list and route detail expose the review workflow", () => {
   assert.match(dashboard, /return localize\(label\.en, label\.ar\)/);
   assert.doesNotMatch(dashboard, /partialSections\.map\(\(\[key\]\) => dashboardSectionLabels/);
 });
+
+
+test("new terminal excess returns are held and only explicitly verified units can be released once", () => {
+  const migration = read("supabase/migrations/20261203155800_hold_unverified_terminal_excess_returns.sql");
+  const page = read("src/app/routes/inventory-review/page.tsx");
+  const leftovers = read("src/app/operator/routes/[id]/leftovers/page.tsx");
+  assert.match(migration, /greatest\(v_line\.counted_quantity-greatest\(v_line\.ledger_quantity,0\),0\)/);
+  assert.match(migration, /if v_hold=0 then return new/);
+  assert.match(migration, /new\.product_id,v_hold,'storage',new\.to_entity_id,'adjustment',null/);
+  assert.match(migration, /'status','held','quantity',v_hold/);
+  assert.match(migration, /after insert on public\.inventory_movements/);
+  assert.match(migration, /if not found then return new; end if; -- legacy case/);
+  assert.match(migration, /auth\.uid\(\) is null[\s\S]*?snacky_current_profile_has_any_role\(array\['owner','admin','supervisor'\]\)/);
+  assert.match(migration, /new\.resolution_type is distinct from 'accept_reconciled_variance'/);
+  assert.match(migration, /v_hold\.product_id,v_hold\.quantity,'adjustment',null,'storage',v_hold\.from_entity_id/);
+  assert.match(migration, /if found then[\s\S]*?v_release_id:=v_release\.id;[\s\S]*?else[\s\S]*?'route_terminal_excess_release'/);
+  assert.match(migration, /'status','released','quantity',v_hold\.quantity/);
+  assert.match(migration, /revoke all on function public\.snacky_release_terminal_excess_return_v1\(\) from public,anon,authenticated,service_role/);
+  assert.match(page, /Verify and release stock/);
+  assert.match(page, /Approval adds exactly these units to available storage once/);
+  assert.match(leftovers, /Excess units awaiting management approval/);
+  assert.match(leftovers, /Keep these excess products physically separate/);
+});

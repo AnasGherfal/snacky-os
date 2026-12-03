@@ -60,8 +60,8 @@ const scope={params:Promise.resolve({id:routeId,stopId})};
 const current=[lane("021","water",16,3,20)];
 const filledItems=[{productId,quantity:13,slotQuantities:[{machineSlotId:slotId,slotCode:"021",quantity:13}]}];
 const source=fs.readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/quantity-confirmation/route.ts","utf8");
-function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=false,xyFails=false,pending=false,expected=["021"],hidden=[],mapping=true,photoState=null}={}){
- const saved=[],reads=[],calls=[];
+function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=false,xyFails=false,pending=false,expected=["021"],hidden=[],mapping=true,photoState=null,zeroFillConflicts=[],zeroFillError=null}={}){
+ const saved=[],reads=[],calls=[],rpcCalls=[];
  const data={
   routes:{id:routeId,operator_id:"operator",status:"in_progress"},
   route_stops:{id:stopId,route_id:mismatch?"wrong-route":routeId,machine_id:machineId,status:stopStatus,machine:{vms_machine_id:"vendor-machine"}},
@@ -77,10 +77,10 @@ function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=f
   reads.push(table);let record;
   const q={select(){return q},eq(){return q},limit(){return q},in(){return q},maybeSingle:async()=>({data:data[table]??null,error:null}),then(resolve){return Promise.resolve({data:data[table]??[],error:null}).then(resolve)},upsert(value){assert.equal(table,"route_stop_quantity_confirmations");saved.push(value);record=value;return q},single:async()=>({data:record,error:null})};return q;
  }
- const client={from};
+ const client={from,async rpc(name,args){assert.equal(name,"snacky_xy_zero_fill_conflicts_v1");assert.equal(args.p_stop_id,stopId);rpcCalls.push(args);return {data:zeroFillConflicts,error:zeroFillError};}};
  const imports={NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},revalidatePath:()=>{},getAuthAccessToken:async()=>"local",getCurrentProfile:async()=>({id:"operator",team_member_id:"operator"}),canAccessOperatorRoute:()=>assigned,isOwnerAdminRole:()=>false,buildOperatorRouteAccessContext:async()=>({}),getSupabaseAdminClient:()=>client,getSupabaseServerClient:()=>client,readXyMachineLayout:async id=>{calls.push(id);if(xyFails)throw Error("offline");return live;},strictSameOrigin,currentCompletionPhoto:async()=>photoState?"current-proof":null,photoAuditState:async()=>photoState,...quantity,...review,...verification};
  const code=stripTypeScriptTypes(source).replace(/^import[\s\S]*?;\s*$/gm,"").replace(/\bexport /g,"");
- return {...new Function(...Object.keys(imports),code+"\nreturn {GET,POST};")(...Object.values(imports)),saved,reads,calls};
+ return {...new Function(...Object.keys(imports),code+"\nreturn {GET,POST};")(...Object.values(imports)),saved,reads,calls,rpcCalls};
 }
 function request(payload,origin="https://snacky.example"){return new Request("https://snacky.example/quantity-confirmation",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(payload)});}
 const reviewedPayload={mode:"machine_readback",reviewedSelections:current,filledItems};
@@ -190,4 +190,23 @@ test("completion ignores raw classified unassigned channels without a manual hid
  const bad=harness({live:[...current,...ph],expected:["021","012"]});
  assert.equal((await bad.POST(request(reviewedPayload),scope)).status,409);
  assert.equal(bad.saved.length,0);
+});
+
+test("zero-fill contradiction blocks confirmation before evidence is persisted, including offline review",async()=>{
+ const conflict={product_name:"Water",expected_qty:13,reported_added_qty:0,xy_increase:13};
+ const zeroItems=[{...filledItems[0],quantity:0,slotQuantities:[{machineSlotId:slotId,slotCode:"021",quantity:0}]}];
+ for(const payload of [{...reviewedPayload,filledItems:zeroItems},{mode:"sync_pending",offlineNote:"Network unavailable",filledItems:zeroItems}]){
+  const h=harness({zeroFillConflicts:[conflict]});
+  const r=await h.POST(request(payload),scope);
+  assert.equal(r.status,409,JSON.stringify(await r.json()));
+  assert.equal(h.saved.length,0);
+  assert.equal(h.rpcCalls.length,1);
+ }
+});
+test("database validation error fails closed rather than saving unverified evidence",async()=>{
+ const h=harness({zeroFillError:{message:"validation unavailable"}});
+ const r=await h.POST(request(reviewedPayload),scope);
+ assert.ok(r.status>=400);
+ assert.equal(h.saved.length,0);
+ assert.equal(h.rpcCalls.length,1);
 });

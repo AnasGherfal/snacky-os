@@ -676,6 +676,9 @@ export default function LeftoversPage() {
   const totalPhysicalCount = displayItems.reduce((total, item) => (
     total + Math.max(0, Number(countedQtys[custodyKey(item)] ?? 0))
   ), 0);
+  const heldExcessPreview = displayItems.reduce((total, item) => (
+    total + Math.max(0, Number(countedQtys[custodyKey(item)] ?? 0) - Math.max(0, Number(item.signedQuantity ?? 0)))
+  ), 0);
   const hasPhysicalVariance = displayItems.some((item) => (
     Object.hasOwn(countedQtys, custodyKey(item))
     && Math.max(0, Number(countedQtys[custodyKey(item)] ?? 0)) !== Number(item.signedQuantity ?? 0)
@@ -1073,6 +1076,12 @@ export default function LeftoversPage() {
               })}
             </div>
 
+            {heldExcessPreview > 0 ? (
+              <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+                <p className="font-semibold">{tr("Excess units awaiting management approval", "وحدات زائدة بانتظار اعتماد الإدارة")}: {heldExcessPreview}</p>
+                <p className="mt-1">{tr("Keep these excess products physically separate at the selected storage location. They will not be available for another pickup until management verifies their count and origin.", "افصل الأصناف الزائدة فعلياً في المخزن المحدد. لن تكون متاحة لجولة أخرى حتى تتحقق الإدارة من عددها ومصدرها.")}</p>
+              </div>
+            ) : null}
             {hasPhysicalVariance ? (
               <label id="return-variance-reason" className="scroll-mt-24 block rounded-lg border border-amber-200 bg-white p-4">
                 <span className="mb-2 block text-sm font-semibold text-slate-900">{tr("Reason for inventory difference", "سبب فرق المخزون")}</span>
