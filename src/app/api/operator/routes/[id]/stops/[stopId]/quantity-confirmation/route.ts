@@ -356,6 +356,37 @@ export async function POST(
       }
     }
 
+    // A fresh XY readback must also agree with the physical refill accounting.
+    // Verifying the final display alone is not proof of a zero refill. In
+    // particular, empty accounting rows must not bypass this check.
+    const { data: zeroFillConflicts, error: zeroFillError } = await context.admin.rpc(
+      "snacky_xy_zero_fill_conflicts_v1",
+      {
+        p_stop_id: stopId,
+        p_fills: (payload.filledItems as MachineQuantityFilledItem[]).map((item) => ({
+          product_id: clean(item.productId),
+          quantity: Number(item.quantity),
+        })),
+        p_live_readback: finalReadback,
+        p_as_of: now,
+      },
+    );
+    if (zeroFillError) {
+      return NextResponse.json({
+        success: false, code: "XY_REFILL_ACCOUNTING_CHECK_UNAVAILABLE",
+        error: "Could not verify zero-fill accounting. Retry before completing this stop.",
+      }, { status: 503 });
+    }
+    if (Array.isArray(zeroFillConflicts) && zeroFillConflicts.length > 0) {
+      const names = zeroFillConflicts.map((row) => String(row.product_name ?? "")).filter(Boolean).join(", ");
+      return NextResponse.json({
+        success: false, code: "XY_ZERO_FILL_CONFLICT",
+        error: "XY shows increased stock for products entered as zero-filled: " + names
+          + ". Correct the actual refill quantities, or ask management to reconcile the discrepancy. Do not count filled items as returns.",
+        conflicts: zeroFillConflicts,
+      }, { status: 409 });
+    }
+
     const record = {
       route_id: routeId,
       route_stop_id: stopId,
