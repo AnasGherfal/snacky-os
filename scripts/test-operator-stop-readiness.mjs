@@ -68,6 +68,21 @@ test("compressor proof is required only when machine configuration installs the 
   }).canComplete,true);
 });
 
+test("banknotes are a visible completion requirement even after every other check passes", () => {
+  const otherwiseReady = {...base, cleaningDone:true, savedPhoto:true, banknoteRequired:true};
+  const missing = getStopCompletionReadiness({...otherwiseReady, banknoteReady:false});
+  assert.equal(missing.canComplete,false);
+  assert.equal(missing.remainingCount,1);
+  assert.equal(missing.next?.kind,"banknote-topup");
+  assert.equal(missing.next?.anchor,"banknote-topup");
+  assert.equal(getStopCompletionReadiness(otherwiseReady).canComplete,false);
+  const ready = getStopCompletionReadiness({...otherwiseReady, banknoteReady:true});
+  assert.equal(ready.canComplete,true);
+  assert.equal(ready.remainingCount,0);
+  assert.equal(ready.steps.find(step=>step.kind==="banknote-topup")?.done,true);
+  assert.equal(getStopCompletionReadiness({...otherwiseReady, banknoteReady:true, submitting:true}).canComplete,false);
+});
+
 test("operator UI offers action links, accessible progress, and keeps quantity auto-save unchanged",()=>{
   const stop = readFileSync("src/app/operator/routes/[id]/stops/[stopId]/page.tsx","utf8");
   const card = readFileSync("src/components/operator/StopCompletionReadinessCard.tsx","utf8");
@@ -75,6 +90,10 @@ test("operator UI offers action links, accessible progress, and keeps quantity a
   assert.match(stop, /const canSubmitStop = stopReadiness\.canComplete && Boolean\(banknoteTopup\) && !stopData\.banknoteTopupUnavailable;/);
   assert.match(stop, /if \(!banknoteTopup \|\| stopData\.banknoteTopupUnavailable\)/);
   assert.match(stop, /onClick=\{handleCompleteStop\} disabled=\{!canSubmitStop\}/);
+  assert.match(stop, /banknoteRequired: true,\s*banknoteReady: Boolean\(banknoteTopup\) && !stopData\.banknoteTopupUnavailable/);
+  assert.ok(stop.includes('href="#banknote-topup"'));
+  assert.ok(stop.includes("تسجيل أوراق الفكة إلزامي قبل إنهاء زيارة الماكينة"));
+  assert.ok(card.includes('"banknote-topup":'));
   assert.ok(stop.includes("<StopCompletionReadinessCard"));
   assert.ok(stop.includes('id="refill-proof"'));
   assert.ok(stop.includes('id="cleaning-checklist"'));

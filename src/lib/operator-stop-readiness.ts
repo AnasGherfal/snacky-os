@@ -2,7 +2,7 @@
  * Stock, proof and cash commit remain authoritative on the server.
  * No additional XY screenshot or manual quantity-save step is introduced.
  */
-export type StopReadinessKind = "cleaning" | "photo" | "smart-return" | "smart-xy" | "compressor" | "cash" | "final-machine-review" | "photo-inspection";
+export type StopReadinessKind = "cleaning" | "photo" | "smart-return" | "smart-xy" | "compressor" | "cash" | "final-machine-review" | "photo-inspection" | "banknote-topup";
 export type StopReadinessStep = {
   kind: StopReadinessKind;
   anchor: string;
@@ -23,6 +23,8 @@ export type StopReadinessInput = {
   submitting: boolean;
   cashRequired?: boolean;
   cashReady?: boolean;
+  banknoteRequired?: boolean;
+  banknoteReady?: boolean;
   photoReviewRequired?: boolean;
   photoReviewReady?: boolean;
   photoReviewWorking?: boolean;
@@ -54,6 +56,9 @@ export function getStopCompletionReadiness(input: StopReadinessInput) {
   }
   if (input.cashRequired) {
     steps.push({ kind: "cash", anchor: "cash-collection", done: Boolean(input.cashReady) });
+  }
+  if (input.banknoteRequired) {
+    steps.push({ kind: "banknote-topup", anchor: "banknote-topup", done: input.banknoteReady === true });
   }
   if (input.compressorInstalled) {
     steps.push({
