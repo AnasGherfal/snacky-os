@@ -24,7 +24,9 @@ test("leftover timeline completion requires canonical terminal inventory evidenc
   assert.match(compact, /from\("route_inventory_reconciliations"\).*?\.eq\("route_id", id\).*?\.maybeSingle\(\)/);
   assert.match(compact, /rpc\("snacky_route_bag_snapshot", \{ p_route_id: id \}\)/);
   assert.match(compact, /canonicalRouteBagBalances\.length > 0 && canonicalRouteBagBalances\.every\(\(balance\) => Number\(balance\.signed_quantity \?\? 0\) === 0\)/);
-  assert.match(compact, /const leftoversReconciled = Boolean\(terminalInventoryReconciliation\) \|\| hasAuthoritativeZeroRouteBag/);
+  assert.match(compact, /const historicalReturnsDisputed = historicalReturnReview\?\.status === "disputed"/);
+  assert.match(compact, /const leftoversReconciled = !historicalReturnsDisputed && \(Boolean\(terminalInventoryReconciliation\) \|\| hasAuthoritativeZeroRouteBag\)/);
+  assert.match(compact, /Recorded returns disputed/);
   assert.match(compact, /label: tr\(locale, "Leftovers returned", "تمت إعادة المتبقي"\), done: leftoversReconciled/);
   assert.doesNotMatch(routeDetail, /hasReturnMovements/);
   assert.doesNotMatch(leftoversTimelineLine, /isCompletedRouteStatus/);
