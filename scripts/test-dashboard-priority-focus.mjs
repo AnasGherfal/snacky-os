@@ -77,3 +77,11 @@ test("unverified VMS reads do not create false missing-import tasks",()=>{
  assert.ok(dashboard.includes("if (!errors.vmsBatches && !activeStockCount)"));
  assert.ok(dashboard.includes("partialSources={partialSections.length > 0}"));
 });
+
+test("current cash review is a distinct high-priority owner action, not a confirmed shortage",()=>{
+ const dashboard=readFileSync("src/app/dashboard/page.tsx","utf8");
+ assert.ok(dashboard.includes("data.canManageMachineQuantityUpdates && !errors.cashVariance && data.varianceReviewCount > 0"));
+ assert.match(dashboard,/key: "cash-variance-review",[\s\S]*?href: "\/cash-collections\/action-queue"/);
+ assert.ok(dashboard.includes("This is not a confirmed shortage."));
+ assert.deepEqual(prioritizeDashboardActions(["cash-waiting","cash-variance-review","critical-issues","route-inventory-review"].map(action)).map(x=>x.key),["critical-issues","cash-variance-review","cash-waiting","route-inventory-review"]);
+});
