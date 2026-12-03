@@ -973,6 +973,18 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
       cta: t("Open system health"),
     });
   }
+  if (data.canManageMachineQuantityUpdates && !errors.cashVariance && data.varianceReviewCount > 0) {
+    actionItems.push({
+      key: "cash-variance-review",
+      title: localize("Review cash differences", "مراجعة فروقات النقدية"),
+      detail: localize(
+        `${data.varianceReviewCount} current-month cash records need reconciliation or supporting evidence. This is not a confirmed shortage.`,
+        `${data.varianceReviewCount} سجل نقدي من الشهر الحالي يحتاج إلى مطابقة أو إثبات. هذا لا يعني وجود عجز مؤكد.`,
+      ),
+      href: "/cash-collections/action-queue",
+      cta: localize("Review cash actions", "مراجعة إجراءات النقدية"),
+    });
+  }
   if (data.cashWaitingCount > 0) {
     actionItems.push({
       key: "cash-waiting",

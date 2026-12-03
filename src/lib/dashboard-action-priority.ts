@@ -9,6 +9,7 @@
  */
 const actionPriority: Readonly<Record<string, number>> = {
   "critical-issues": 100,
+  "cash-variance-review": 99,
   "cash-waiting": 98,
   "route-inventory-review": 96,
   "machine-quantity-updates": 94,
