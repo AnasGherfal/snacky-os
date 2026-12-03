@@ -207,3 +207,33 @@ export function getCashCustodyAlerts(row: CashCustodyAlertInput, now = new Date(
 
   return alerts;
 }
+
+/** Read-only queue controls. Reuse the established custody targets and seal
+ * evidence rules; never infer a physical shortage from an overdue stage. */
+export function cashQueueControls(row: CashCustodyAlertInput, now = new Date()) {
+  const alerts = getCashCustodyAlerts(row, now);
+  const removalHours = hoursSince(row.collected_at, now);
+  const stageHours = row.custody_status === "removed" ? removalHours
+    : row.custody_status === "in_storage" ? hoursSince(row.storage_received_at, now)
+    : null;
+  const handoffOverdue = alerts.some(alert => alert.label === "Storage handoff overdue");
+  const countOverdue = alerts.some(alert => alert.label === "Cash count overdue");
+  const openThreeDays = removalHours !== null && removalHours >= 72;
+  const priority = alerts.some(alert => alert.severity === "critical") ? 3
+    : countOverdue ? 2 : openThreeDays ? 1 : 0;
+  return {
+    alerts, handoffOverdue, countOverdue, openThreeDays, priority,
+    removalAge: removalHours === null ? null : ageLabel(removalHours),
+    stageAge: stageHours === null ? null : ageLabel(stageHours),
+  };
+}
+
+export function prioritizeCashQueueRows<T extends {id:string;collected_at?:string|null;control:ReturnType<typeof cashQueueControls>}>(rows: readonly T[]): T[] {
+  const timestamp = (value: string|null|undefined) => {
+    const parsed = Date.parse(value ?? "");
+    return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
+  };
+  return [...rows].sort((a,b) => b.control.priority - a.control.priority
+    || timestamp(a.collected_at) - timestamp(b.collected_at)
+    || a.id.localeCompare(b.id));
+}
