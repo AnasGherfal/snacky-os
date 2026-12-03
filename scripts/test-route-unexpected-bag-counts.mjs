@@ -59,14 +59,17 @@ test("unexpected selections survive draft restore and never inflate totals after
   assert.match(leftoversPage, /setConfirmedCountKeys\(draft\.confirmedCountKeys \?\? \[\]\)/);
   assert.match(leftoversPage, /delete next\[custodyKey\(item\)\]/);
   assert.match(leftoversPage, /const totalPhysicalCount = displayItems\.reduce/);
-  assert.match(leftoversPage, /const useLedgerCounts = \(\) => \{[\s\S]*?setCountedQtys\(suggestedPhysicalCounts\(displayItems\)\);[\s\S]*?setConfirmedCountKeys\(\[\]\)/);
+  assert.doesNotMatch(leftoversPage, /useLedgerCounts|suggestedPhysicalCounts|Prefill ledger quantities/);
+  assert.match(leftoversPage, /const initialQtys: Record<string, number> = \{\}/);
+  assert.match(leftoversPage, /confirmPhysicallyCountedZero/);
+  assert.match(leftoversPage, /!Object\.hasOwn\(countedQtys, custodyKey\(item\)\)/);
   assert.match(leftoversPage, /setPhysicalCount\(item, quantity\)/);
 });
 
 test("terminal-count snapshots never use cache and stale submissions force a clean recount", () => {
   assert.match(pickedItemsApi, /"Cache-Control": "private, no-store, max-age=0"/);
   assert.match(leftoversPage, /fetch\(`\/api\/operator\/routes\/\$\{routeId\}\/picked-items`, \{[\s\S]*?cache: "no-store"/);
-  assert.match(leftoversPage, /useDraftKey\("route-end", \[routeId \|\| "missing-route", finalizationMode\]\)/);
+  assert.match(leftoversPage, /useDraftKey\("route-end", \[routeId \|\| "missing-route", finalizationMode, "physical-count-v2"\]\)/);
   assert.match(leftoversPage, /staleSnapshot = errorCode === "40001" && staleSnapshotMessage/);
   assert.doesNotMatch(leftoversPage, /staleSnapshot = errorCode === "40001"\s*\n\s*\|\|/,
     "unrelated serialization conflicts must preserve the operator's physical count draft");
@@ -128,4 +131,20 @@ test("operator route remaining stock comes from the canonical route bag snapshot
   assert.match(operatorRoutePage, /verifiedRemaining === null/);
   assert.match(operatorRoutePage, /remaining in operator bag/);
   assert.doesNotMatch(operatorRoutePage, /Math\.max\(0, Number\(item\.picked_qty[\s\S]{0,180}Number\(item\.returned_qty/);
+});
+
+
+test("the final XY readback rejects zero-fill contradictions before confirmation is persisted", () => {
+  const api = read("src/app/api/operator/routes/[id]/stops/[stopId]/quantity-confirmation/route.ts");
+  const migration = read("supabase/migrations/20261203145230_guard_xy_zero_fill_phantom_returns.sql");
+  const guard = api.indexOf('"snacky_xy_zero_fill_conflicts_v1"');
+  const save = api.indexOf('const record = {', guard);
+  assert.ok(guard >= 0 && save > guard);
+  assert.match(api, /p_live_readback: finalReadback/);
+  assert.match(api, /XY_ZERO_FILL_CONFLICT/);
+  assert.match(api, /XY_REFILL_ACCOUNTING_CHECK_UNAVAILABLE/);
+  assert.match(migration, /coalesce\(r\.quantity,0\)=0 and s\.after_qty>s\.before_qty/);
+  assert.match(migration, /before insert or update of result_payload on public\.route_stop_inventory_commits/);
+  assert.match(migration, /using errcode='23514',detail=v_conflicts::text/);
+  assert.match(migration, /revoke all on function public\.snacky_xy_zero_fill_conflicts_v1[\s\S]*from public,anon,authenticated/);
 });

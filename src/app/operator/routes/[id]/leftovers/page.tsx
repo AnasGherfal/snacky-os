@@ -86,13 +86,6 @@ function custodyKey(item: Pick<LeftoverItem, "bagOwnerId" | "productId">) {
   return `${item.bagOwnerId ?? "unassigned"}:${item.productId}`;
 }
 
-function suggestedPhysicalCounts(items: LeftoverItem[]) {
-  return items.reduce<Record<string, number>>((totals, item) => {
-    totals[custodyKey(item)] = Math.max(0, Number(item.signedQuantity ?? item.quantity ?? 0));
-    return totals;
-  }, {});
-}
-
 function mergeCustodyItems(...groups: LeftoverItem[][]) {
   const itemsByKey = new Map<string, LeftoverItem>();
   for (const group of groups) {
@@ -168,7 +161,7 @@ export default function LeftoversPage() {
   const routeHref = routeId
     ? managerRouteAccess ? `/routes/${routeId}` : `/operator/routes/${routeId}`
     : "/operator";
-  const draftKey = useDraftKey("route-end", [routeId || "missing-route", finalizationMode]);
+  const draftKey = useDraftKey("route-end", [routeId || "missing-route", finalizationMode, "physical-count-v2"]);
   const leftoversDraft = useMemo<LeftoversDraft>(() => ({
     ledgerToken,
     countedQtys,
@@ -297,8 +290,9 @@ export default function LeftoversPage() {
       setTotalStopCount(Math.max(0, Number(data.totalStopCount ?? 0)));
       setUnfinishedStopCount(Math.max(0, Number(data.unfinishedStopCount ?? 0)));
       setCompletionReadinessCode((data.completionReadinessCode ?? null) as CompletionReadinessCode);
-      const initialCountItems = mergeCustodyItems(nextItems, nextBagHistoryItems);
-      const initialQtys = suggestedPhysicalCounts(initialCountItems);
+      // Expected ledger balances are not physical observations. Start with
+      // no entered counts; old prefilled drafts use a separate draft key.
+      const initialQtys: Record<string, number> = {};
       const initialStorageId = String(data.suggestedStorageLocationId ?? "");
       setCountedQtys(initialQtys);
       setStorageLocationId(initialStorageId);
@@ -389,10 +383,7 @@ export default function LeftoversPage() {
   const addUnexpectedProduct = (productId: string) => {
     if (!productId || !assignedBagOwnerId) return;
     setUnexpectedProductIds((current) => current.includes(productId) ? current : [...current, productId]);
-    const key = `${assignedBagOwnerId}:${productId}`;
-    setCountedQtys((current) => Object.prototype.hasOwnProperty.call(current, key)
-      ? current
-      : { ...current, [key]: 0 });
+
   };
 
   const removeUnexpectedProduct = (item: LeftoverItem) => {
@@ -413,9 +404,16 @@ export default function LeftoversPage() {
 
   const setCountConfirmed = (item: LeftoverItem, confirmed: boolean) => {
     const key = custodyKey(item);
+    if (confirmed && !Object.hasOwn(countedQtys, key)) return;
     setConfirmedCountKeys((current) => confirmed
       ? Array.from(new Set([...current, key]))
       : current.filter((confirmedKey) => confirmedKey !== key));
+  };
+
+  const confirmPhysicallyCountedZero = (item: LeftoverItem) => {
+    const key = custodyKey(item);
+    setCountedQtys((current) => ({ ...current, [key]: 0 }));
+    setConfirmedCountKeys((current) => Array.from(new Set([...current, key])));
   };
 
   const handleCompleteRoute = async () => {
@@ -458,7 +456,7 @@ export default function LeftoversPage() {
       if (displayItems.length === 0 && !emptyBagConfirmed) {
         throw new Error(tr("Confirm that you physically checked the operator bag and found it empty.", "أكّد أنك فحصت حقيبة المشغل فعلياً ووجدتها فارغة."));
       }
-      const unconfirmedRows = displayItems.filter((item) => !confirmedCountKeys.includes(custodyKey(item)));
+      const unconfirmedRows = displayItems.filter((item) => !Object.hasOwn(countedQtys, custodyKey(item)) || !confirmedCountKeys.includes(custodyKey(item)));
       if (unconfirmedRows.length > 0) {
         throw new Error(tr("Confirm the physical count for every listed product, including products counted as zero.", "أكّد العد الفعلي لكل منتج مدرج، بما في ذلك المنتجات التي عُدّت صفراً."));
       }
@@ -679,14 +677,15 @@ export default function LeftoversPage() {
     total + Math.max(0, Number(countedQtys[custodyKey(item)] ?? 0))
   ), 0);
   const hasPhysicalVariance = displayItems.some((item) => (
-    Math.max(0, Number(countedQtys[custodyKey(item)] ?? 0)) !== Number(item.signedQuantity ?? 0)
+    Object.hasOwn(countedQtys, custodyKey(item))
+    && Math.max(0, Number(countedQtys[custodyKey(item)] ?? 0)) !== Number(item.signedQuantity ?? 0)
   ));
   const returnReadiness = operatorReturnReadiness({
     rows: displayItems.map((item) => ({
       key: custodyKey(item),
       ledgerQty: Number(item.signedQuantity ?? 0),
       enteredQty: Number(countedQtys[custodyKey(item)] ?? 0),
-      confirmed: confirmedCountKeys.includes(custodyKey(item)),
+      confirmed: Object.hasOwn(countedQtys, custodyKey(item)) && confirmedCountKeys.includes(custodyKey(item)),
     })),
     emptyBagConfirmed,
     reconciliationReason,
@@ -697,10 +696,6 @@ export default function LeftoversPage() {
     pendingDraft: Boolean(localDraft.pendingDraft),
     inventoryFinalizationAvailable,
   });
-  const useLedgerCounts = () => {
-    setCountedQtys(suggestedPhysicalCounts(displayItems));
-    setConfirmedCountKeys([]);
-  };
   const visibleStopSummaries = stopSummaries.slice(0, 8);
   const hiddenStopCount = Math.max(0, stopSummaries.length - visibleStopSummaries.length);
   const stopStatusLabel = (status: string) => {
@@ -972,11 +967,7 @@ export default function LeftoversPage() {
           <>
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
               <strong>{tr("Instructions:", "التعليمات:")}</strong> {tr("Count each product before handing the bag stock back to storage. Do not enter zero unless there are physically zero units in the bag.", "عدّ كل منتج قبل تسليم مخزون الحقيبة إلى المخزن. لا تدخل صفراً إلا إذا لم توجد أي وحدة فعلياً في الحقيبة.")}
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" onClick={useLedgerCounts} className="btn-secondary">
-                  {tr("Prefill ledger quantities — still count physically", "تعبئة الكميات من السجل — يجب العدّ الفعلي")}
-                </button>
-              </div>
+              <p className="mt-2 font-medium">{tr("Enter what you physically have. Expected balances are not copied into the count.", "أدخل الموجود فعلياً. لا يتم نسخ الرصيد المتوقع إلى الجرد.")}</p>
             </div>
 
             <div className="space-y-5">
@@ -1053,10 +1044,19 @@ export default function LeftoversPage() {
                                 onChange={(quantity) => setPhysicalCount(item, quantity)}
                                 inputLabel={`${ownerLabel} · ${item.productName} · ${tr("physical count", "العد الفعلي")}`}
                               />
+                              {!Object.hasOwn(countedQtys, custodyKey(item)) ? (
+                                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-amber-800">
+                                  <span>{tr("Not counted", "لم يتم العد")}</span>
+                                  <button type="button" className="btn-secondary min-h-9" onClick={() => confirmPhysicallyCountedZero(item)}>
+                                    {tr("I counted zero", "عدّيت صفر")}
+                                  </button>
+                                </div>
+                              ) : null}
                               <label className="mt-3 flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
                                 <input
                                   type="checkbox"
-                                  checked={confirmedCountKeys.includes(custodyKey(item))}
+                                  disabled={!Object.hasOwn(countedQtys, custodyKey(item))}
+                                  checked={Object.hasOwn(countedQtys, custodyKey(item)) && confirmedCountKeys.includes(custodyKey(item))}
                                   onChange={(event) => setCountConfirmed(item, event.target.checked)}
                                   aria-label={`${ownerLabel} · ${item.productName} · ${tr("confirm physical count", "تأكيد العد الفعلي")}`}
                                   className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
