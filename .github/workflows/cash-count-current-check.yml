@@ -3,6 +3,15 @@ on:
   pull_request:
     paths:
       - 'src/lib/cash-current-period.ts'
+      - 'src/lib/cash-removal-report.ts'
+      - 'src/lib/banknote-topup*.ts'
+      - 'src/app/operator/routes/**/stops/**'
+      - 'src/app/api/operator/routes/**/stops/**'
+      - 'src/lib/operator-actions.ts'
+      - 'scripts/test-banknote-topup.mjs'
+      - 'supabase/migrations/*route_stop_banknote_topup*'
+      - 'src/app/cash-collections/report/**'
+      - 'scripts/test-cash-removal-report.mjs'
       - 'src/app/cash-collections/page.tsx'
       - 'src/app/cash-collections/count/**'
       - 'src/app/cash-collections/[id]/page.tsx'
@@ -26,7 +35,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Focused cash count and current action regression tests
         run: |
-          node --experimental-strip-types --test scripts/test-cash-count-current.mjs
+          node --experimental-strip-types --test scripts/test-cash-count-current.mjs scripts/test-cash-removal-report.mjs scripts/test-banknote-topup.mjs
           node --test scripts/test-cash-action-queue.mjs
           node --experimental-strip-types --test scripts/test-cash-independent-physical-count.mjs
       - name: TypeScript and focused lint
@@ -35,4 +44,4 @@ jobs:
           # Existing cash screens predate no-explicit-any and hooks lint rules.
           # Focus this gate on new types and the shared count form; comprehensive
           # TypeScript checks above still cover the entire application.
-          npx eslint src/lib/cash-current-period.ts src/app/cash-collections/count/page.tsx src/components/CashCustodyForms.tsx
+          npx eslint src/lib/banknote-topup.ts src/lib/banknote-topup-report.ts src/lib/cash-current-period.ts src/lib/cash-removal-report.ts src/app/cash-collections/report/page.tsx src/app/cash-collections/count/page.tsx src/components/CashCustodyForms.tsx

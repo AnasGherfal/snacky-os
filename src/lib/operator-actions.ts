@@ -1,6 +1,8 @@
 "use server";
 
 import { createHash } from "node:crypto";
+import { parseBanknoteTopup, readBanknoteTopup, sameBanknoteTopup, type BanknoteTopup } from "@/lib/banknote-topup";
+import { saveRouteStopBanknoteTopup } from "@/lib/banknote-topup-server";
 import { compactCompressorIndicator } from "@/lib/compressor-proof-preview";
 import { compactMachineOverview } from "@/lib/machine-overview-compression";
 import { revalidatePath } from "next/cache";
@@ -2351,6 +2353,7 @@ export async function completeStop({
   missingProducts = [],
   cashCollected,
   cashBagId,
+  banknoteTopup,
   notes,
   completionPhotoUrl,
   completionPhotoPath,
@@ -2367,6 +2370,7 @@ export async function completeStop({
   missingProducts?: { productName: string; reason: string; notes?: string }[];
   cashCollected: boolean;
   cashBagId?: string;
+  banknoteTopup?: BanknoteTopup;
   notes?: string;
   completionPhotoUrl?: string | null;
   completionPhotoPath?: string | null;
@@ -2454,6 +2458,18 @@ export async function completeStop({
       throw new Error("This stop does not belong to the selected route.");
     }
     logStop = stop;
+
+    const suppliedBanknotes = banknoteTopup === undefined ? null : parseBanknoteTopup(banknoteTopup);
+    if (banknoteTopup !== undefined && !suppliedBanknotes) throw new Error("Invalid banknote declaration. Enter 0–30 notes and their source.");
+    // Legacy clients omit this new field; never replace an existing declaration with a zero.
+    // New clients explicitly choose zero or a positive amount and source.
+    const {data: savedBanknoteRow,error: savedBanknoteError} = await completionWorkflowClient.from("route_stop_banknote_topups").select("notes_added,source,recorded_by").eq("route_stop_id",stopId).maybeSingle();
+    if(savedBanknoteError) throwActionError(savedBanknoteError,"Could not verify the banknote declaration.");
+    const savedBanknotes = readBanknoteTopup(savedBanknoteRow);
+    if(savedBanknoteRow && !savedBanknotes) throw new Error("The saved banknote declaration is invalid.");
+    if(savedBanknotes && suppliedBanknotes && !sameBanknoteTopup(savedBanknotes,suppliedBanknotes)) throw new Error("Banknote declaration already saved. Refresh the stop to review it.");
+    const finalBanknotes = savedBanknotes ?? suppliedBanknotes;
+    if(finalBanknotes && !savedBanknotes && isRouteStopDoneStatus(stop.status)) throw new Error("Completed banknote declarations cannot be added or changed through a stop retry.");
 
     const { data: existingProof, error: existingProofError } = await completionWorkflowClient
       .from("machine_refill_history")
@@ -2660,6 +2676,7 @@ export async function completeStop({
         notes: notes?.trim() || null,
         issue: normalizedIssue,
         machine_photo_reference: savedPhotoPath || savedPhotoUrl,
+        ...(finalBanknotes ? { banknote_topup_v1: finalBanknotes } : {}),
       }))
       .digest("hex");
     const workflowSubmissionId = `route-stop-workflow:v1:${workflowPayloadHash}`;
@@ -2710,6 +2727,13 @@ export async function completeStop({
     const rpcRouteId = requireUuidValue(routeId, "Route id");
     const rpcStopId = requireUuidValue(stopId, "Stop id");
     const rpcMachineId = requireUuidValue(machineId, "Machine id");
+
+    if(finalBanknotes && !savedBanknotes) {
+      if(!profile?.team_member_id || profile.active_status !== "active" || !canExecuteRoutes(profile)) throw new Error("An active route operator must record the banknote declaration.");
+      await saveRouteStopBanknoteTopup(completionWorkflowClient,{
+        routeId:rpcRouteId,stopId:rpcStopId,machineId:rpcMachineId,recordedBy:profile.team_member_id,value:finalBanknotes,
+      });
+    }
 
     const { data: stopInventoryData, error: stopInventoryError } = await supabase.rpc(
       "snacky_commit_route_stop_inventory_v1",

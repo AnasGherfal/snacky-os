@@ -417,6 +417,7 @@ export function canAccessPath(user: AuthUserContext | null | undefined, pathname
   if (matchesPrefix(pathname, ["/finance/liquidity"])) return hasAnyRole(user, ["owner"]);
   if (pathname === "/finance/transactions/new" || pathname.startsWith("/finance/transactions/new/")) return hasPermission(user, "finance.edit");
   if (/^\/finance\/transactions\/[^/]+\/edit(?:\/|$)/.test(pathname)) return hasPermission(user, "finance.edit");
+  if (matchesPrefix(pathname, ["/cash-collections/report"])) return hasPermission(user, "finance.view");
   if (pathname === "/cash-collections/new" || pathname.startsWith("/cash-collections/new/")) {
     return canRecordCashRemoval(user);
   }

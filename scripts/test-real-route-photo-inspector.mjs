@@ -69,7 +69,7 @@ test("automatic inspection uses the server-saved proof and never accepts an arbi
  const api=read("src/app/api/operator/routes/[id]/stops/[stopId]/photo-inspector/route.ts"),page=read("src/app/operator/routes/[id]/stops/[stopId]/page.tsx"),ui=read("src/components/operator/RoutePhotoInspector.tsx");
  assert.match(api,/currentCompletionPhoto/);assert.match(api,/download\(proofPath\)/);assert.match(api,/scope.machineId/);
  assert.doesNotMatch(api,/formData\(|setXySlotProduct\(|\.insert\(|\.update\(|\.upsert\(/);
- assert.match(page,/setInspectorRevision\(previous=>previous\+1\)/);assert.match(page,/const canSubmitStop = stopReadiness.canComplete;/);assert.match(page,/photoReviewReady: !photoReviewState.blocking/);assert.match(page,/photoReviewWorking: photoReviewState.working/);
+ assert.match(page,/setInspectorRevision\(previous=>previous\+1\)/);assert.match(page,/const canSubmitStop = stopReadiness\.canComplete && Boolean\(banknoteTopup\) && !stopData\.banknoteTopupUnavailable;/);assert.match(page,/photoReviewReady: !photoReviewState.blocking/);assert.match(page,/photoReviewWorking: photoReviewState.working/);
  assert.match(ui,/void requestAnalysis\(false,true\)/);assert.match(ui,/photoInspectionId:inspection.inspectionId/);assert.doesNotMatch(ui,/type="file"|setXySlotProduct/);
 });
 test("diagnostics never spend credits and reject unauthorised, closed and cross-origin visits",async()=>{

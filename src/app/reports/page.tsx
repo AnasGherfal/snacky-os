@@ -2,7 +2,7 @@ import Link from "next/link";
 import { PageHeader } from "@/components/ui";
 import { requireCurrentProfileForPath } from "@/lib/auth";
 import { getCurrentProfile } from "@/lib/auth";
-import { canManagePayroll } from "@/lib/authz";
+import { canManagePayroll, canViewFinancials } from "@/lib/authz";
 import { getServerI18n } from "@/lib/i18n/server";
 
 type Locale = "ar" | "en";
@@ -10,7 +10,9 @@ const tr = (locale: Locale, en: string, ar: string) => locale === "ar" ? ar : en
 
 export default async function ReportsPage() {
   await requireCurrentProfileForPath("/reports");
-  const canSeeRouteKm = canManagePayroll(await getCurrentProfile());
+  const profile = await getCurrentProfile();
+  const canSeeRouteKm = canManagePayroll(profile);
+  const canSeeCashReport = canViewFinancials(profile);
   const { locale } = await getServerI18n();
   const groups = [
     {
@@ -28,6 +30,7 @@ export default async function ReportsPage() {
       description: tr(locale, "Sales performance and cash accountability.", "أداء المبيعات ومطابقة النقدية."),
       reports: [
         { title: tr(locale, "Sales Dashboard", "لوحة المبيعات"), href: "/sales", description: tr(locale, "VMS sales by day, machine, location, product, and payment type.", "مبيعات نظام الأجهزة حسب اليوم والجهاز والموقع والمنتج وطريقة الدفع.") },
+        ...(canSeeCashReport ? [{ title: tr(locale, "Cash Closing & XY", "إقفال النقدية ومطابقة XY"), href: "/cash-collections/report", description: tr(locale, "Cash removal date and hour, saved XY windows, net differences and collector review.", "تاريخ ووقت السحب، فترات XY المحفوظة، صافي الفروقات ومراجعة المحصل."), featured: true }] : []),
         { title: tr(locale, "Cash Reconciliation", "مطابقة النقدية"), href: "/reports/cash-reconciliation", description: tr(locale, "Expected cash, actual counted cash, variance, and pending collections.", "النقد المتوقع والمبلغ الفعلي والفرق والتحصيلات المعلقة.") },
       ],
     },
