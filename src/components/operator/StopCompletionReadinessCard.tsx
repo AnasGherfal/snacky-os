@@ -11,6 +11,7 @@ const titles: Record<StopReadinessKind, {en:string; ar:string}> = {
   "photo-inspection": {en:"Photo product review (if available)",ar:"مراجعة المنتجات بالصورة (إن توفرت)"},
   "final-machine-review": {en:"Final machine quantities & prices",ar:"الكميات والأسعار النهائية للماكينة"},
   cash: { en: "Cash bag or documented exception", ar: "سحب النقدية أو تسجيل سبب التعذر" },
+  "banknote-topup": { en: "1 LYD notes added for change (required)", ar: "تسجيل أوراق الدينار للفكة (إلزامي)" },
 };
 
 export function StopCompletionReadinessCard({
@@ -73,7 +74,9 @@ export function StopCompletionReadinessCard({
                       : step.kind === "photo-inspection"
                         ? tr("Review finished or manual check required; final machine check still applies.", "انتهت المراجعة أو يلزم فحص يدوي؛ يبقى فحص الماكينة النهائي مطلوباً.")
                         : tr("Ready", "جاهز")
-                    : tr("Action needed — tap to review", "مطلوب إكماله — اضغط للمراجعة")}
+                    : step.kind === "banknote-topup"
+                      ? tr("Enter the number added, even 0; confirm the source if positive.", "سجّل عدد الأوراق حتى لو صفر، وحدد المصدر لو زدت فكة.")
+                      : tr("Action needed — tap to review", "مطلوب إكماله — اضغط للمراجعة")}
               </span>
             </span>
           </a>;

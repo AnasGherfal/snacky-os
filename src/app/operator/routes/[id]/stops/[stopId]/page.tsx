@@ -1836,6 +1836,10 @@ export default function MachineStopPage() {
       });
 
       if (!response.ok || parsed.payload?.success === false || !parsed.payload) {
+        if (responseCode(parsed.payload) === "BANKNOTE_TOPUP_REQUIRED") {
+          document.getElementById("banknote-topup")?.scrollIntoView({ behavior: "smooth", block: "center" });
+          throw new Error(tr("Banknote declaration is required. Refresh the app and record the notes, even 0.", "تسجيل أوراق الفكة إلزامي. حدّث التطبيق وسجّل العدد حتى لو صفر."));
+        }
         throw new Error(stopSubmitErrorMessage(response, parsed));
       }
 
@@ -1941,6 +1945,8 @@ export default function MachineStopPage() {
     submitting,
     cashRequired,
     cashReady,
+    banknoteRequired: true,
+    banknoteReady: Boolean(banknoteTopup) && !stopData.banknoteTopupUnavailable,
     photoReviewRequired: Boolean(persistedMachinePhotoReady||stopData.hasCompletionPhoto),
     photoReviewReady: !photoReviewState.blocking,
     photoReviewWorking: photoReviewState.working,
@@ -3051,15 +3057,22 @@ export default function MachineStopPage() {
           }}
         />
 
-        <section id="banknote-topup" dir={locale === "ar" ? "rtl" : "ltr"} className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 md:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-lg font-bold">{tr("1 LYD notes added for change", "أوراق الدينار للفكة")}</h2><span className="text-xs font-semibold text-slate-600">{stopData.banknoteTopup ? tr("Saved", "محفوظ") : tr("Required", "مطلوب")}</span></div>
-          <p className="mt-1 text-sm text-slate-600">{tr("How many one-dinar notes did you actually add to the recycler during this visit? Choose 0 if none. Maximum 30. No photo needed.", "كم ورقة من فئة دينار زدت للفكة في الزيارة هذي؟ اختار صفر لو ما زدت شي. الحد 30. بدون صورة.")}</p>
+        <section id="banknote-topup" aria-labelledby="banknote-topup-title" dir={locale === "ar" ? "rtl" : "ltr"} className={`scroll-mt-24 rounded-2xl border p-4 md:p-6 ${banknoteTopup && !stopData.banknoteTopupUnavailable ? "border-emerald-200 bg-white" : "border-amber-400 bg-amber-50"}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="banknote-topup-title" className="text-lg font-bold">{tr("Required: record 1 LYD notes added for change", "تسجيل أوراق الفكة إلزامي قبل إنهاء زيارة الماكينة")}</h2>
+            <span aria-live="polite" className={`rounded-full px-3 py-1 text-xs font-semibold ${banknoteTopup && !stopData.banknoteTopupUnavailable ? "bg-emerald-100 text-emerald-900" : "bg-amber-100 text-amber-950"}`}>
+              {stopData.banknoteTopupUnavailable ? tr("Verification unavailable", "التحقق غير متاح") : stopData.banknoteTopup ? tr("Saved", "محفوظ") : banknoteTopup ? tr("Ready to save", "جاهز للحفظ") : tr("Required — not completed", "إلزامي — غير مكتمل")}
+            </span>
+          </div>
+          <p className="mt-2 text-sm font-semibold text-slate-900">{tr("How many 1 LYD notes did you actually add for change during this machine visit? You must choose 0 if you did not add any.", "كم ورقة من فئة دينار زدت للفكة في الزيارة هذي؟ لو ما زدت شي لازم تختار صفر.")}</p>
+          <p className="mt-1 text-sm text-slate-600">{tr("Enter 0–30 notes. For a positive number, choose where the notes came from. No photo needed.", "سجّل من 0 إلى 30 ورقة. لو زدت فكة، لازم تحدد من وين خديتها. بدون صورة.")}</p>
           {stopData.banknoteTopupUnavailable ? <p role="alert" className="mt-3 text-sm text-rose-700">{tr("Could not verify the saved declaration. Refresh and retry.", "تعذر التحقق من سجل الفكة. حدّث الصفحة وحاول مجدداً.")}</p> : stopData.banknoteTopup ? <p className="mt-3 rounded-xl bg-emerald-50 p-3 font-semibold">{stopData.banknoteTopup.amount} LYD · {stopData.banknoteTopup.source === "collected_cash" ? tr("From collected cash", "من الكاش المسحوب") : stopData.banknoteTopup.source === "other_funds" ? tr("Other funds", "من مصدر آخر") : tr("None added", "لم تتم إضافة فكة")}</p> : <>
-            <div className="mt-3 flex flex-wrap gap-2">{[0,5,10,20,30].map(n => <button key={n} type="button" aria-pressed={banknoteAmount === String(n)} className={banknoteAmount === String(n) ? "btn-primary min-h-11" : "btn-secondary min-h-11"} onClick={() => { setBanknoteAmount(String(n)); if(n===0)setBanknoteSource(""); }}>{n}</button>)}</div>
+            <div className="mt-3 flex flex-wrap gap-2">{[0,5,10,20,30].map(n => <button key={n} type="button" aria-pressed={banknoteAmount === String(n)} className={banknoteAmount === String(n) ? "btn-primary min-h-11" : "btn-secondary min-h-11"} onClick={() => { setBanknoteAmount(String(n)); if(n===0)setBanknoteSource(""); }}>{n === 0 ? tr("0 — None added", "0 — ما زدتش فكة") : n}</button>)}</div>
             <label className="mt-3 block text-sm font-semibold">{tr("Or enter exact number", "أو اكتب العدد بالضبط")}<input type="number" inputMode="numeric" min="0" max="30" step="1" value={banknoteAmount} onChange={e=>{setBanknoteAmount(e.target.value);if(e.target.value==="0")setBanknoteSource("");}} className="field-input mt-1 w-full" placeholder="0–30" /></label>
             {Number(banknoteAmount)>0 ? <fieldset className="mt-3 space-y-2"><legend className="text-sm font-semibold">{tr("Where did these notes come from?", "من وين خديت أوراق الفكة؟")}</legend><label className="flex min-h-11 items-center gap-2 rounded-lg border p-2 text-sm"><input type="radio" name="banknoteSource" checked={banknoteSource==="collected_cash"} onChange={()=>setBanknoteSource("collected_cash")}/>{tr("From cash removed from this machine", "من الكاش اللي سحبته من نفس الماكينة")}</label><label className="flex min-h-11 items-center gap-2 rounded-lg border p-2 text-sm"><input type="radio" name="banknoteSource" checked={banknoteSource==="other_funds"} onChange={()=>setBanknoteSource("other_funds")}/>{tr("Other funds (not from this cash bag)", "من مصدر آخر (مش من الكيس هذا)")}</label></fieldset> : null}
           </>}
-          <p className="mt-3 text-xs text-slate-500">{tr("Saved with Complete Stop; this does not create another cash removal.", "يتحفظ مع إنهاء الموقع، وما ينشئش سحب نقدية ثاني.")}</p>
+          {!banknoteTopup && !stopData.banknoteTopupUnavailable ? <p aria-live="polite" className="mt-3 text-sm font-semibold text-amber-950">{tr("Complete Stop is locked until you enter a valid number and, if positive, its source.", "ما تقدرش تنهي الموقع لين تسجّل عدد صحيح وتحدد المصدر لو زدت فكة.")}</p> : null}
+          <p className="mt-3 text-xs text-slate-600">{tr("Saved with Complete Stop; this does not create another cash removal.", "يتحفظ مع إنهاء الموقع، وما ينشئش سحب نقدية ثاني.")}</p>
         </section>
 
         <CashAndIssueSections
@@ -3169,7 +3182,12 @@ export default function MachineStopPage() {
                 ? tr(String(stopReadiness.remainingCount) + " check(s) remaining.", "متبقي " + stopReadiness.remainingCount + " من الفحوصات.")
                 : tr("Ready. Actual quantities save on Complete Stop.", "جاهز. تُحفظ الكميات الفعلية عند إنهاء الموقع.")}
           </p>
-          {stopReadiness.next && !submitting && !finalPhotoSaving ? (
+          {(!banknoteTopup || stopData.banknoteTopupUnavailable) && !submitting && !finalPhotoSaving ? (
+            <a href="#banknote-topup" className="flex min-h-11 items-center justify-center rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-center text-sm font-semibold text-amber-950">
+              {tr("Required: record the 1 LYD change notes (even 0)", "إلزامي: سجّل أوراق الفكة حتى لو صفر")}
+            </a>
+          ) : null}
+          {stopReadiness.next && stopReadiness.next.kind !== "banknote-topup" && !submitting && !finalPhotoSaving ? (
             <a href={"#" + stopReadiness.next.anchor}
               onClick={stopReadiness.next.kind === "cleaning" ? () => setShowCleaningChecklist(true) : undefined}
               className="btn-secondary flex min-h-11 items-center justify-center text-center">

@@ -2461,14 +2461,21 @@ export async function completeStop({
 
     const suppliedBanknotes = banknoteTopup === undefined ? null : parseBanknoteTopup(banknoteTopup);
     if (banknoteTopup !== undefined && !suppliedBanknotes) throw new Error("Invalid banknote declaration. Enter 0–30 notes and their source.");
-    // Legacy clients omit this new field; never replace an existing declaration with a zero.
-    // New clients explicitly choose zero or a positive amount and source.
+    // A missing field is not zero. An active stop must have a valid explicit
+    // declaration or an already persisted one from a previous attempt.
     const {data: savedBanknoteRow,error: savedBanknoteError} = await completionWorkflowClient.from("route_stop_banknote_topups").select("notes_added,source,recorded_by").eq("route_stop_id",stopId).maybeSingle();
     if(savedBanknoteError) throwActionError(savedBanknoteError,"Could not verify the banknote declaration.");
     const savedBanknotes = readBanknoteTopup(savedBanknoteRow);
     if(savedBanknoteRow && !savedBanknotes) throw new Error("The saved banknote declaration is invalid.");
     if(savedBanknotes && suppliedBanknotes && !sameBanknoteTopup(savedBanknotes,suppliedBanknotes)) throw new Error("Banknote declaration already saved. Refresh the stop to review it.");
     const finalBanknotes = savedBanknotes ?? suppliedBanknotes;
+    // Preserve exact recovery of historical completed receipts, but never allow
+    // an unfinished stop to post inventory or complete without a declaration.
+    if (!finalBanknotes && stop.status !== ROUTE_STOP_COMPLETED_STATUS) {
+      return actionFailure("Banknote declaration is required. Refresh the app and record 0–30 one-dinar notes and their source if positive.", {
+        expectedCash: null, routeId, stopId, code: "BANKNOTE_TOPUP_REQUIRED",
+      });
+    }
     if(finalBanknotes && !savedBanknotes && isRouteStopDoneStatus(stop.status)) throw new Error("Completed banknote declarations cannot be added or changed through a stop retry.");
 
     const { data: existingProof, error: existingProofError } = await completionWorkflowClient
