@@ -18,12 +18,28 @@ const xySlotSwapRouteSource = fs.readFileSync(new URL("../src/app/api/operator/r
 const schedulerMigration = fs.readFileSync(new URL("../supabase/migrations/20260902150000_xy_vms_durable_scheduler.sql", import.meta.url), "utf8");
 const vercelConfig = JSON.parse(fs.readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
 
-test("XY catalogue changes only matched products and preserves both prices", () => {
-  assert.doesNotMatch(syncSource, /createMissingXyProductFromRow/);
-  assert.match(syncSource, /vms_selling_price_lyd: identity\.sellingPrice/);
-  assert.match(syncSource, /vms_cost_price_lyd: identity\.costPrice/);
-  assert.match(syncSource, /current_selling_price_lyd: identity\.sellingPrice/);
-  assert.match(syncSource, /current_cost_price_lyd: identity\.costPrice/);
+test("official XY catalog creates unique products and preserves purchase costs without inventing stock", () => {
+  const migration = fs.readFileSync(new URL("../supabase/migrations/20261204005224_xy_catalog_atomic_product_import.sql", import.meta.url), "utf8");
+  assert.match(syncSource, /rpc\("snacky_import_xy_catalog_v1"/);
+  assert.match(syncSource, /callXyApi\("queryGoodDetails"/);
+  assert.match(syncSource, /result\.vms_product_id !== entry\.vms_product_id/);
+  assert.match(syncSource, /result\.image_needs_cache/);
+  assert.match(migration, /lock table public\.products,public\.vms_product_mappings in share row exclusive mode/);
+  assert.match(migration, /insert into public\.products/);
+  assert.match(migration, /v_reason:='duplicate_vendor_id'/);
+  assert.match(migration, /v_reason:='possible_existing_product'/);
+  assert.match(migration, /v_reason:='already_linked_to_another_xy_id'/);
+  assert.match(migration, /v_id ~ '\^0\+\$'/);
+  assert.match(migration, /v_map\.match_status='ignored'/);
+  assert.match(migration, /p\.last_purchase_line_id is null and p\.cost_price_source not in \('manual','latest_purchase'\)/);
+  assert.match(migration, /else v_status:='archived'/);
+  assert.match(migration, /grant execute on function public\.snacky_import_xy_catalog_v1\(jsonb,uuid,timestamptz\) to service_role/);
+  assert.doesNotMatch(migration, /insert into public\.inventory_movements|update public\.inventory_movements/);
+  assert.match(syncSource, /productMaxAgeMs = 10 \* 60 \* 1000/);
+  assert.ok(syncSource.indexOf("const latestProducts = latestCompleted") < syncSource.indexOf("if (stockAlreadyFresh)"));
+  const laneResolver = syncSource.slice(syncSource.indexOf("function findProduct("),syncSource.indexOf("async function loadProductResolver("));
+  assert.match(laneResolver, /mapping\?\.product_id && mapping\.match_status === "confirmed"/);
+  assert.doesNotMatch(laneResolver, /productsByName\.get/);
 });
 
 test("configured XY lanes update the planogram and placeholders are skipped", () => {
