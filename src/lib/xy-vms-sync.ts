@@ -879,8 +879,30 @@ async function syncProductsWork(context: SyncContext) {
       captured_at: context.capturedAt,
     });
   }
-  await insertChunks(context.supabase, "vms_product_catalog_snapshots", snapshots);
-  stats.rowsImported += snapshots.length;
+  // The ten-minute poll should not generate a full history of identical
+  // catalogs. Preserve a full snapshot on a catalog change or at least every
+  // eight hours, while recording every sync run and updating mappings each poll.
+  const { data: latestSnapshot, error: latestSnapshotError } = await context.supabase
+    .from("vms_product_catalog_snapshots").select("sync_run_id,captured_at")
+    .order("captured_at", { ascending: false }).limit(1).maybeSingle();
+  let shouldSnapshot = Boolean(latestSnapshotError || !latestSnapshot?.sync_run_id ||
+    !completedRecently(latestSnapshot.captured_at, 8 * 60 * 60 * 1000) ||
+    results.some((r) => r.status === "created" || r.status === "linked"));
+  if (!shouldSnapshot && latestSnapshot?.sync_run_id) {
+    const { data: previousRows, error: previousError } = await context.supabase
+      .from("vms_product_catalog_snapshots").select("raw_data,product_id")
+      .eq("sync_run_id", latestSnapshot.sync_run_id);
+    const fingerprint = (raw: JsonRecord, productId: unknown) => JSON.stringify([
+      xyProductIdentity(raw), detailImages(raw), productId ?? null,
+    ]);
+    const previous = (previousRows ?? []).map((r) => fingerprint((r.raw_data ?? {}) as JsonRecord, r.product_id)).sort();
+    const current = snapshots.map((r) => fingerprint(r.raw_data as JsonRecord, r.product_id)).sort();
+    shouldSnapshot = Boolean(previousError || JSON.stringify(previous) !== JSON.stringify(current));
+  }
+  if (shouldSnapshot) {
+    await insertChunks(context.supabase, "vms_product_catalog_snapshots", snapshots);
+    stats.rowsImported += snapshots.length;
+  }
   // Only cache missing/changed images, with bounded parallelism. Catalog import
   // is already committed, so a picture failure cannot hide a new product.
   for (let i = 0; i < images.length; i += 5) {
@@ -1536,7 +1558,9 @@ export async function ensureFreshXyRoutePlanningData({
     }
 
     const latestProducts = latestCompleted(["products", "all"]);
-    if (!latestProducts || !completedRecently(latestProducts.started_at ?? latestProducts.completed_at, productMaxAgeMs)) {
+    // A one-minute tolerance prevents scheduler jitter from skipping the next
+    // ten-minute catalog poll. Manual refreshes still reuse recent data.
+    if (!latestProducts || !completedRecently(latestProducts.started_at ?? latestProducts.completed_at, Math.max(60_000, productMaxAgeMs - 60_000))) {
       const result = await syncXyProducts({ profile });
       results.push({ type: "products", status: result.status });
     }
