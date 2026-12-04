@@ -316,12 +316,11 @@ function addMappingReference(resolver: ProductResolver, mapping: MappingReferenc
 }
 
 function findMapping(resolver: ProductResolver, vmsProductId: string, vmsProductName: string) {
-  return (
-    resolver.mappingsByKey.get(productKey(vmsProductId, vmsProductName)) ??
-    resolver.mappingsByKey.get(productKey(vmsProductId, "")) ??
-    resolver.mappingsByKey.get(productKey("", vmsProductName)) ??
-    null
-  );
+  if (vmsProductId.trim()) {
+    return resolver.mappingsByKey.get(productKey(vmsProductId, vmsProductName)) ??
+      resolver.mappingsByKey.get(productKey(vmsProductId, "")) ?? null;
+  }
+  return null;
 }
 
 function addProductReference(resolver: ProductResolver, product: ProductReference) {
@@ -336,30 +335,13 @@ function addProductReference(resolver: ProductResolver, product: ProductReferenc
 
 function findProduct(resolver: ProductResolver, row: JsonRecord) {
   const identity = xyProductIdentity(row);
+  if (!identity.vmsProductId) return null;
   const mapping = findMapping(resolver, identity.vmsProductId, identity.productName);
-  if (mapping?.match_status === "ignored") return null;
   if (mapping?.product_id && mapping.match_status === "confirmed") {
     return resolver.productsById.get(mapping.product_id) ?? { id: mapping.product_id };
   }
-
-  const skuKeys = [identity.thirdPartyProductId, identity.vmsProductId].map(normalizeKey).filter(Boolean);
-  for (const key of skuKeys) {
-    const product = resolver.productsBySku.get(key);
-    if (product) return product;
-  }
-
-  const barcodeKey = normalizeKey(identity.barcode);
-  if (barcodeKey) {
-    const product = resolver.productsByBarcode.get(barcodeKey);
-    if (product) return product;
-  }
-
-  const nameKey = normalizeKey(identity.productName);
-  if (nameKey) {
-    const product = resolver.productsByName.get(nameKey);
-    if (product) return product;
-  }
-
+  // A lane observation is not authoritative evidence for a new catalog identity.
+  // The official catalog import resolves unique IDs/SKUs/barcodes atomically.
   return null;
 }
 
@@ -412,7 +394,7 @@ async function upsertXyProductMapping({
   const matchStatus = productId ? "confirmed" : existing?.match_status === "ignored" ? "ignored" : "needs_review";
   const payload = {
     vms_product_id: identity.vmsProductId || null,
-    vms_product_name: vmsProductName,
+    vms_product_name: existing?.vms_product_name || vmsProductName,
     vms_third_party_product_id: identity.thirdPartyProductId || null,
     vms_barcode: identity.barcode || null,
     vms_image_url: identity.imageUrl || null,
@@ -429,9 +411,17 @@ async function upsertXyProductMapping({
   };
 
   if (existing?.id) {
+    // Catalog identity, cost and catalog selling price are not lane observations.
+    // Never let missing lane fields erase catalog metadata or an ignored/reviewed mapping.
+    const updatePayload = machine ? {
+      latest_machine_id: machine.id,
+      latest_vms_machine_id: machine.vms_machine_id,
+      latest_machine_name: machine.name,
+      updated_at: new Date().toISOString(),
+    } : payload;
     const { data, error } = await supabase
       .from("vms_product_mappings")
-      .update(payload)
+      .update(updatePayload)
       .eq("id", existing.id)
       .select("id, vms_product_id, vms_product_name, product_id, match_status, vms_third_party_product_id, vms_barcode")
       .maybeSingle();
@@ -533,48 +523,6 @@ async function cacheXyProductImage(supabase: SupabaseServer, productId: string, 
   }
 
   return supabase.storage.from(XY_PRODUCT_IMAGE_BUCKET).getPublicUrl(path).data.publicUrl;
-}
-
-async function updateMatchedProductFromXy(supabase: SupabaseServer, productId: string, row: JsonRecord, capturedAt: string) {
-  const identity = xyProductIdentity(row);
-  const payload: Record<string, unknown> = {
-    last_vms_seen_at: capturedAt,
-    updated_at: new Date().toISOString(),
-  };
-  if (identity.barcode) payload.barcode = identity.barcode;
-  if (identity.imageUrl) {
-    try {
-      payload.image_url = await cacheXyProductImage(supabase, productId, identity.imageUrl);
-    } catch (error) {
-      console.warn("[xy-vms] Could not cache XY product image; keeping the last stored Snacky image", {
-        product_id: productId,
-        vms_product_id: identity.vmsProductId || null,
-        image_url: identity.imageUrl,
-        error: safeErrorMessage(error),
-      });
-    }
-  }
-  if (identity.productName) payload.name = identity.productName;
-  if (identity.sellingPrice !== null && identity.sellingPrice > 0) {
-    Object.assign(payload, {
-      selling_price: identity.sellingPrice,
-      current_selling_price_lyd: identity.sellingPrice,
-      vms_selling_price_lyd: identity.sellingPrice,
-      selling_price_source: "vms",
-      price_updated_at: new Date().toISOString(),
-    });
-  }
-  if (identity.costPrice !== null && identity.costPrice > 0) {
-    Object.assign(payload, {
-      cost_price: identity.costPrice,
-      current_cost_price_lyd: identity.costPrice,
-      cost_price_source: "vms",
-      price_updated_at: new Date().toISOString(),
-    });
-  }
-
-  const { error } = await supabase.from("products").update(payload).eq("id", productId);
-  if (error) throw new Error(`Could not update matched product ${identity.productName || productId}: ${error.message}`);
 }
 
 async function insertChunks(supabase: SupabaseServer, table: string, rows: JsonRecord[], chunkSize = 200) {
@@ -870,63 +818,92 @@ async function syncMachinesWork(context: SyncContext) {
   return stats;
 }
 
+type XyCatalogImportResult = {
+  vms_product_id: string;
+  product_id: string | null;
+  status: "created" | "linked" | "matched" | "archived" | "review";
+  reason: string | null;
+  image_needs_cache: boolean;
+};
+
 async function syncProductsWork(context: SyncContext) {
   const stats = emptyStats();
   const response = await callXyApi("queryGoodDetails", { shbh: context.config.merchantId });
   const rows = arrayify(response.data);
-  const resolver = await loadProductResolver(context.supabase);
-  const snapshots: JsonRecord[] = [];
-
+  if (!rows.length) throw new Error("XY returned an empty product catalog.");
   stats.rowCount = rows.length;
-  stats.responseSummary = { queryGoodDetails: { code: response.code, message: response.message, rows: rows.length } };
-
-  for (const row of rows) {
+  const catalog = rows.map((row) => {
     const identity = xyProductIdentity(row);
-    const product = findProduct(resolver, row);
-    const productId = product?.id ?? null;
-
-    try {
-      await upsertXyProductMapping({
-        supabase: context.supabase,
-        resolver,
-        row,
-        productId,
-        capturedAt: context.capturedAt,
-        syncRunId: context.syncRunId,
-      });
-      stats.rowsUpdated += 1;
-
-      if (productId) {
-        await updateMatchedProductFromXy(context.supabase, productId, row, context.capturedAt);
-        stats.rowsUpdated += 1;
-      } else {
-        stats.rowsSkipped += 1;
-      }
-    } catch (error) {
-      stats.rowsSkipped += 1;
-      stats.errors.push(safeErrorMessage(error));
+    return {
+      vms_product_id: identity.vmsProductId,
+      name: identity.productName,
+      external_id: identity.thirdPartyProductId || null,
+      barcode: identity.barcode || null,
+      image_url: identity.imageUrl || null,
+      cost: identity.costPrice,
+      selling: identity.sellingPrice,
+      raw: row,
+    };
+  });
+  const { data, error } = await context.supabase.rpc("snacky_import_xy_catalog_v1", {
+    p_rows: catalog,
+    p_run_id: context.syncRunId,
+    p_captured_at: context.capturedAt,
+  });
+  if (error || !Array.isArray(data) || data.length !== catalog.length) {
+    throw new Error("XY catalog import failed: " + (error?.message ?? "invalid import result"));
+  }
+  const results = data as XyCatalogImportResult[];
+  const snapshots: JsonRecord[] = [];
+  const images: Array<{ productId: string; sourceUrl: string }> = [];
+  for (const [index, entry] of catalog.entries()) {
+    const result = results[index];
+    if (result.vms_product_id !== entry.vms_product_id) throw new Error("XY catalog import returned a mismatched identity.");
+    if (result.status === "created") stats.rowsImported += 1;
+    else if (result.product_id) stats.rowsUpdated += 1;
+    else stats.rowsSkipped += 1;
+    if (result.image_needs_cache && result.product_id && entry.image_url) {
+      images.push({ productId: result.product_id, sourceUrl: entry.image_url });
     }
-
     snapshots.push({
       sync_run_id: context.syncRunId,
-      vms_product_id: identity.vmsProductId || null,
-      third_party_product_id: identity.thirdPartyProductId || null,
-      product_id: productId,
-      product_name: identity.productName || identity.vmsProductId || null,
-      barcode: identity.barcode || null,
-      selling_price_lyd: identity.sellingPrice,
-      image_url: identity.imageUrl || null,
-      detail_images: detailImages(row),
-      raw_data: row,
+      vms_product_id: entry.vms_product_id || null,
+      third_party_product_id: entry.external_id,
+      product_id: result.product_id,
+      product_name: entry.name || entry.vms_product_id || null,
+      barcode: entry.barcode,
+      selling_price_lyd: entry.selling,
+      image_url: entry.image_url,
+      detail_images: detailImages(entry.raw),
+      raw_data: entry.raw,
       captured_at: context.capturedAt,
     });
   }
-
-  if (snapshots.length) {
-    await insertChunks(context.supabase, "vms_product_catalog_snapshots", snapshots);
-    stats.rowsImported += snapshots.length;
+  await insertChunks(context.supabase, "vms_product_catalog_snapshots", snapshots);
+  stats.rowsImported += snapshots.length;
+  // Only cache missing/changed images, with bounded parallelism. Catalog import
+  // is already committed, so a picture failure cannot hide a new product.
+  for (let i = 0; i < images.length; i += 5) {
+    await Promise.all(images.slice(i, i + 5).map(async ({ productId, sourceUrl }) => {
+      try {
+        const imageUrl = await cacheXyProductImage(context.supabase, productId, sourceUrl);
+        const { error: imageError } = await context.supabase.from("products")
+          .update({ image_url: imageUrl }).eq("id", productId).eq("active", true);
+        if (imageError) throw imageError;
+      } catch (cause) {
+        stats.errors.push("Could not cache XY product image " + productId + ": " + safeErrorMessage(cause));
+      }
+    }));
   }
-
+  stats.responseSummary = {
+    queryGoodDetails: { code: response.code, message: response.message, rows: rows.length },
+    catalog_import: {
+      created: results.filter((r) => r.status === "created").length,
+      linked: results.filter((r) => r.status === "linked").length,
+      review: results.filter((r) => r.status === "review").map((r) => ({ id: r.vms_product_id, reason: r.reason })),
+      images_requested: images.length,
+    },
+  };
   return stats;
 }
 
@@ -1509,7 +1486,7 @@ async function latestDisplayedXyStockSnapshot(supabase: SupabaseServer) {
 export async function ensureFreshXyRoutePlanningData({
   profile = null,
   stockMaxAgeMs = 10 * 60 * 1000,
-  productMaxAgeMs = 24 * 60 * 60 * 1000,
+  productMaxAgeMs = 10 * 60 * 1000,
   machineMaxAgeMs = 6 * 60 * 60 * 1000,
 }: RoutePlanningRefreshOptions = {}): Promise<{
   outcome: RoutePlanningRefreshOutcome;
@@ -1536,7 +1513,7 @@ export async function ensureFreshXyRoutePlanningData({
 
   const rows = recentRuns ?? [];
   const activeStockSync = rows.find((row) => (
-    ["machine_goods", "all"].includes(String(row.sync_type))
+    ["machines", "products", "machine_goods", "machine_status", "all"].includes(String(row.sync_type))
     && String(row.status) === "running"
     && completedRecently(row.started_at, 5 * 60 * 1000)
   ));
@@ -1549,10 +1526,7 @@ export async function ensureFreshXyRoutePlanningData({
     && ["completed", "completed_with_warnings"].includes(String(row.status))
     && Number(row.rows_imported ?? 0) + Number(row.rows_updated ?? 0) > 0
   ));
-  if (activeStockSnapshot && completedRecently(activeStockSnapshot.captured_at, stockMaxAgeMs)) {
-    return { outcome: "already_fresh", refreshed: false, skipped: "XY lane stock is already fresh.", results: [] };
-  }
-
+  const stockAlreadyFresh = Boolean(activeStockSnapshot && completedRecently(activeStockSnapshot.captured_at, stockMaxAgeMs));
   const results: Array<{ type: string; status: string }> = [];
   try {
     const latestMachines = latestCompleted(["machines", "all"]);
@@ -1562,9 +1536,12 @@ export async function ensureFreshXyRoutePlanningData({
     }
 
     const latestProducts = latestCompleted(["products", "all"]);
-    if (!latestProducts || !completedRecently(latestProducts.completed_at, productMaxAgeMs)) {
+    if (!latestProducts || !completedRecently(latestProducts.started_at ?? latestProducts.completed_at, productMaxAgeMs)) {
       const result = await syncXyProducts({ profile });
       results.push({ type: "products", status: result.status });
+    }
+    if (stockAlreadyFresh) {
+      return { outcome: "already_fresh", refreshed: results.length > 0, skipped: "XY lane stock is already fresh.", results };
     }
 
     const stockResult = await syncXyMachineGoods({ profile });
