@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { latestKnownProductUnitCost, resolvePurchaseUnitCost } from "../src/lib/purchase-cost-memory.ts";
@@ -62,4 +63,17 @@ test("last purchase cost wins over current and average cost", () => {
     current_cost_price_lyd: 4,
     average_cost_lyd: 5,
   }), 6);
+});
+
+
+test("received purchase cost wins over a later XY catalog read", () => {
+  const migration = readFileSync(new URL("../supabase/migrations/20261204004301_preserve_received_purchase_cost_against_xy_sync.sql", import.meta.url), "utf8");
+  assert.match(migration, /new\.cost_price_source is distinct from 'vms'/);
+  assert.match(migration, /l\.id=old\.last_purchase_line_id/);
+  assert.match(migration, /o\.status='received' and o\.voided_at is null/);
+  assert.match(migration, /new\.current_cost_price_lyd:=v_cost/);
+  assert.match(migration, /new\.cost_price_source:='latest_purchase'/);
+  assert.match(migration, /old\.cost_price_source='manual'/);
+  assert.match(migration, /p\.cost_price_source='vms' and p\.last_purchase_line_id=l\.id/);
+  assert.doesNotMatch(migration, /update public\.purchase_order_lines|update public\.inventory_movements|new\.selling_price\s*:=/i);
 });
