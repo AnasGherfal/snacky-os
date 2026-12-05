@@ -32,10 +32,15 @@ test("XY sync exposes mapping-write reduction diagnostics", () => {
   assert.match(goodsSource, /mapping_writes_deduplicated: Math\.max\(0, snapshots\.length - mappingWrites\.length\)/);
 });
 
-test("catalog product sync keeps its existing per-product mapping/update behavior", () => {
+test("official catalog product sync uses one atomic import, not lane mapping writes", () => {
   const productStart = syncSource.indexOf("async function syncProductsWork");
   const productEnd = syncSource.indexOf("async function loadXyMachines", productStart);
   const productSource = syncSource.slice(productStart, productEnd);
-  assert.match(productSource, /await upsertXyProductMapping\(\{/);
-  assert.match(productSource, /await updateMatchedProductFromXy\(/);
+  assert.match(productSource, /callXyApi\("queryGoodDetails"/);
+  assert.equal((productSource.match(/\.rpc\("snacky_import_xy_catalog_v1"/g) ?? []).length, 1);
+  assert.match(productSource, /p_rows: catalog/);
+  assert.match(productSource, /data\.length !== catalog\.length/);
+  assert.match(productSource, /result\.vms_product_id !== entry\.vms_product_id/);
+  assert.doesNotMatch(productSource, /await upsertXyProductMapping\(\{|await updateMatchedProductFromXy\(/);
+  assert.match(productSource, /if \(shouldSnapshot\)/);
 });

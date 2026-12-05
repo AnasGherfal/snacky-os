@@ -35,6 +35,34 @@ export default async function OperatorPage() {
     );
   }
 
+  // Incident records are private to the signed-in operator. Use their own
+  // authenticated session and an explicit team-member filter as well as RLS.
+  const incidentResult = profile.team_member_id
+    ? await supabase.from("operator_incidents")
+      .select("id,incident_date,description,severity,status,deduction_amount_lyd")
+      .eq("operator_id", profile.team_member_id)
+      .order("incident_date", { ascending: false })
+      .order("created_at", { ascending: false })
+    : null;
+  const ownIncidents = incidentResult?.data ?? [];
+  const incidentStatus = (status: string) => {
+    switch (status) {
+      case "pending": return tr("Pending review", "قيد المراجعة");
+      case "approved": return tr("Approved", "معتمد");
+      case "applied_to_payroll": return tr("Applied to payroll", "تم الخصم من المرتب");
+      case "cancelled": return tr("Cancelled", "ملغى");
+      default: return status;
+    }
+  };
+  const incidentSeverity = (severity: string) => {
+    switch (severity) {
+      case "level_1_small": return tr("Minor", "بسيطة");
+      case "level_2_medium": return tr("Medium", "متوسطة");
+      case "level_3_serious": return tr("Serious", "جسيمة");
+      case "level_4_critical": return tr("Critical", "حرجة");
+      default: return severity;
+    }
+  };
   const canManageAllRoutes = canManageOperations(profile);
   const accessibleOperatorIds = await loadAccessibleOperatorIds(supabase, profile);
   const routeSelect = "id, route_date, status, operator_id, route_stops(id, status, stop_order, machine_id)";
@@ -91,6 +119,34 @@ export default async function OperatorPage() {
           subtitle={tr("Pick up stock, complete visits and return remaining products.", "استلم المخزون وأكمل الزيارات وأعد المنتجات المتبقية.")}
           action={<div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end"><PrimaryButton href="/operator/routes">{tr("All my routes", "كل جولاتي")}</PrimaryButton><SecondaryButton href="/cash-handling/deposit">{tr("Deposit cash bags", "إيداع أكياس النقدية")}</SecondaryButton></div>}
         />
+
+        {profile.team_member_id ? (
+          <SectionCard>
+            <div className="p-4" dir={locale === "ar" ? "rtl" : "ltr"}>
+              <h2 className="text-base font-semibold text-slate-900">{tr("Performance & deductions", "الأداء والخصومات")}</h2>
+              <p className="mt-1 text-sm text-slate-600">{tr("Your own recorded incidents. Pending entries are not approved deductions. Contact management to provide an explanation or request a correction.", "سجل المخالفات الخاص بك فقط. المخالفات قيد المراجعة ليست خصومات معتمدة. تواصل مع الإدارة لتقديم توضيح أو طلب تصحيح.")}</p>
+              {incidentResult?.error ? (
+                <p role="alert" className="mt-3 text-sm text-rose-700">{tr("Could not load your incident history. Refresh to try again.", "تعذر تحميل سجل المخالفات. حدّث الصفحة للمحاولة مرة أخرى.")}</p>
+              ) : ownIncidents.length === 0 ? (
+                <p className="mt-3 text-sm text-slate-600">{tr("No recorded incidents.", "لا توجد مخالفات مسجلة.")}</p>
+              ) : (
+                <div className="mt-3 space-y-3">
+                  {ownIncidents.map((incident) => (
+                    <article key={incident.id} className="rounded-xl border border-slate-200 bg-white p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p dir="ltr" className="text-sm font-semibold tabular-nums text-slate-700">{incident.incident_date}</p>
+                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${incident.status === "pending" ? "bg-amber-100 text-amber-950" : "bg-slate-100 text-slate-700"}`}>{incidentStatus(String(incident.status))}</span>
+                      </div>
+                      <p className="mt-2 break-words text-sm text-slate-900">{incident.description}</p>
+                      <p className="mt-2 text-xs text-slate-600">{tr("Severity", "درجة المخالفة")}: {incidentSeverity(String(incident.severity))}</p>
+                      <p className="mt-2 text-sm font-semibold text-slate-800">{incident.status === "cancelled" ? tr("No deduction", "لا يوجد خصم") : incident.status === "pending" && Number(incident.deduction_amount_lyd) === 0 ? tr("Deduction not decided", "لم تحدد قيمة الخصم") : `${incident.status === "pending" ? tr("Proposed deduction", "الخصم المقترح") : tr("Deduction", "الخصم")}: ${Number(incident.deduction_amount_lyd).toFixed(2)} LYD`}</p>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          </SectionCard>
+        ) : null}
 
         {featuredRoute && featuredSummary ? (
           <section aria-labelledby="operator-home-next-route-title"
