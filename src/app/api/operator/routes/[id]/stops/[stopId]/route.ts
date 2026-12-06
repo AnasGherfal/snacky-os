@@ -997,8 +997,8 @@ export async function GET(
         const productId = String(row.product_id ?? "").trim();
         const product = productOptionById.get(productId);
         const planned = plannedBySlot.get(slotCode) ?? null;
-        const priceLyd = latestPriceBySlot.get(slotCode)
-          ?? (Number(product?.vmsSellingPriceLyd ?? 0) > 0 ? Number(product?.vmsSellingPriceLyd) : null);
+        // A catalog price is not evidence of this particular lane’s programmed price.
+        const priceLyd = latestPriceBySlot.get(slotCode) ?? null;
         return {
           slotCode,
           productId: productId || null,
