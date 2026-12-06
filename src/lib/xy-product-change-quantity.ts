@@ -71,3 +71,19 @@ export function isRetryableXyProductResponse(response: { httpStatus: number; mes
     || response.httpStatus >= 500
     || /设备不在线|device\s*(?:is\s*)?offline|machine\s*(?:is\s*)?offline|not\s+online|timeout|temporar(?:y|ily)|try again|busy/i.test(String(response.message ?? ""));
 }
+
+/** Recover a label/price change using the current count, never an old target
+ * count. Call only after validating that this is still the latest authorized
+ * change for the physical lane. Unknown third-party SKUs are not overwritten. */
+export function stockPreservingRecoveryQuantity(
+  item: {previous_vms_product_id:string;target_vms_product_id:string;target_price_lyd:number},
+  lane: {vmsProductId:string|null;priceLyd:number|null;currentQty:number|null;capacity:number|null},
+): number|null {
+  if(!lane.vmsProductId || (lane.vmsProductId!==item.previous_vms_product_id && lane.vmsProductId!==item.target_vms_product_id)
+     || /^(?:0+|null|undefined)$/i.test(lane.vmsProductId)
+     || lane.currentQty===null || !Number.isSafeInteger(lane.currentQty)||lane.currentQty<0
+     || lane.capacity===null || !Number.isSafeInteger(lane.capacity)||lane.capacity<=0||lane.currentQty>lane.capacity
+     || lane.priceLyd===null||!Number.isFinite(lane.priceLyd)||lane.priceLyd<=0
+     || !Number.isFinite(Number(item.target_price_lyd))||Number(item.target_price_lyd)<=0) return null;
+  return lane.currentQty;
+}
