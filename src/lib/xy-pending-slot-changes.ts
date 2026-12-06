@@ -2,7 +2,7 @@ import "server-only";
 
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { readXyMachineLayout, setXySlotProduct, verifyXySlot } from "@/lib/xy-vms-control";
-import { isSafeStockPreservingQueuedRelabel, queuedProductReadbackMatches, isRetryableXyProductResponse } from "@/lib/xy-product-change-quantity";
+import { isSafeStockPreservingQueuedRelabel, queuedProductReadbackMatches, isRetryableXyProductResponse, stockPreservingRecoveryQuantity } from "@/lib/xy-product-change-quantity";
 
 type PendingChange = {
   id: string;
@@ -117,16 +117,19 @@ export async function retryPendingXySlotChanges() {
           report.verified++;
           continue;
         }
-        // The target SKU arrived. Never resend an old quantity just to correct
-        // a delayed price or stock read. Continue read-only verification.
-        await setState("pending", "XY reports target product; remaining price/explicit stock verification pending. No stale stock overwrite.");
-        report.waiting++;
-        continue;
+        // Relabels can repair a wrong price using the current quantity.
+        // Explicit stock instructions must never replay an old count.
+        if (!safePreserveStockRelabel) {
+          await setState("pending", "XY reports target product; remaining price/explicit stock verification pending. No stale stock overwrite.");
+          report.waiting++;
+          continue;
+        }
       }
-      if (before.vmsProductId !== item.previous_vms_product_id
+      const recoveryQty = safePreserveStockRelabel ? stockPreservingRecoveryQuantity(item,before) : null;
+      if (safePreserveStockRelabel ? recoveryQty===null : (before.vmsProductId !== item.previous_vms_product_id
         || (safeZeroStockRelabel
             ? before.currentQty > item.previous_stock_qty
-            : before.currentQty !== item.previous_stock_qty)) {
+            : before.currentQty !== item.previous_stock_qty))) {
         // Stock-preserving relabels must NEVER overwrite a changed quantity,
         // even if sales reduced the stock while XY was disconnected.
         await setState("conflict", "XY product or quantity changed since queueing; manual review required.");
@@ -136,25 +139,45 @@ export async function retryPendingXySlotChanges() {
 
       // Revalidate authorization against current catalog and machine configuration
       // before any retry. A historical edit must never overwrite a later visit.
-      const [{data: mappings,error: mappingError},{data: hidden,error: hiddenError},{data: machine,error: machineError},{data: newerStops,error: newerError},{data: latestStop,error: latestStopError}] = await Promise.all([
+      const [{data: mappings,error: mappingError},{data: hidden,error: hiddenError},{data: machine,error: machineError},{data: newerStops,error: newerError},{data: latestStop,error: latestStopError},{data: newerProduct,error: newerProductError},{data: newerPrice,error: newerPriceError},{data: activeQuantity,error: activeQuantityError}] = await Promise.all([
         db.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").or(`product_id.eq.${item.target_product_id},vms_product_id.eq.${item.target_vms_product_id}`).limit(100),
         db.from("xy_hidden_machine_selections").select("slot_code").eq("machine_id",item.machine_id),
         db.from("machines").select("vms_machine_id").eq("id",item.machine_id).maybeSingle(),
         db.from("route_stops").select("id").eq("machine_id",item.machine_id).neq("id",item.route_stop_id).gt("arrived_at",item.created_at).limit(1),
         db.from("route_stops").select("status,route_id,machine_id").eq("id",item.route_stop_id).maybeSingle(),
+        db.from("xy_pending_slot_changes").select("id").eq("machine_id",item.machine_id).eq("slot_code",item.slot_code).gt("created_at",item.created_at).neq("status","cancelled").limit(1),
+        db.from("xy_stop_quantity_syncs").select("id").eq("machine_id",item.machine_id).eq("slot_code",item.slot_code).gt("updated_at",item.created_at).not("target_price_lyd","is",null).neq("status","cancelled").limit(1),
+        db.from("xy_stop_quantity_syncs").select("id").eq("machine_id",item.machine_id).eq("slot_code",item.slot_code).eq("status","pending").limit(1),
       ]);
-      if(mappingError||hiddenError||machineError||newerError||latestStopError) throw new Error("Cannot revalidate current mapping/visit before retry.");
-      if(!machine||String(machine.vms_machine_id)!==item.vms_machine_id||!latestStop||latestStop.route_id!==item.route_id||latestStop.machine_id!==item.machine_id||["skipped","canceled","cancelled"].includes(String(latestStop.status))||(newerStops??[]).length||(hidden??[]).some(row=>Number(row.slot_code)===Number(item.slot_code))||!(mappings??[]).length||(mappings??[]).length>=100||(mappings??[]).some(row=>row.product_id!==item.target_product_id||String(row.vms_product_id)!==item.target_vms_product_id)||item.target_stock_qty>before.capacity) {
+      if(mappingError||hiddenError||machineError||newerError||latestStopError||newerProductError||newerPriceError||activeQuantityError) throw new Error("Cannot revalidate current mapping/visit before retry.");
+      if(!machine||String(machine.vms_machine_id)!==item.vms_machine_id||!latestStop||latestStop.route_id!==item.route_id||latestStop.machine_id!==item.machine_id||["skipped","canceled","cancelled"].includes(String(latestStop.status))||(newerStops??[]).length||(newerProduct??[]).length||(newerPrice??[]).length||(hidden??[]).some(row=>Number(row.slot_code)===Number(item.slot_code))||!(mappings??[]).length||(mappings??[]).length>=100||(mappings??[]).some(row=>row.product_id!==item.target_product_id||String(row.vms_product_id)!==item.target_vms_product_id)||(!safePreserveStockRelabel&&item.target_stock_qty>before.capacity)) {
         await setState("conflict","Machine, mapping, lane capacity or newer refill changed; old command not resent.");
         report.conflicts++;
         continue;
       }
+      if ((activeQuantity??[]).length && !safePreserveStockRelabel) {
+        await setState("pending","Another lane quantity instruction is pending; waiting for safe coordination.");
+        report.waiting++;
+        continue;
+      }
+      // Refresh immediately before sending the combined XY command. A fresh
+      // count replaces the historical count only for a stock-preserving edit.
+      // A second read guards changes during DB checks, not an atomic XY CAS.
+      const freshRows = (await readXyMachineLayout(item.vms_machine_id)).filter(row=>Number(row.slotCode)===Number(item.slot_code));
+      const fresh = freshRows.length===1 && freshRows[0].slotCode===item.slot_code ? freshRows[0] : null;
+      if(!fresh || fresh.vmsProductId!==before.vmsProductId || fresh.priceLyd!==before.priceLyd || fresh.capacity!==before.capacity || fresh.currentQty!==before.currentQty){
+        await setState("pending","XY changed during safety checks; retrying with a fresh read.");
+        report.waiting++;
+        continue;
+      }
+      const desiredQty = safePreserveStockRelabel ? stockPreservingRecoveryQuantity(item,fresh) : item.target_stock_qty;
+      if(desiredQty===null){await setState("pending","Fresh lane stock unavailable.");report.waiting++;continue;}
       const write = await setXySlotProduct({
         vmsMachineId: item.vms_machine_id,
         slotCode: item.slot_code,
         vmsProductId: item.target_vms_product_id,
         priceLyd: Number(item.target_price_lyd),
-        stockQty: item.target_stock_qty,
+        stockQty: desiredQty,
       });
       if (!write.accepted) {
         if (isRetryableXyProductResponse(write)) {
@@ -171,7 +194,7 @@ export async function retryPendingXySlotChanges() {
         slotCode: item.slot_code,
         expectedVmsProductId: item.target_vms_product_id,
         expectedPriceLyd: Number(item.target_price_lyd),
-        expectedStockQty: item.target_stock_qty,
+        expectedStockQty: desiredQty,
       });
       if (!verified.verified && !(verified.state && queuedProductReadbackMatches(item,verified.state,safePreserveStockRelabel))) {
         // Vendor accepted; retry is idempotent if XY subsequently reports the exact target.
