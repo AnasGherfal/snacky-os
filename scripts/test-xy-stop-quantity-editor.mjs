@@ -371,3 +371,14 @@ test("operator cannot complete a stop with an unsaved product replacement",()=>{
  const live=read("src/app/api/operator/routes/[id]/stops/[stopId]/xy-live-layout/route.ts");
  assert.match(live,/eq\("match_status", "confirmed"\)/);
 });
+
+test("machine price and catalog reference remain separate and replacement can be reverted",()=>{
+ const api=read("src/app/api/operator/routes/[id]/stops/[stopId]/route.ts");
+ const editor=read("src/components/operator/MachineStockQuickEditor.tsx");
+ const page=read("src/app/operator/routes/[id]/stops/[stopId]/page.tsx");
+ assert.match(api,/const priceLyd = latestPriceBySlot.get\(slotCode\) \?\? null;/);
+ assert.match(editor,/XY price differs from catalog reference/);
+ assert.match(editor,/Check the location-specific price before changing it/);
+ assert.match(page,/currentSellingPriceLyd: p.currentSellingPriceLyd/);
+ assert.match(page,/productId === productId\) delete next\[slotCode\]/);
+});
