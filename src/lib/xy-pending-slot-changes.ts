@@ -112,7 +112,7 @@ export async function retryPendingXySlotChanges() {
         continue;
       }
       if (before.vmsProductId === item.target_vms_product_id) {
-        if (queuedProductReadbackMatches(item,before,safePreserveStockRelabel || safeZeroStockRelabel)) {
+        if (queuedProductReadbackMatches(item,before,safePreserveStockRelabel)) {
           await setState("verified", null);
           report.verified++;
           continue;
@@ -173,7 +173,7 @@ export async function retryPendingXySlotChanges() {
         expectedPriceLyd: Number(item.target_price_lyd),
         expectedStockQty: item.target_stock_qty,
       });
-      if (!verified.verified && !(verified.state && queuedProductReadbackMatches(item,verified.state,safePreserveStockRelabel||safeZeroStockRelabel))) {
+      if (!verified.verified && !(verified.state && queuedProductReadbackMatches(item,verified.state,safePreserveStockRelabel))) {
         // Vendor accepted; retry is idempotent if XY subsequently reports the exact target.
         await setState("pending", "XY accepted the update but readback has not verified it yet.");
         report.waiting++;
