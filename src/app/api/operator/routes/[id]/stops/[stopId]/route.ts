@@ -1,3 +1,4 @@
+import { isRouteScopeId } from "@/lib/route-scope-id";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { NextResponse } from "next/server";
 import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
@@ -279,7 +280,7 @@ export async function GET(
 ) {
   const { id: routeId, stopId } = await params;
   const catalogOnly = new URL(request.url).searchParams.get("catalog") === "all";
-  if (!isUuid(routeId) || !isUuid(stopId)) {
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) {
     return NextResponse.json({ success: false, code: "INVALID_ROUTE_SCOPE", error: "Invalid route or stop id." }, { status: 400, headers: jsonHeaders() });
   }
   const accessToken = await getAuthAccessToken();
@@ -1140,7 +1141,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string; stopId: string }> },
 ) {
   const { id: routeId, stopId } = await params;
-  if (!isUuid(routeId) || !isUuid(stopId)) {
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) {
     return NextResponse.json({ success: false, code: "INVALID_ROUTE_SCOPE", error: "Invalid route or stop id." }, { status: 400, headers: jsonHeaders() });
   }
   const requestTimestamp = new Date().toISOString();
