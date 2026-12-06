@@ -292,7 +292,7 @@ export async function POST(
       if(pending?.length||relabels?.length)return NextResponse.json({success:false,error:"Machine has pending XY edits. Wait for them to settle or record an unresolved exception."},{status:409});
       let layout;
       try{layout=await readXyMachineLayout(vmsMachineId);}catch{return NextResponse.json({success:false,code:"XY_LIVE_UNAVAILABLE",error:"XY unavailable. Recheck or record an unresolved exception."},{status:503});}
-      const prepared=prepareFinalXyReadback(layout,(expected??[]).map(row=>clean(row.slot_code)),(hidden??[]).map(row=>clean(row.slot_code)));
+      const prepared=prepareFinalXyReadback(layout,(expected??[]).map(row=>clean(row.slot_code)),(hidden??[]).map(row=>clean(row.slot_code)), context.stop.machine_id);
       const result=compareFinalXyReadback(payload.reviewedSelections,prepared.rows,prepared.expectedCodes);
       if(prepared.problems.length)return NextResponse.json({success:false,code:"XY_QUANTITY_MISMATCH",error:"Machine selection coverage is incomplete. Recheck the current machine.",mismatches:prepared.problems},{status:409});
       if(!result.verified)return NextResponse.json({success:false,code:"XY_QUANTITY_MISMATCH",error:"Machine selections changed or are incomplete. Read the final machine again before leaving.",mismatches:result.problems},{status:409});
