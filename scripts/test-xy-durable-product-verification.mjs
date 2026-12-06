@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {queuedProductReadbackMatches,isSafeStockPreservingQueuedRelabel,isRetryableXyProductResponse} from "../src/lib/xy-product-change-quantity.ts";
+import {queuedProductReadbackMatches,isSafeStockPreservingQueuedRelabel,isRetryableXyProductResponse,stockPreservingRecoveryQuantity} from "../src/lib/xy-product-change-quantity.ts";
 const read=p=>fs.readFileSync(new URL("../"+p,import.meta.url),"utf8");
 const item={previous_stock_qty:7,target_stock_qty:7,target_vms_product_id:"0001",target_price_lyd:5,smart_route_swap:false,physical_change_confirmed:false,lane_disabled_confirmed:false,zero_stock_relabel:false};
 const lane={vmsProductId:"0001",priceLyd:5,currentQty:2,capacity:16};
@@ -30,7 +30,7 @@ test("normal product write reserves one durable intent before contacting XY",()=
 });
 test("background retry never restores an old count after the target product arrives",()=>{
  const worker=read("src/lib/xy-pending-slot-changes.ts");
- const target=worker.slice(worker.indexOf("if (before.vmsProductId === item.target_vms_product_id)"),worker.indexOf("if (before.vmsProductId !== item.previous_vms_product_id"));
+ const target=worker.slice(worker.indexOf("if (before.vmsProductId === item.target_vms_product_id)"),worker.indexOf("const recoveryQty = safePreserveStockRelabel"));
  assert.match(target,/queuedProductReadbackMatches\(item,before,safePreserveStockRelabel\)/);
  assert.doesNotMatch(target,/setXySlotProduct/);
  assert.match(target,/await setState\("pending"/);
@@ -39,4 +39,25 @@ test("background retry never restores an old count after the target product arri
  assert.match(worker,/mappings\?\?\[\]/);
  assert.match(worker,/isRetryableXyProductResponse\(write\)/);
  assert.match(worker,/XY lane data temporarily incomplete or ambiguous/);
+});
+
+test("repair uses current stock when SKU/price are wrong, and refuses unknown SKU or unsafe data",()=>{
+ const requested={...item,previous_vms_product_id:"0096"};
+ assert.equal(stockPreservingRecoveryQuantity(requested,{...lane,priceLyd:3}),2);
+ assert.equal(stockPreservingRecoveryQuantity(requested,{...lane,vmsProductId:"0096",currentQty:11,priceLyd:3}),11);
+ assert.equal(stockPreservingRecoveryQuantity(requested,{...lane,currentQty:0}),0);
+ for(const bad of [{vmsProductId:"9999"},{currentQty:null},{currentQty:17},{capacity:0},{priceLyd:null}])assert.equal(stockPreservingRecoveryQuantity(requested,{...lane,...bad}),null);
+});
+test("post-refill scan reopens current verified commands, but never sends XY writes itself",()=>{
+ const scan=read("src/lib/xy-post-refill-recovery.ts"), cron=read("src/app/api/cron/xy-vms/route.ts"),worker=read("src/lib/xy-pending-slot-changes.ts");
+ assert.match(cron,/await recoverRecentXyConfiguration\(\)/);
+ assert.match(scan,/status:"pending"/);
+ assert.match(scan,/row.status!=="verified"&&row.status!=="conflict"/);
+ assert.match(scan,/seen.has\(k\)/);
+ assert.match(scan,/observedAt<=referenceAt/);
+ assert.match(scan,/newer.data/);
+ assert.doesNotMatch(scan,/setXySlotProduct\(/);
+ assert.match(worker,/stockQty: desiredQty/);
+ assert.match(worker,/expectedStockQty: desiredQty/);
+ assert.match(worker,/fresh.currentQty!==before.currentQty/);
 });
