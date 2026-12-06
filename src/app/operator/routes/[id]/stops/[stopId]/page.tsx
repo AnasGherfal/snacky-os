@@ -1529,12 +1529,13 @@ export default function MachineStopPage() {
         ? `/api/operator/routes/${routeId}/stops/${stopId}/xy-slot-product`
         : `/api/operator/routes/${routeId}/stops/${stopId}/xy-final-quantities`;
       const body = productChanged ? {
-        slotCode, productId: chosenProductId, queueOnOffline: true,
+        slotCode, productId: chosenProductId, expectedVmsProductId: slot.vmsProductId, queueOnOffline: true,
         ...(hasStock ? { actualSlotQty: selectionFinalQtys[slotCode] } : {}),
         ...(hasPrice ? { priceLyd: selectionPrices[slotCode] } : {}),
       } : {
         selections: [{
           slotCode,
+          expectedVmsProductId: slot.vmsProductId,
           ...(hasStock ? { finalQty: selectionFinalQtys[slotCode] } : {}),
           ...(hasPrice ? { priceLyd: selectionPrices[slotCode] } : {}),
         }],
@@ -1710,6 +1711,7 @@ export default function MachineStopPage() {
       const selectionCodes = new Set([...Object.keys(selectionFinalQtys), ...Object.keys(selectionPrices)]);
       const selections = Array.from(selectionCodes).map((slotCode) => ({
         slotCode,
+        expectedVmsProductId: stopData.machineLayout?.find(slot => slot.slotCode === slotCode)?.vmsProductId ?? null,
         ...(Object.hasOwn(selectionFinalQtys, slotCode) ? { finalQty: selectionFinalQtys[slotCode] } : {}),
         ...(Object.hasOwn(selectionPrices, slotCode) ? { priceLyd: selectionPrices[slotCode] } : {}),
       }));
