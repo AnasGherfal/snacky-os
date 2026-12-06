@@ -63,7 +63,7 @@ export function MachineStockQuickEditor({
   unmappedSelections?: string[];
   productOptions?: Array<{
     id: string; name: string; imageUrl?: string | null;
-    sku?: string | null; barcode?: string | null; brand?: string | null;
+    sku?: string | null; barcode?: string | null; brand?: string | null; currentSellingPriceLyd?: number | null;
   }>;
   productSelections?: Record<string, string>;
   onSelectProduct?: (slotCode: string, productId: string) => void;
@@ -249,6 +249,8 @@ export function MachineStockQuickEditor({
                     const selectedProduct = productOptions.find((p) => p.id === selectedProductId);
                     const selectedName = selectedProduct?.name ?? slot.productName;
                     const replacementSelected = Object.hasOwn(productSelections, slot.slotCode);
+                    const catalogPrice = Number(selectedProduct?.currentSellingPriceLyd ?? 0);
+                    const priceDiffers = !replacementSelected && catalogPrice > 0 && slot.priceLyd != null && Math.abs(catalogPrice - slot.priceLyd) > 0.001;
                     const selectedImageUrl = replacementSelected
                       ? selectedProduct?.imageUrl ?? null
                       : slot.imageUrl ?? selectedProduct?.imageUrl ?? null;
@@ -284,6 +286,8 @@ export function MachineStockQuickEditor({
                             ? "—" : units(slot.currentQty)}</strong>
                           {" · "}{tr("Capacity", "السعة")}: {slot.capacity}
                         </span>
+                        {!slot.productId ? <p className="mt-2 text-xs font-semibold text-amber-900">{tr("XY product is not linked to Snacky yet. Verify the product identity.", "منتج XY غير مربوط بسناكي بعد. تحقق من الصنف.")}</p> : null}
+                        {priceDiffers ? <p className="mt-2 rounded-md bg-amber-50 p-2 text-xs font-semibold text-amber-950">{tr("XY price differs from catalog reference", "سعر XY يختلف عن السعر المرجعي")}: <bdi>{Number(slot.priceLyd).toFixed(2)} / {catalogPrice.toFixed(2)} LYD</bdi>. {tr("Check the location-specific price before changing it.", "تحقق من سعر الموقع قبل التعديل.")}</p> : null}
                         {onSelectProduct ? (
                           <div className="mt-2">
                             <span className="block text-xs font-semibold text-slate-700">{tr("Product", "المنتج")}</span>
