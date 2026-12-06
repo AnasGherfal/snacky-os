@@ -142,7 +142,7 @@ export async function retryPendingXySlotChanges() {
         db.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").or(`product_id.eq.${item.target_product_id},vms_product_id.eq.${item.target_vms_product_id}`).limit(100),
         db.from("xy_hidden_machine_selections").select("slot_code").eq("machine_id",item.machine_id),
         db.from("machines").select("vms_machine_id").eq("id",item.machine_id).maybeSingle(),
-        db.from("route_stops").select("id").eq("machine_id",item.machine_id).neq("id",item.route_stop_id).gt("arrived_at",item.created_at).limit(1),
+        db.from("route_stops").select("id").eq("machine_id",item.machine_id).neq("id",item.route_stop_id).or(`arrived_at.gt.${item.created_at},completed_at.gt.${item.created_at}`).limit(1),
         db.from("route_stops").select("status,route_id,machine_id").eq("id",item.route_stop_id).maybeSingle(),
         db.from("xy_pending_slot_changes").select("id").eq("machine_id",item.machine_id).eq("slot_code",item.slot_code).gt("created_at",item.created_at).neq("status","cancelled").limit(1),
         db.from("xy_stop_quantity_syncs").select("id").eq("machine_id",item.machine_id).eq("slot_code",item.slot_code).gt("updated_at",item.created_at).not("target_price_lyd","is",null).neq("status","cancelled").limit(1),
