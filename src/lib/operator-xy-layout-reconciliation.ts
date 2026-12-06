@@ -26,6 +26,7 @@ export type OperatorXyLayoutSlot = {
 };
 
 export type LiveOperatorXySlot = {
+  mappingStatus?: "confirmed" | "unmapped" | "unavailable";
   slotCode: string;
   vmsProductId: string | null;
   productId: string | null;
@@ -114,8 +115,10 @@ export function mergeOperatorXyLiveLayout(
     }
 
     const identicalProduct = Boolean(prior && previousVendorId === vendorProductId);
-    // Direct API explicitly reports confirmed mappings; null means unresolved.
-    const productId = meaningfulProduct(direct.productId);
+    // Keep a known identical vendor identity during a temporary mapping lookup
+    // outage. A successful lookup that reports no mapping must not revive it.
+    const productId = meaningfulProduct(direct.productId) ??
+      (identicalProduct && direct.mappingStatus !== "unmapped" ? prior?.productId ?? null : null);
     const productName = clean(direct.productName)
       || (identicalProduct ? prior?.productName || "" : "")
       || `XY product ${vendorProductId}`;
