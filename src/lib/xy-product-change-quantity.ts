@@ -48,3 +48,26 @@ export function isSafeStockPreservingQueuedRelabel(item: {
     && item.previous_stock_qty >= 0
     && item.target_stock_qty === item.previous_stock_qty;
 }
+
+/** A relabel never owns the stock count after it has landed. A later sale or
+ * refill may legitimately change that count. Explicit quantity edits remain
+ * strict. This decision is read-only: it never authorizes a new remote write. */
+export function queuedProductReadbackMatches(
+  item: { target_vms_product_id: string; target_price_lyd: number; target_stock_qty: number },
+  lane: { vmsProductId: string | null; priceLyd: number | null; currentQty: number | null; capacity: number | null },
+  preservesStock: boolean,
+) {
+  return lane.vmsProductId === item.target_vms_product_id
+    && lane.priceLyd !== null && Number.isFinite(lane.priceLyd) && lane.priceLyd > 0
+    && Math.abs(lane.priceLyd - Number(item.target_price_lyd)) < 0.001
+    && lane.currentQty !== null && Number.isSafeInteger(lane.currentQty) && lane.currentQty >= 0
+    && lane.capacity !== null && Number.isSafeInteger(lane.capacity) && lane.capacity > 0 && lane.currentQty <= lane.capacity
+    && (preservesStock || lane.currentQty === item.target_stock_qty);
+}
+
+/** HTTP/network failures do not establish whether a command reached XY. */
+export function isRetryableXyProductResponse(response: { httpStatus: number; message?: string | null }) {
+  return response.httpStatus === 408 || response.httpStatus === 425 || response.httpStatus === 429
+    || response.httpStatus >= 500
+    || /设备不在线|device\s*(?:is\s*)?offline|machine\s*(?:is\s*)?offline|not\s+online|timeout|temporar(?:y|ily)|try again|busy/i.test(String(response.message ?? ""));
+}
