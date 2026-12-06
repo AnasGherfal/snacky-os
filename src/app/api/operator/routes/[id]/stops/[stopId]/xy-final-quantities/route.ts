@@ -5,7 +5,7 @@ import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { readXyMachineLayout } from "@/lib/xy-vms-control";
 
-type SlotInput = { slotCode?: unknown; finalQty?: unknown; priceLyd?: unknown };
+type SlotInput = { slotCode?: unknown; finalQty?: unknown; priceLyd?: unknown; expectedVmsProductId?: unknown };
 const clean = (value: unknown) => String(value ?? "").trim();
 const whole = (value: unknown) => value !== null && value !== undefined
   && typeof value !== "boolean" && String(value).trim() !== ""
@@ -45,7 +45,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
   const applyImmediately = payload.applyImmediately === true;
   const selections = payload.selections as SlotInput[];
-  const requested = new Map<string, { finalQty: number | null; priceLyd: number | null }>();
+  const requested = new Map<string, { finalQty: number | null; priceLyd: number | null; expectedVmsProductId?: string }>();
   for (const value of selections) {
     const slotCode = clean(value?.slotCode);
     const hasStock = value?.finalQty !== undefined && value?.finalQty !== null;
@@ -60,7 +60,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         || Math.abs(priceLyd * 100 - Math.round(priceLyd * 100)) > 0.0001))) {
       return NextResponse.json({ error: "Each selection must have a valid final quantity and/or price in LYD." }, { status: 400 });
     }
-    requested.set(slotCode, { finalQty, priceLyd });
+    const expectedVmsProductId = value.expectedVmsProductId === undefined ? undefined : clean(value.expectedVmsProductId);
+    if (expectedVmsProductId !== undefined && (!expectedVmsProductId || /^(?:0+|null|undefined)$/i.test(expectedVmsProductId))) return NextResponse.json({error:"Refresh XY to verify the product before saving."},{status:409});
+    requested.set(slotCode, { finalQty, priceLyd, expectedVmsProductId });
   }
   if (requested.size === 0) return NextResponse.json({ ok: true, queued: 0 });
 
@@ -113,7 +115,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { finalQty, priceLyd } = selection;
     const slot = bySlot.get(slotCode);
     const liveSlot = directBySlot.get(slotCode);
-    if (applyImmediately && directSlots && !liveSlot) {
+    if (directSlots && (!liveSlot || directSlots.filter(row => Number(row.slotCode) === Number(slotCode)).length !== 1)) {
       return NextResponse.json({ error: `Selection ${slotCode} is not present in XY's current layout.` }, { status: 409 });
     }
     // A direct but incomplete read is not an offline read. Never combine a
@@ -126,6 +128,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       || (finalQty !== null && finalQty > capacity)) {
       return NextResponse.json({ error: `Selection ${slotCode} is missing XY mapping, reliable stock/capacity, or exceeds its capacity.` }, { status: 409 });
     }
+    if (selection.expectedVmsProductId !== undefined && selection.expectedVmsProductId !== vmsProductId) return NextResponse.json({error:`Selection ${slotCode} product changed. Refresh XY and check the physical lane again.`},{status:409});
     const originalPrice = directSlots ? liveSlot?.priceLyd : priceBySlot.get(slotCode);
     if (priceLyd !== null && (!originalPrice || !Number.isFinite(originalPrice) || originalPrice <= 0)) {
       return NextResponse.json({ error: `Selection ${slotCode} has no reliable previous XY price; retry after refreshing XY.` }, { status: 409 });
