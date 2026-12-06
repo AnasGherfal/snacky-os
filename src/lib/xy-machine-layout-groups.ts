@@ -120,7 +120,10 @@ export function machineSelectionVisibility<T extends { slotCode: string }>(
     if (lane === null) return null;
     return sparse && lane >= 46 && lane <= 50 ? 5 : Math.floor((lane - 1) / 10);
   };
-  return rows.map(row => {
+  const visibleRows = rows.length ? rows : reviews.some(review => physicalRow(review.slotCode) !== null)
+    ? Array.from({ length: SNACKY_PHYSICAL_ROW_COUNT }, (_, rowIndex) => ({ rowIndex, slots: [] as T[] }))
+    : [];
+  return visibleRows.map(row => {
     const rowReviews = [...reviewByCode.values()].filter(review =>
       physicalRow(review.slotCode) === row.rowIndex && !assignedCodes.has(review.slotCode));
     const evidenceCodes = new Set([...row.slots.map(slot => selectionDisplayCode(slot.slotCode)), ...rowReviews.map(review => review.slotCode)]);
@@ -135,6 +138,7 @@ export function machineSelectionVisibility<T extends { slotCode: string }>(
     }
     return {
       ...row,
+      slots: [...row.slots],
       reviews: rowReviews.sort((a,b) => Number(a.slotCode) - Number(b.slotCode)),
       unreportedCodes,
       reviewByCode,
