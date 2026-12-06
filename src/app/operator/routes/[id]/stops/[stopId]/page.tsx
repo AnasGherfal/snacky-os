@@ -1539,7 +1539,7 @@ export default function MachineStopPage() {
           ...(hasPrice ? { priceLyd: selectionPrices[slotCode] } : {}),
         }],
         applyImmediately: true,
-        preferCachedBaseline: xyLiveState.state !== "live",
+        preferCachedBaseline: xyLiveState.state !== "live" && xyLiveState.state !== "partial",
       };
       const response = await fetchWithTimeout(endpoint, {
         method: "POST",
@@ -1671,6 +1671,12 @@ export default function MachineStopPage() {
     if(photoReviewState.blocking){
       setError(tr("Finish the photo analysis or record the remaining review for management.","أكمل فحص الصورة أو سجّل المتبقي لمراجعة الإدارة."));
       document.getElementById("machine-photo-inspector")?.scrollIntoView({behavior:"smooth",block:"center"});
+      return;
+    }
+    // The exception flow queues stock and price only, never product changes.
+    // Do not close the visit and silently discard an unsaved replacement.
+    if (Object.keys(selectionProductIds).length > 0 || Object.values(selectionSaveStatuses).some(row => row.status === "saving")) {
+      setError(tr("Save all replacement products and finish saving selections before completing this stop.", "احفظ جميع المنتجات البديلة وانتظر انتهاء حفظ الخانات قبل إنهاء الموقع."));
       return;
     }
     if(!finalReviewDecision || (finalReviewDecision.kind==="readback" && unsavedSelectionEdits)){
@@ -1951,7 +1957,7 @@ export default function MachineStopPage() {
     photoReviewReady: !photoReviewState.blocking,
     photoReviewWorking: photoReviewState.working,
     finalMachineReviewRequired: true,
-    finalMachineReviewReady: Boolean(finalReviewDecision && (finalReviewDecision.kind==="exception" || !unsavedSelectionEdits)),
+    finalMachineReviewReady: Boolean(finalReviewDecision && !Object.keys(selectionProductIds).length && !Object.values(selectionSaveStatuses).some(row => row.status === "saving") && (finalReviewDecision.kind==="exception" || !unsavedSelectionEdits)),
   });
   const canSubmitStop = stopReadiness.canComplete && Boolean(banknoteTopup) && !stopData.banknoteTopupUnavailable;
 
