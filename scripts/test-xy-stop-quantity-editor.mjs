@@ -326,7 +326,7 @@ test("An XY-accepted product change remains pending until direct machine readbac
   assert.match(api, /if \(!verification\.verified\) \{\s*\/\/ XY's acknowledgement/);
   assert.match(api, /if \(queueOnOffline && currentStockQty !== null && beforeSlot\.vmsProductId\)/);
   assert.match(api, /code: "XY_ACCEPTED_PENDING_VERIFICATION"/);
-  assert.match(api, /writeAccepted: true/);
+  assert.match(api, /writeAccepted:\s*writeAccepted===true/);
   assert.match(api, /target_stock_qty: targetStockQty/);
   assert.match(api, /settleReserved\("pending","XY acknowledged the command/);
   assert.match(page, /XY changes awaiting machine verification/);
