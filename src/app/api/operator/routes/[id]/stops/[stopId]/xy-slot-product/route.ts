@@ -405,8 +405,8 @@ export async function POST(
     return !error&&Boolean(data);
   };
   const queuedResponse=(message:string,writeAccepted?:boolean)=>NextResponse.json({
-    success:true,verified:false,queued:true,queueId:reservedQueueId,targetStockQty,writeAccepted,
-    code:"XY_ACCEPTED_PENDING_VERIFICATION",message,
+    success:true,verified:false,queued:true,queueId:reservedQueueId,targetStockQty,writeAccepted:writeAccepted===true,
+    code: "XY_ACCEPTED_PENDING_VERIFICATION",message,
   },{status:202});
 
   let write: Awaited<ReturnType<typeof setXySlotProduct>>;
