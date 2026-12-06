@@ -2095,9 +2095,15 @@ export default function MachineStopPage() {
           productOptions={(fullProductCatalog ?? stopData.productOptions).map((p) => ({
             id: p.id, name: p.name, imageUrl: p.imageUrl,
             sku: p.sku, barcode: p.barcode, brand: p.brand,
+            currentSellingPriceLyd: p.currentSellingPriceLyd,
           }))}
           productSelections={selectionProductIds}
-          onSelectProduct={(slotCode, productId) => setSelectionProductIds((state) => ({ ...state, [slotCode]: productId }))}
+          onSelectProduct={(slotCode, productId) => setSelectionProductIds((state) => {
+            const next = { ...state };
+            if (stopData.machineLayout?.find(slot => slot.slotCode === slotCode)?.productId === productId) delete next[slotCode];
+            else next[slotCode] = productId;
+            return next;
+          })}
           onSaveSelection={(slotCode) => void saveMachineSelection(slotCode)}
           saveStatuses={selectionSaveStatuses}
           onLoadAllProducts={() => void loadFullProductCatalog()}
