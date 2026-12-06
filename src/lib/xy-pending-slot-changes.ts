@@ -130,8 +130,7 @@ export async function retryPendingXySlotChanges() {
         || (safeZeroStockRelabel
             ? before.currentQty > item.previous_stock_qty
             : before.currentQty !== item.previous_stock_qty))) {
-        // Stock-preserving relabels must NEVER overwrite a changed quantity,
-        // even if sales reduced the stock while XY was disconnected.
+        // Unknown product identity or a changed explicit stock baseline: do not write.
         await setState("conflict", "XY product or quantity changed since queueing; manual review required.");
         report.conflicts++;
         continue;
@@ -139,7 +138,7 @@ export async function retryPendingXySlotChanges() {
 
       // Revalidate authorization against current catalog and machine configuration
       // before any retry. A historical edit must never overwrite a later visit.
-      const [{data: mappings,error: mappingError},{data: hidden,error: hiddenError},{data: machine,error: machineError},{data: newerStops,error: newerError},{data: latestStop,error: latestStopError},{data: newerProduct,error: newerProductError},{data: newerPrice,error: newerPriceError},{data: activeQuantity,error: activeQuantityError}] = await Promise.all([
+      const [{data: mappings,error: mappingError},{data: hidden,error: hiddenError},{data: machine,error: machineError},{data: newerStops,error: newerError},{data: latestStop,error: latestStopError},{data: newerProduct,error: newerProductError},{data: newerPrice,error: newerPriceError}] = await Promise.all([
         db.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").or(`product_id.eq.${item.target_product_id},vms_product_id.eq.${item.target_vms_product_id}`).limit(100),
         db.from("xy_hidden_machine_selections").select("slot_code").eq("machine_id",item.machine_id),
         db.from("machines").select("vms_machine_id").eq("id",item.machine_id).maybeSingle(),
@@ -147,17 +146,11 @@ export async function retryPendingXySlotChanges() {
         db.from("route_stops").select("status,route_id,machine_id").eq("id",item.route_stop_id).maybeSingle(),
         db.from("xy_pending_slot_changes").select("id").eq("machine_id",item.machine_id).eq("slot_code",item.slot_code).gt("created_at",item.created_at).neq("status","cancelled").limit(1),
         db.from("xy_stop_quantity_syncs").select("id").eq("machine_id",item.machine_id).eq("slot_code",item.slot_code).gt("updated_at",item.created_at).not("target_price_lyd","is",null).neq("status","cancelled").limit(1),
-        db.from("xy_stop_quantity_syncs").select("id").eq("machine_id",item.machine_id).eq("slot_code",item.slot_code).eq("status","pending").limit(1),
       ]);
-      if(mappingError||hiddenError||machineError||newerError||latestStopError||newerProductError||newerPriceError||activeQuantityError) throw new Error("Cannot revalidate current mapping/visit before retry.");
+      if(mappingError||hiddenError||machineError||newerError||latestStopError||newerProductError||newerPriceError) throw new Error("Cannot revalidate current mapping/visit before retry.");
       if(!machine||String(machine.vms_machine_id)!==item.vms_machine_id||!latestStop||latestStop.route_id!==item.route_id||latestStop.machine_id!==item.machine_id||["skipped","canceled","cancelled"].includes(String(latestStop.status))||(newerStops??[]).length||(newerProduct??[]).length||(newerPrice??[]).length||(hidden??[]).some(row=>Number(row.slot_code)===Number(item.slot_code))||!(mappings??[]).length||(mappings??[]).length>=100||(mappings??[]).some(row=>row.product_id!==item.target_product_id||String(row.vms_product_id)!==item.target_vms_product_id)||(!safePreserveStockRelabel&&item.target_stock_qty>before.capacity)) {
         await setState("conflict","Machine, mapping, lane capacity or newer refill changed; old command not resent.");
         report.conflicts++;
-        continue;
-      }
-      if ((activeQuantity??[]).length && !safePreserveStockRelabel) {
-        await setState("pending","Another lane quantity instruction is pending; waiting for safe coordination.");
-        report.waiting++;
         continue;
       }
       // Refresh immediately before sending the combined XY command. A fresh
