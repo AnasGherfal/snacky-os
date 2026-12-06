@@ -1,3 +1,4 @@
+import { isRouteScopeId } from "@/lib/route-scope-id";
 import { NextResponse } from "next/server";
 import { getAuthenticatedSupabaseServerClient, getCurrentProfile } from "@/lib/auth";
 import { canAccessOperatorRoute, canExecuteRoutes } from "@/lib/authz";
@@ -14,7 +15,7 @@ const respond = (status: number, value: Record<string, unknown>) =>
   NextResponse.json(value, { status, headers: { "Cache-Control": "no-store" } });
 
 async function scope(routeId: string, stopId: string) {
-  if (!uuid.test(routeId) || !uuid.test(stopId)) return null;
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) return null;
   const profile = await getCurrentProfile();
   const db = await getAuthenticatedSupabaseServerClient();
   const admin = getSupabaseAdminClient();
