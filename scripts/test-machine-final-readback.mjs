@@ -210,3 +210,15 @@ test("database validation error fails closed rather than saving unverified evide
  assert.equal(h.saved.length,0);
  assert.equal(h.rpcCalls.length,1);
 });
+
+ test("Elite School known unchanged phantom assignments are excluded, but a changed signature remains a blocking contradiction",()=>{
+ const id="448a321b-efb9-4463-9364-c211a5c3e9ad";
+ const real=["031","033","035","037","039"].map(code=>lane(code,"0001",0,5,8));
+ const ghosts=[lane("002","0096",7,5,7),lane("036","0200",8,3,8),lane("038","0200",8,3,8),lane("040","0185",8,3,8)];
+ const hidden=ghosts.map(row=>row.slotCode),configured=[...real,...ghosts].map(row=>row.slotCode);
+ const prepared=prepareFinalXyReadback([...real,...ghosts],configured,hidden,id);
+ assert.deepEqual(prepared.problems,[]);assert.deepEqual(prepared.rows,real);assert.deepEqual(prepared.ignoredCodes,hidden);
+ assert.equal(findFilledProductShortfalls([{productId:"blue",quantity:68}],prepared.rows.map(row=>({productId:"blue",currentQty:row.currentQty})))[0].finalQty,0);
+ assert.ok(prepareFinalXyReadback([...real,...ghosts],configured,hidden,"other-machine").problems.length);
+ assert.ok(prepareFinalXyReadback([...real,{...ghosts[0],currentQty:6},...ghosts.slice(1)],configured,hidden,id).problems.length);
+ });

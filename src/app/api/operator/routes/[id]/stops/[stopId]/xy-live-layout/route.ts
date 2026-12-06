@@ -66,7 +66,7 @@ export async function GET(
       shipmentLookup=history.error?"unavailable":(history.data?.length??0)>=1000?"limited":"complete";
       if(!history.error)shipments=(history.data??[]).map((row:any)=>({slotCode:row.lane,date:row.business_date}));
     }catch{shipmentLookup="unavailable";}
-    const finalReview = prepareFinalXyReadback(slots, (expected ?? []).map(row=>clean(row.slot_code)), (hidden ?? []).map(row=>clean(row.slot_code)));
+    const finalReview = prepareFinalXyReadback(slots, (expected ?? []).map(row=>clean(row.slot_code)), (hidden ?? []).map(row=>clean(row.slot_code)), stop.machine_id);
     const ignoredFinalCodes = new Set(finalReview.ignoredCodes);
     const layoutEvidence = buildXyLayoutEvidence(slots, expectedCodes, [...hiddenCodes].filter((code): code is string => code !== null), shipments, shipmentLookup);
     const productIds = Array.from(new Set(slots.map((slot) => clean(slot.vmsProductId)).filter(Boolean)));

@@ -32,7 +32,15 @@ export function normalizeFinalXySelections(input:unknown, expectedCodes?:readonl
  * those codes are contradictions, not silently discarded. Expected codes come
  * from this machine's latest configured XY snapshot, never a phone's layout.
  */
-export function prepareFinalXyReadback(live:unknown, configured:readonly string[], hidden:readonly string[]){
+// Owner/operator-recorded absent channels, with an unchanged assigned signature
+// verified across the October–December XY snapshots for Elite Future School.
+// Never treat a different SKU, quantity, capacity or price as this known ghost.
+const knownGhostSignatures: Record<string,Record<string,string>> = {
+ "448a321b-efb9-4463-9364-c211a5c3e9ad":{
+  "002":"0096|7|7|5","036":"0200|8|8|3","038":"0200|8|8|3","040":"0185|8|8|3",
+ },
+};
+export function prepareFinalXyReadback(live:unknown, configured:readonly string[], hidden:readonly string[], machineId?:string){
  const code=(value:unknown)=>{const raw=clean(value);return /^\d{1,4}$/.test(raw)&&Number(raw)>0&&Number(raw)<=60?String(Number(raw)).padStart(3,"0"):null;};
  const absent=new Set(hidden.map(code).filter((v):v is string=>v!==null));
  const expectedCodes=[...new Set(configured.map(code).filter((v):v is string=>v!==null&&!absent.has(v)))].sort();
@@ -45,7 +53,11 @@ export function prepareFinalXyReadback(live:unknown, configured:readonly string[
   if(!slotCode)return true;
   const assigned=Boolean(raw&&!/^(?:0+|null|undefined)$/i.test(raw));
   if(absent.has(slotCode)){
-   if(assigned){conflicts.push("Previously absent selection now assigned: "+slotCode);return true;}
+   if(assigned){
+    const signature=[raw,row.currentQty,row.capacity,row.priceLyd].join("|");
+    if(machineId&&knownGhostSignatures[machineId]?.[slotCode]===signature){ignoredCodes.push(slotCode);return false;}
+    conflicts.push("Previously absent selection now assigned: "+slotCode);return false;
+   }
    ignoredCodes.push(slotCode);return false;
   }
   // Raw XY unassigned channels are not configured products. Use the same
