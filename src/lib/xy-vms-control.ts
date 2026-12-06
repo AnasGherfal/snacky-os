@@ -111,8 +111,9 @@ export async function verifyXySlot(args: {
   for (const delayMs of [0, 800, 1600, 2600]) {
     if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
     const layout = await readXyMachineLayout(args.vmsMachineId);
-    lastState = layout.find((row) => row.slotCode === args.slotCode) ?? null;
-    if (!lastState) continue;
+    const matching = layout.filter((row) => Number(row.slotCode) === Number(args.slotCode));
+    lastState = matching.length === 1 && matching[0].slotCode === args.slotCode ? matching[0] : null;
+    if (!lastState || lastState.capacity === null || lastState.capacity <= 0 || lastState.currentQty === null || lastState.currentQty > lastState.capacity) continue;
 
     const productMatches = String(lastState.vmsProductId ?? "") === String(args.expectedVmsProductId);
     const priceMatches = lastState.priceLyd !== null && Math.abs(lastState.priceLyd - args.expectedPriceLyd) < 0.001;
