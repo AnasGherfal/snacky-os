@@ -129,3 +129,13 @@ test("live route and route creation use shared reconciled sources; full products
   assert.doesNotMatch(create,/otherConfiguredMachineProducts/);
   assert.match(create,/candidate\.recommendedQty > 0/);
 });
+
+test("explicitly removed mapping must not revive cached Snacky identity, but temporary lookup failure retains it",()=>{
+ const previous=[cached("028",XY.luppo,ID.luppo,"Luppo",13,16)];
+ const row=live("028",XY.luppo,null,"Luppo",12,16);
+ const removed=mergeOperatorXyLiveLayout(previous,[{...row,mappingStatus:"unmapped"}],[],"2026-12-06T13:00:00Z");
+ assert.equal(removed.slots[0].productId,null);
+ const unavailable=mergeOperatorXyLiveLayout(previous,[{...row,mappingStatus:"unavailable"}],[],"2026-12-06T13:00:00Z");
+ assert.equal(unavailable.slots[0].productId,ID.luppo);
+ assert.equal(unavailable.slots[0].currentQty,12);
+});

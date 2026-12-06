@@ -336,3 +336,76 @@ test("An XY-accepted product change remains pending until direct machine readbac
   assert.match(worker, /await setState\("verified", null\)/);
   assert.match(migration, /target_stock_qty = previous_stock_qty/);
 });
+
+test("XY writes never mix incomplete live reads with cached SKU, stock, or price",()=>{
+ const api=read("src/app/api/operator/routes/[id]/stops/[stopId]/xy-final-quantities/route.ts");
+ assert.match(api,/whole\(directSlots \? liveSlot\?\.currentQty : slot\?\.current_qty\)/);
+ assert.match(api,/whole\(directSlots \? liveSlot\?\.capacity : slot\?\.capacity\)/);
+ assert.match(api,/clean\(directSlots \? liveSlot\?\.vmsProductId : slot\?\.vms_product_id\)/);
+ assert.match(api,/directSlots \? liveSlot\?\.priceLyd : priceBySlot\.get\(slotCode\)/);
+ assert.match(api,/\(!directSlots && !slot\)/);
+ assert.match(api,/baselineQty > capacity/);
+ assert.match(api,/value !== null && value !== undefined/);
+ assert.match(api,/eq\("import_row_status", "imported"\)/);
+ const worker=read("src/lib/xy-stop-quantity-sync.ts");
+ assert.match(worker,/matchingSlots.length !== 1/);
+ assert.match(worker,/current.currentQty > current.capacity/);
+});
+test("unverified product stock is never displayed as an imported zero",async()=>{
+ const {mergeOperatorXyLiveLayout}=await import("../src/lib/operator-xy-layout-reconciliation.ts");
+ const previous=[{slotCode:"027",productId:"old",productName:"Old",vmsProductId:"123",vmsProductName:"Old",imageUrl:null,currentQty:8,capacity:16,priceLyd:3,capturedAt:"2026-12-06T12:00:00Z",plannedProductId:null,plannedProductName:null,mismatch:false}];
+ const live=[{slotCode:"027",vmsProductId:"456",productId:null,productName:"New",currentQty:null,capacity:16,priceLyd:5}];
+ const result=mergeOperatorXyLiveLayout(previous,live,[],"2026-12-06T13:00:00Z");
+ assert.equal(result.slots[0].sourceState,"unverified");
+ assert.equal(result.slots[0].liveStockKnown,false);
+ assert.equal(result.slots[0].productId,null);
+ assert.equal(result.slots[0].capturedAt,null);
+ const unchanged=mergeOperatorXyLiveLayout(previous,[{...live[0],vmsProductId:"123",productName:"Old"}],[],"2026-12-06T13:00:00Z");
+ assert.equal(unchanged.slots[0].sourceState,"last_imported");
+ assert.equal(unchanged.slots[0].currentQty,8);
+});
+test("operator cannot complete a stop with an unsaved product replacement",()=>{
+ const page=read("src/app/operator/routes/[id]/stops/[stopId]/page.tsx");
+ assert.match(page,/if \(Object.keys\(selectionProductIds\).length > 0 \|\| Object.values\(selectionSaveStatuses\).some/);
+ assert.match(page,/finalMachineReviewReady: Boolean\(finalReviewDecision && !Object.keys\(selectionProductIds\).length/);
+ const live=read("src/app/api/operator/routes/[id]/stops/[stopId]/xy-live-layout/route.ts");
+ assert.match(live,/eq\("match_status", "confirmed"\)/);
+});
+
+test("machine price and catalog reference remain separate and replacement can be reverted",()=>{
+ const api=read("src/app/api/operator/routes/[id]/stops/[stopId]/route.ts");
+ const editor=read("src/components/operator/MachineStockQuickEditor.tsx");
+ const page=read("src/app/operator/routes/[id]/stops/[stopId]/page.tsx");
+ assert.match(api,/const priceLyd = latestPriceBySlot.get\(slotCode\) \?\? null;/);
+ assert.match(editor,/XY price differs from catalog reference/);
+ assert.match(editor,/Check the location-specific price before changing it/);
+ assert.match(page,/currentSellingPriceLyd: p.currentSellingPriceLyd/);
+ assert.match(page,/productId === productId\) delete next\[slotCode\]/);
+});
+
+test("unknown XY stock stays unknown on repeated partial refresh and duplicate lanes stay unverified",async()=>{
+ const {mergeOperatorXyLiveLayout}=await import("../src/lib/operator-xy-layout-reconciliation.ts");
+ const lane={slotCode:"027",vmsProductId:"456",productId:null,productName:"New",currentQty:null,capacity:16,priceLyd:null};
+ const first=mergeOperatorXyLiveLayout([], [lane], [], "2026-12-06T13:00:00Z");
+ const second=mergeOperatorXyLiveLayout(first.slots, [], [], "2026-12-06T13:01:00Z");
+ assert.equal(second.slots[0].sourceState,"unverified");
+ assert.equal(second.slots[0].liveStockKnown,false);
+ const duplicate=mergeOperatorXyLiveLayout([], [{...lane,currentQty:5},{...lane,vmsProductId:"789",currentQty:7}], [], "2026-12-06T13:02:00Z");
+ assert.equal(duplicate.slots.length,1);
+ assert.equal(duplicate.slots[0].sourceState,"unverified");
+ assert.equal(duplicate.slots[0].productId,null);
+ assert.deepEqual(duplicate.fallbackSlotCodes,["027"]);
+});
+test("product changes and quantity updates validate displayed identity and reject unsafe lanes",()=>{
+ const product=read("src/app/api/operator/routes/[id]/stops/[stopId]/xy-slot-product/route.ts");
+ const quantity=read("src/app/api/operator/routes/[id]/stops/[stopId]/xy-final-quantities/route.ts");
+ const page=read("src/app/operator/routes/[id]/stops/[stopId]/page.tsx");
+ const control=read("src/lib/xy-vms-control.ts");
+ assert.match(product,/confirmedVendorIds.size!==1/);
+ assert.match(product,/physicalOverrides/);
+ assert.match(product,/body.expectedVmsProductId !== undefined/);
+ assert.match(quantity,/selection.expectedVmsProductId !== vmsProductId/);
+ assert.match(page,/expectedVmsProductId: slot.vmsProductId/);
+ assert.match(control,/matching.length === 1/);
+ assert.match(control,/lastState.currentQty > lastState.capacity/);
+});

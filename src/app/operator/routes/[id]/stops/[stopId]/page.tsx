@@ -865,7 +865,7 @@ export default function MachineStopPage() {
   );
   const refreshLiveXy = useCallback(async () => {
     if (!routeId || !stopId) return;
-    setXyLayoutEvidence(null);
+    // Keep evidence from the same stop visible during a refresh or temporary XY failure.
     setXyLiveState((previous) => ({ ...previous, state: "loading", error: null }));
     try {
       const response = await fetchWithTimeout(`/api/operator/routes/${routeId}/stops/${stopId}/xy-live-layout`, {
@@ -1529,17 +1529,18 @@ export default function MachineStopPage() {
         ? `/api/operator/routes/${routeId}/stops/${stopId}/xy-slot-product`
         : `/api/operator/routes/${routeId}/stops/${stopId}/xy-final-quantities`;
       const body = productChanged ? {
-        slotCode, productId: chosenProductId, queueOnOffline: true,
+        slotCode, productId: chosenProductId, expectedVmsProductId: slot.vmsProductId, queueOnOffline: true,
         ...(hasStock ? { actualSlotQty: selectionFinalQtys[slotCode] } : {}),
         ...(hasPrice ? { priceLyd: selectionPrices[slotCode] } : {}),
       } : {
         selections: [{
           slotCode,
+          expectedVmsProductId: slot.vmsProductId,
           ...(hasStock ? { finalQty: selectionFinalQtys[slotCode] } : {}),
           ...(hasPrice ? { priceLyd: selectionPrices[slotCode] } : {}),
         }],
         applyImmediately: true,
-        preferCachedBaseline: xyLiveState.state !== "live",
+        preferCachedBaseline: xyLiveState.state !== "live" && xyLiveState.state !== "partial",
       };
       const response = await fetchWithTimeout(endpoint, {
         method: "POST",
@@ -1673,6 +1674,12 @@ export default function MachineStopPage() {
       document.getElementById("machine-photo-inspector")?.scrollIntoView({behavior:"smooth",block:"center"});
       return;
     }
+    // The exception flow queues stock and price only, never product changes.
+    // Do not close the visit and silently discard an unsaved replacement.
+    if (Object.keys(selectionProductIds).length > 0 || Object.values(selectionSaveStatuses).some(row => row.status === "saving")) {
+      setError(tr("Save all replacement products and finish saving selections before completing this stop.", "احفظ جميع المنتجات البديلة وانتظر انتهاء حفظ الخانات قبل إنهاء الموقع."));
+      return;
+    }
     if(!finalReviewDecision || (finalReviewDecision.kind==="readback" && unsavedSelectionEdits)){
       setError(tr("Review the final machine quantities and prices first.","راجع كميات وأسعار الماكينة النهائية أولاً."));
       document.getElementById("final-machine-review")?.scrollIntoView({behavior:"smooth",block:"center"});
@@ -1704,6 +1711,7 @@ export default function MachineStopPage() {
       const selectionCodes = new Set([...Object.keys(selectionFinalQtys), ...Object.keys(selectionPrices)]);
       const selections = Array.from(selectionCodes).map((slotCode) => ({
         slotCode,
+        expectedVmsProductId: stopData.machineLayout?.find(slot => slot.slotCode === slotCode)?.vmsProductId ?? null,
         ...(Object.hasOwn(selectionFinalQtys, slotCode) ? { finalQty: selectionFinalQtys[slotCode] } : {}),
         ...(Object.hasOwn(selectionPrices, slotCode) ? { priceLyd: selectionPrices[slotCode] } : {}),
       }));
@@ -1951,7 +1959,7 @@ export default function MachineStopPage() {
     photoReviewReady: !photoReviewState.blocking,
     photoReviewWorking: photoReviewState.working,
     finalMachineReviewRequired: true,
-    finalMachineReviewReady: Boolean(finalReviewDecision && (finalReviewDecision.kind==="exception" || !unsavedSelectionEdits)),
+    finalMachineReviewReady: Boolean(finalReviewDecision && !Object.keys(selectionProductIds).length && !Object.values(selectionSaveStatuses).some(row => row.status === "saving") && (finalReviewDecision.kind==="exception" || !unsavedSelectionEdits)),
   });
   const canSubmitStop = stopReadiness.canComplete && Boolean(banknoteTopup) && !stopData.banknoteTopupUnavailable;
 
@@ -2089,15 +2097,23 @@ export default function MachineStopPage() {
           productOptions={(fullProductCatalog ?? stopData.productOptions).map((p) => ({
             id: p.id, name: p.name, imageUrl: p.imageUrl,
             sku: p.sku, barcode: p.barcode, brand: p.brand,
+            currentSellingPriceLyd: p.currentSellingPriceLyd,
           }))}
           productSelections={selectionProductIds}
-          onSelectProduct={(slotCode, productId) => setSelectionProductIds((state) => ({ ...state, [slotCode]: productId }))}
+          onSelectProduct={(slotCode, productId) => setSelectionProductIds((state) => {
+            const next = { ...state };
+            if (stopData.machineLayout?.find(slot => slot.slotCode === slotCode)?.productId === productId) delete next[slotCode];
+            else next[slotCode] = productId;
+            return next;
+          })}
           onSaveSelection={(slotCode) => void saveMachineSelection(slotCode)}
           saveStatuses={selectionSaveStatuses}
           onLoadAllProducts={() => void loadFullProductCatalog()}
           productCatalogLoading={productCatalogLoading}
           isLiveXy={xyLiveState.state === "live"}
           hiddenSelections={stopData.hiddenSelections ?? []}
+          layoutEvidence={xyLayoutEvidence?.routeId === routeId && xyLayoutEvidence.stopId === stopId ? xyLayoutEvidence.evidence : undefined}
+          evidenceFresh={xyLiveState.state === "live" || xyLiveState.state === "partial"}
           unmappedSelections={unmappedSelections}
           onChangeProduct={(slotCode) => {
             setXySwapSourceSlotCode(null);

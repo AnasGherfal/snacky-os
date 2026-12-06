@@ -1,3 +1,4 @@
+import {isRouteScopeId} from "../src/lib/route-scope-id.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -78,7 +79,7 @@ function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=f
   const q={select(){return q},eq(){return q},limit(){return q},in(){return q},maybeSingle:async()=>({data:data[table]??null,error:null}),then(resolve){return Promise.resolve({data:data[table]??[],error:null}).then(resolve)},upsert(value){assert.equal(table,"route_stop_quantity_confirmations");saved.push(value);record=value;return q},single:async()=>({data:record,error:null})};return q;
  }
  const client={from,async rpc(name,args){assert.equal(name,"snacky_xy_zero_fill_conflicts_v1");assert.equal(args.p_stop_id,stopId);rpcCalls.push(args);return {data:zeroFillConflicts,error:zeroFillError};}};
- const imports={NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},revalidatePath:()=>{},getAuthAccessToken:async()=>"local",getCurrentProfile:async()=>({id:"operator",team_member_id:"operator"}),canAccessOperatorRoute:()=>assigned,isOwnerAdminRole:()=>false,buildOperatorRouteAccessContext:async()=>({}),getSupabaseAdminClient:()=>client,getSupabaseServerClient:()=>client,readXyMachineLayout:async id=>{calls.push(id);if(xyFails)throw Error("offline");return live;},strictSameOrigin,currentCompletionPhoto:async()=>photoState?"current-proof":null,photoAuditState:async()=>photoState,...quantity,...review,...verification};
+ const imports={isRouteScopeId,NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},revalidatePath:()=>{},getAuthAccessToken:async()=>"local",getCurrentProfile:async()=>({id:"operator",team_member_id:"operator"}),canAccessOperatorRoute:()=>assigned,isOwnerAdminRole:()=>false,buildOperatorRouteAccessContext:async()=>({}),getSupabaseAdminClient:()=>client,getSupabaseServerClient:()=>client,readXyMachineLayout:async id=>{calls.push(id);if(xyFails)throw Error("offline");return live;},strictSameOrigin,currentCompletionPhoto:async()=>photoState?"current-proof":null,photoAuditState:async()=>photoState,...quantity,...review,...verification};
  const code=stripTypeScriptTypes(source).replace(/^import[\s\S]*?;\s*$/gm,"").replace(/\bexport /g,"");
  return {...new Function(...Object.keys(imports),code+"\nreturn {GET,POST};")(...Object.values(imports)),saved,reads,calls,rpcCalls};
 }

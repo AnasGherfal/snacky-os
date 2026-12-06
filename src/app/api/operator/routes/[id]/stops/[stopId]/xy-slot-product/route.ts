@@ -1,3 +1,4 @@
+import { isRouteScopeId } from "@/lib/route-scope-id";
 import { NextResponse } from "next/server";
 import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
 import { canAccessOperatorRoute } from "@/lib/authz";
@@ -24,7 +25,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string; stopId: string }> },
 ) {
   const { id: routeId, stopId } = await params;
-  if (!isUuid(routeId) || !isUuid(stopId)) {
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) {
     return NextResponse.json({ success: false, error: "Invalid route or stop." }, { status: 400 });
   }
 
@@ -35,7 +36,7 @@ export async function POST(
     return NextResponse.json({ success: false, error: "Session expired." }, { status: 401 });
   }
 
-  let body: { slotCode?: unknown; productId?: unknown; smartRouteSwap?: unknown; queueOnOffline?: unknown; physicalChangeConfirmed?: unknown; laneDisabledConfirmed?: unknown; actualSlotQty?: unknown; priceLyd?: unknown; photoInspectionId?:unknown; photoConfirmedQty?:unknown; photoLaneChecked?:unknown };
+  let body: { slotCode?: unknown; productId?: unknown; expectedVmsProductId?: unknown; smartRouteSwap?: unknown; queueOnOffline?: unknown; physicalChangeConfirmed?: unknown; laneDisabledConfirmed?: unknown; actualSlotQty?: unknown; priceLyd?: unknown; photoInspectionId?:unknown; photoConfirmedQty?:unknown; photoLaneChecked?:unknown };
   try {
     body = await request.json();
   } catch {
@@ -78,7 +79,7 @@ export async function POST(
     && ((!smartRouteSwapRequested && !quantityEdited) || verifiedPhysicalSwap);
   const zeroStockRelabel = false;
   const actualSlotQty = quantityEdited ? Number(body.actualSlotQty) : null;
-  if (!slotCode || !isUuid(productId)) {
+  if (!/^\d{3,4}$/.test(slotCode) || Number(slotCode)<1 || Number(slotCode)>60 || !isUuid(productId)) {
     return NextResponse.json({ success: false, error: "Choose a valid slot and product." }, { status: 400 });
   }
 
@@ -97,7 +98,7 @@ export async function POST(
   if (!canAccessOperatorRoute(routeAccessProfile, route.operator_id)) {
     return NextResponse.json({ success: false, error: "This route is not assigned to you." }, { status: 403 });
   }
-  if (["completed", "cancelled"].includes(String(stop.status ?? "").toLowerCase())) {
+  if (isTerminalRouteStatus(route.status) || ["completed", "reviewed", "skipped", "cancelled", "canceled"].includes(String(stop.status ?? "").toLowerCase())) {
     return NextResponse.json({ success: false, error: "This stop is already closed." }, { status: 409 });
   }
 
@@ -150,6 +151,17 @@ export async function POST(
   if (mappingError || !mapping?.vms_product_id) {
     return NextResponse.json({ success: false, error: "That product does not have a confirmed XY mapping yet." }, { status: 409 });
   }
+
+  // Never allow a normal product edit to bypass machine visibility or use
+  // an arbitrary one of several conflicting confirmed vendor identities.
+  const [{data: physicalOverrides,error:physicalOverrideError},{data: confirmedMappings,error:confirmedMappingError}] = await Promise.all([
+    admin.from("xy_hidden_machine_selections").select("slot_code").eq("machine_id",stop.machine_id),
+    admin.from("vms_product_mappings").select("vms_product_id").eq("product_id",productId).eq("match_status","confirmed").not("vms_product_id","is",null).limit(100),
+  ]);
+  if(physicalOverrideError||confirmedMappingError) return NextResponse.json({success:false,error:"Could not verify physical selection and product mapping."},{status:503});
+  if((physicalOverrides??[]).some(row=>Number(row.slot_code)===Number(slotCode))) return NextResponse.json({success:false,error:"This selection is marked physically absent. Ask management to verify the layout."},{status:409});
+  const confirmedVendorIds=new Set((confirmedMappings??[]).map(row=>String(row.vms_product_id??"").trim()));
+  if((confirmedMappings??[]).length>=100||confirmedVendorIds.size!==1||!confirmedVendorIds.has(String(mapping.vms_product_id))) return NextResponse.json({success:false,error:"This product has ambiguous XY mappings. Management must resolve them before changing a selection."},{status:409});
 
   let smartRouteSwap: {
     fromProductId: string;
@@ -218,9 +230,17 @@ export async function POST(
   }
 
   const beforeLayout = await readXyMachineLayout(String(machine.vms_machine_id));
-  const beforeSlot = beforeLayout.find((slot) => slot.slotCode === slotCode) ?? null;
+  const matchingBeforeSlots = beforeLayout.filter((slot) => Number(slot.slotCode) === Number(slotCode));
+  const beforeSlot = matchingBeforeSlots.length === 1 && matchingBeforeSlots[0].slotCode === slotCode ? matchingBeforeSlots[0] : null;
   if (!beforeSlot) {
     return NextResponse.json({ success: false, error: "XY no longer reports that slot. Refresh the machine layout." }, { status: 409 });
+  }
+
+  if (body.expectedVmsProductId !== undefined && String(body.expectedVmsProductId ?? "").trim() !== String(beforeSlot.vmsProductId ?? "").trim()) {
+    return NextResponse.json({success:false,error:"The selection product changed since it was displayed. Refresh XY and check the physical lane again."},{status:409});
+  }
+  if (!beforeSlot.vmsProductId || /^(?:0+|null|undefined)$/i.test(beforeSlot.vmsProductId) || beforeSlot.capacity === null || !Number.isSafeInteger(beforeSlot.capacity) || beforeSlot.capacity <= 0 || beforeSlot.currentQty === null || beforeSlot.currentQty > beforeSlot.capacity) {
+    return NextResponse.json({success:false,error:"XY did not provide a reliable configured selection. Check its physical configuration before editing."},{status:409});
   }
 
   if(photoCorrection){

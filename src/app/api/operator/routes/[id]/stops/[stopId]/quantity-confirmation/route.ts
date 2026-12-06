@@ -1,3 +1,4 @@
+import { isRouteScopeId } from "@/lib/route-scope-id";
 import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
@@ -173,7 +174,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string; stopId: string }> },
 ) {
   const { id: routeId, stopId } = await params;
-  if (!isUuid(routeId) || !isUuid(stopId)) return NextResponse.json({ success: false, code: "INVALID_ROUTE_SCOPE", error: "Invalid route or stop id." }, { status: 400 });
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) return NextResponse.json({ success: false, code: "INVALID_ROUTE_SCOPE", error: "Invalid route or stop id." }, { status: 400 });
   const context = await loadContext(routeId, stopId);
   if ("error" in context) return context.error;
 
@@ -194,7 +195,7 @@ export async function POST(
 ) {
   if (!strictSameOrigin(request)) return NextResponse.json({success:false,error:"Cross-origin request denied."},{status:403});
   const { id: routeId, stopId } = await params;
-  if (!isUuid(routeId) || !isUuid(stopId)) return NextResponse.json({ success: false, code: "INVALID_ROUTE_SCOPE", error: "Invalid route or stop id." }, { status: 400 });
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) return NextResponse.json({ success: false, code: "INVALID_ROUTE_SCOPE", error: "Invalid route or stop id." }, { status: 400 });
   const context = await loadContext(routeId, stopId);
   if ("error" in context) return context.error;
 

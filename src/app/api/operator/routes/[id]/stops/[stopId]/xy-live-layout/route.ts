@@ -73,6 +73,8 @@ export async function GET(
     const { data: mappings, error: mappingError } = await admin
       .from("vms_product_mappings")
       .select("vms_product_id,product_id,snacky_product_name")
+      .eq("match_status", "confirmed")
+      .not("product_id", "is", null)
       .in("vms_product_id", productIds);
     if (mappingError) {
       console.warn("[operator:live-xy] Product mapping unavailable", mappingError);
@@ -107,6 +109,7 @@ export async function GET(
           slotCode: slot.slotCode,
           vmsProductId: slot.vmsProductId,
           productId: mapping?.product_id ?? null,
+          mappingStatus: mappingError ? "unavailable" : mapping?.product_id ? "confirmed" : "unmapped",
           productName: clean(slot.productName) || clean(mapping?.snacky_product_name) || clean(slot.vmsProductId) || "Unknown XY product",
           imageUrl: imageByProductId.get(clean(mapping?.product_id)) || clean(slot.imageUrl) || null,
           currentQty: slot.currentQty,

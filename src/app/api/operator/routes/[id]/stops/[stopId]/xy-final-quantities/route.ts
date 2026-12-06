@@ -1,3 +1,4 @@
+import { isRouteScopeId } from "@/lib/route-scope-id";
 import { NextResponse } from "next/server";
 import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
 import { canAccessOperatorRoute } from "@/lib/authz";
@@ -5,10 +6,11 @@ import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { readXyMachineLayout } from "@/lib/xy-vms-control";
 
-type SlotInput = { slotCode?: unknown; finalQty?: unknown; priceLyd?: unknown };
+type SlotInput = { slotCode?: unknown; finalQty?: unknown; priceLyd?: unknown; expectedVmsProductId?: unknown };
 const clean = (value: unknown) => String(value ?? "").trim();
-const whole = (value: unknown) => Number.isSafeInteger(Number(value)) ? Number(value) : -1;
-const uuid = (value: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clean(value));
+const whole = (value: unknown) => value !== null && value !== undefined
+  && typeof value !== "boolean" && String(value).trim() !== ""
+  && Number.isSafeInteger(Number(value)) ? Number(value) : -1;
 
 /** Save ONLY selected real XY final-lane quantities, never route bag refills.
  * The worker waits for Complete Stop and checks the live original product + stock
@@ -16,7 +18,7 @@ const uuid = (value: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89a
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string; stopId: string }> }) {
   const { id: routeId, stopId } = await params;
-  if (!uuid(routeId) || !uuid(stopId)) return NextResponse.json({ error: "Invalid stop." }, { status: 400 });
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) return NextResponse.json({ error: "Invalid stop." }, { status: 400 });
   const accessToken = await getAuthAccessToken();
   const profile = await getCurrentProfile();
   const client = getSupabaseServerClient(accessToken);
@@ -43,14 +45,14 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   }
   const applyImmediately = payload.applyImmediately === true;
   const selections = payload.selections as SlotInput[];
-  const requested = new Map<string, { finalQty: number | null; priceLyd: number | null }>();
+  const requested = new Map<string, { finalQty: number | null; priceLyd: number | null; expectedVmsProductId?: string }>();
   for (const value of selections) {
     const slotCode = clean(value?.slotCode);
     const hasStock = value?.finalQty !== undefined && value?.finalQty !== null;
     const hasPrice = value?.priceLyd !== undefined && value?.priceLyd !== null;
     const finalQty = hasStock ? whole(value?.finalQty) : null;
     const priceLyd = hasPrice ? Number(value?.priceLyd) : null;
-    if (!/^\d{3,4}$/.test(slotCode) || requested.has(slotCode)
+    if (!/^\d{3,4}$/.test(slotCode) || Number(slotCode) < 1 || Number(slotCode) > 60 || requested.has(slotCode)
       || (!hasStock && !hasPrice)
       || (hasStock && (finalQty === null || finalQty < 0))
       || (hasPrice && (priceLyd === null || !Number.isFinite(priceLyd)
@@ -58,7 +60,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         || Math.abs(priceLyd * 100 - Math.round(priceLyd * 100)) > 0.0001))) {
       return NextResponse.json({ error: "Each selection must have a valid final quantity and/or price in LYD." }, { status: 400 });
     }
-    requested.set(slotCode, { finalQty, priceLyd });
+    const expectedVmsProductId = value.expectedVmsProductId === undefined ? undefined : clean(value.expectedVmsProductId);
+    if (expectedVmsProductId !== undefined && (!expectedVmsProductId || /^(?:0+|null|undefined)$/i.test(expectedVmsProductId))) return NextResponse.json({error:"Refresh XY to verify the product before saving."},{status:409});
+    requested.set(slotCode, { finalQty, priceLyd, expectedVmsProductId });
   }
   if (requested.size === 0) return NextResponse.json({ ok: true, queued: 0 });
 
@@ -86,7 +90,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const { data: priceRows, error: priceError } = batchId
     ? await admin.from("vms_stock_snapshots").select("slot_code,vms_selling_price_lyd")
         .eq("machine_id", stop.machine_id).eq("import_batch_id", batchId)
-        .eq("source_provider", "xy").in("slot_code", Array.from(requested.keys()))
+        .eq("source_provider", "xy").eq("import_row_status", "imported").in("slot_code", Array.from(requested.keys()))
     : { data: [], error: null };
   if (priceError) return NextResponse.json({ error: "Could not verify XY prices. No quantities were queued." }, { status: 503 });
   const priceBySlot = new Map((priceRows ?? []).map((row: any) =>
@@ -111,16 +115,21 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const { finalQty, priceLyd } = selection;
     const slot = bySlot.get(slotCode);
     const liveSlot = directBySlot.get(slotCode);
-    if (applyImmediately && directSlots && !liveSlot) {
+    if (directSlots && (!liveSlot || directSlots.filter(row => Number(row.slotCode) === Number(slotCode)).length !== 1)) {
       return NextResponse.json({ error: `Selection ${slotCode} is not present in XY's current layout.` }, { status: 409 });
     }
-    const baselineQty = whole(liveSlot?.currentQty ?? slot?.current_qty);
-    const capacity = whole(liveSlot?.capacity ?? slot?.capacity);
-    const vmsProductId = clean(liveSlot?.vmsProductId ?? slot?.vms_product_id);
-    if (!slot || !vmsProductId || baselineQty < 0 || capacity <= 0 || (finalQty !== null && finalQty > capacity)) {
+    // A direct but incomplete read is not an offline read. Never combine a
+    // newly reported SKU with the previous SKU's cached quantity or price.
+    const baselineQty = whole(directSlots ? liveSlot?.currentQty : slot?.current_qty);
+    const capacity = whole(directSlots ? liveSlot?.capacity : slot?.capacity);
+    const vmsProductId = clean(directSlots ? liveSlot?.vmsProductId : slot?.vms_product_id);
+    if ((!directSlots && !slot) || !vmsProductId || /^(?:0+|null|undefined)$/i.test(vmsProductId)
+      || baselineQty < 0 || capacity <= 0 || baselineQty > capacity
+      || (finalQty !== null && finalQty > capacity)) {
       return NextResponse.json({ error: `Selection ${slotCode} is missing XY mapping, reliable stock/capacity, or exceeds its capacity.` }, { status: 409 });
     }
-    const originalPrice = liveSlot?.priceLyd ?? priceBySlot.get(slotCode);
+    if (selection.expectedVmsProductId !== undefined && selection.expectedVmsProductId !== vmsProductId) return NextResponse.json({error:`Selection ${slotCode} product changed. Refresh XY and check the physical lane again.`},{status:409});
+    const originalPrice = directSlots ? liveSlot?.priceLyd : priceBySlot.get(slotCode);
     if (priceLyd !== null && (!originalPrice || !Number.isFinite(originalPrice) || originalPrice <= 0)) {
       return NextResponse.json({ error: `Selection ${slotCode} has no reliable previous XY price; retry after refreshing XY.` }, { status: 409 });
     }
