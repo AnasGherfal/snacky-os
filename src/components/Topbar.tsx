@@ -67,7 +67,9 @@ export function Topbar({ profile, onMenuClick, showMobileMenu = true }: { profil
   const titleKey = titleKeys[pathname];
   const moduleKey = getAppModuleKey(pathname);
   const moduleTitle = moduleKey ? appModuleLabels[moduleKey][locale] : null;
-  const directTitle = pathname === "/my-day"
+  const directTitle = pathname === "/operator/performance" ? (locale === "ar" ? "الأداء والخصومات" : "Performance & deductions")
+    : pathname === "/operator/money" ? (locale === "ar" ? "حسابي المالي" : "My finances")
+    : pathname === "/my-day"
     ? locale === "ar" ? "مهامي اليوم" : "My Work Today"
     : pathname === "/investor" || pathname.startsWith("/investor/")
     ? locale === "ar" ? "بوابة المستثمر" : "Investor Portal"

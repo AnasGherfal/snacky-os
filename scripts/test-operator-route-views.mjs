@@ -14,9 +14,14 @@ test("operator route view selection is respected by the server page", () => {
   assert.match(page, /aria-current=\{availableView \? "page" : undefined\}/);
 });
 
-test("assigned and available mobile shortcuts point to distinct real views", () => {
+test("mobile routes shortcut and route tabs preserve both views while performance has its own destination", () => {
   assert.match(nav, /href: "\/operator\/routes", en: "My Routes"/);
-  assert.match(nav, /href: "\/operator\/routes\?view=available", en: "Available"/);
+  assert.match(nav, /href: "\/operator\/performance", en: "Performance"/);
+  assert.doesNotMatch(nav, /href: "\/operator\/routes\?view=available", en: "Available"/);
+  assert.match(page, /href="\/operator\/routes\?view=available"/);
+  assert.match(page, /aria-current=\{availableView \? "page" : undefined\}/);
+  const sidebar = readFileSync("src/components/Sidebar.tsx", "utf8");
+  assert.match(sidebar, /href: "\/operator\/routes\?view=available"/);
   assert.match(page, /title=\{availableView \?/);
   assert.match(page, /Unassigned routes you can claim/);
 });

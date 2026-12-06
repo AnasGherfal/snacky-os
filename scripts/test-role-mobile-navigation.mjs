@@ -28,7 +28,7 @@ function routes(role, roles) { return getRoleMobileDestinations(profile(role, ro
 test("role shortcuts prioritize the correct daily workflow instead of an owner-only menu", () => {
   assert.deepEqual(routes("owner"), ["/dashboard", "/routes", "/inventory", "/cash-collections"]);
   assert.deepEqual(routes("crm"), ["/my-work", "/issues", "/locations-pipeline", "/follow-ups"]);
-  assert.deepEqual(routes("operator"), ["/operator/routes", "/operator/routes?view=available", "/operator/issues", "/cash-handling/deposit"]);
+  assert.deepEqual(routes("operator"), ["/operator/routes", "/operator/performance", "/operator/issues", "/cash-handling/deposit"]);
   assert.deepEqual(routes("warehouse"), ["/my-day", "/warehouse/pick-lists", "/inventory", "/buying-lists"]);
   assert.deepEqual(routes("purchasing"), ["/my-day", "/buying-lists", "/purchases", "/products"]);
   assert.deepEqual(routes("finance"), ["/finance", "/finance/transactions", "/cash-handling", "/buying-lists"]);
@@ -61,7 +61,7 @@ test("multi-role users retain their primary work without accidentally gaining ow
   assert.equal(mobileRoleKind(profile("warehouse", ["operator", "warehouse"])), "warehouse");
   assert.ok(routes("warehouse", ["operator", "warehouse"]).includes("/warehouse/pick-lists"));
   assert.equal(mobileRoleKind(profile("operator", ["operator", "crm"])), "operator");
-  assert.deepEqual(routes("operator", ["operator", "crm"]).slice(0, 2), ["/operator/routes", "/operator/routes?view=available"]);
+  assert.deepEqual(routes("operator", ["operator", "crm"]).slice(0, 2), ["/operator/routes", "/operator/performance"]);
   assert.equal(mobileRoleKind(profile("crm", ["crm", "owner"])), "owner");
   assert.deepEqual(routes("crm", ["crm", "owner"]), routes("owner"));
 });
@@ -77,7 +77,8 @@ test("current route execution does not get covered by the mobile bottom bar", ()
 test("active state differentiates Available routes and ledger from their parent modules", () => {
   const op = getRoleMobileDestinations(profile("operator"));
   assert.equal(activeMobileShortcutIndex(op, "/operator/routes", "", null), 0);
-  assert.equal(activeMobileShortcutIndex(op, "/operator/routes", "view=available", null), 1);
+  assert.equal(activeMobileShortcutIndex(op, "/operator/routes", "view=available", null), 0);
+  assert.equal(activeMobileShortcutIndex(op, "/operator/performance", "", null), 1);
   assert.equal(activeMobileShortcutIndex(op, "/operator/routes", "view=unknown", null), 0);
   assert.equal(activeMobileShortcutIndex(op, "/operator/routes/abc", "", null), 0);
   const fin = getRoleMobileDestinations(profile("finance"));
@@ -146,4 +147,14 @@ test("investors have only authorized links, no duplicate More; operators keep st
   assert.equal(render({ role: "operator", pathname: "/operator/routes/a/stops/b" }).tree, null);
   assert.match(shell, /showRoleMobileNavigation\(profile, activePath\)/);
   assert.match(shell, /hasMobileNav \? "pb-24" : "pb-4"/);
+});
+
+test("operator accountability has one private destination and no duplicated incident history on home",()=>{
+ const page=source("src/app/operator/performance/page.tsx"), home=source("src/app/operator/page.tsx");
+ assert.match(page,/getAuthenticatedSupabaseServerClient/);
+ assert.match(page,/\.eq\("operator_id", profile\.team_member_id\)/);
+ assert.match(page,/!profile\.team_member_id \|\| !canExecuteRoutes\(profile\)/);
+ assert.doesNotMatch(page,/getSupabaseAdminClient/);
+ assert.doesNotMatch(home,/\.from\("operator_incidents"\)/);
+ assert.match(sidebar,/href: "\/operator\/performance"/);
 });

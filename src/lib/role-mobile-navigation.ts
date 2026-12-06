@@ -31,7 +31,7 @@ const customerRelations: MobileShortcut[] = [
 ];
 const operator: MobileShortcut[] = [
   { href: "/operator/routes", en: "My Routes", ar: "جولاتي", icon: "route" },
-  { href: "/operator/routes?view=available", en: "Available", ar: "المتاحة", icon: "available" },
+  { href: "/operator/performance", en: "Performance", ar: "الأداء والخصومات", icon: "work" },
   { href: "/operator/issues", en: "Issues", ar: "البلاغات", icon: "issues" },
   { href: "/cash-handling/deposit", en: "Deposit", ar: "إيداع الأكياس", icon: "cash" },
 ];

@@ -197,6 +197,8 @@ const operatorNavItems: NavItem[] = [
   operatorCashItem,
   operatorIssuesItem,
   operatorTasksItem,
+  { label: { en: "Performance & deductions", ar: "الأداء والخصومات" }, href: "/operator/performance", icon: BarChart3, exact: true },
+  { label: { en: "My finances", ar: "حسابي المالي" }, href: "/operator/money", icon: Banknote, exact: true },
 ];
 
 function itemIdentity(item: NavItem) {
