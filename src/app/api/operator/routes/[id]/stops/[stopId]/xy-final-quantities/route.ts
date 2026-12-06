@@ -7,7 +7,9 @@ import { readXyMachineLayout } from "@/lib/xy-vms-control";
 
 type SlotInput = { slotCode?: unknown; finalQty?: unknown; priceLyd?: unknown };
 const clean = (value: unknown) => String(value ?? "").trim();
-const whole = (value: unknown) => Number.isSafeInteger(Number(value)) ? Number(value) : -1;
+const whole = (value: unknown) => value !== null && value !== undefined
+  && typeof value !== "boolean" && String(value).trim() !== ""
+  && Number.isSafeInteger(Number(value)) ? Number(value) : -1;
 const uuid = (value: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clean(value));
 
 /** Save ONLY selected real XY final-lane quantities, never route bag refills.
@@ -50,7 +52,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const hasPrice = value?.priceLyd !== undefined && value?.priceLyd !== null;
     const finalQty = hasStock ? whole(value?.finalQty) : null;
     const priceLyd = hasPrice ? Number(value?.priceLyd) : null;
-    if (!/^\d{3,4}$/.test(slotCode) || requested.has(slotCode)
+    if (!/^\d{3,4}$/.test(slotCode) || Number(slotCode) < 1 || Number(slotCode) > 60 || requested.has(slotCode)
       || (!hasStock && !hasPrice)
       || (hasStock && (finalQty === null || finalQty < 0))
       || (hasPrice && (priceLyd === null || !Number.isFinite(priceLyd)
@@ -86,7 +88,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const { data: priceRows, error: priceError } = batchId
     ? await admin.from("vms_stock_snapshots").select("slot_code,vms_selling_price_lyd")
         .eq("machine_id", stop.machine_id).eq("import_batch_id", batchId)
-        .eq("source_provider", "xy").in("slot_code", Array.from(requested.keys()))
+        .eq("source_provider", "xy").eq("import_row_status", "imported").in("slot_code", Array.from(requested.keys()))
     : { data: [], error: null };
   if (priceError) return NextResponse.json({ error: "Could not verify XY prices. No quantities were queued." }, { status: 503 });
   const priceBySlot = new Map((priceRows ?? []).map((row: any) =>
@@ -114,13 +116,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (applyImmediately && directSlots && !liveSlot) {
       return NextResponse.json({ error: `Selection ${slotCode} is not present in XY's current layout.` }, { status: 409 });
     }
-    const baselineQty = whole(liveSlot?.currentQty ?? slot?.current_qty);
-    const capacity = whole(liveSlot?.capacity ?? slot?.capacity);
-    const vmsProductId = clean(liveSlot?.vmsProductId ?? slot?.vms_product_id);
-    if (!slot || !vmsProductId || baselineQty < 0 || capacity <= 0 || (finalQty !== null && finalQty > capacity)) {
+    // A direct but incomplete read is not an offline read. Never combine a
+    // newly reported SKU with the previous SKU's cached quantity or price.
+    const baselineQty = whole(directSlots ? liveSlot?.currentQty : slot?.current_qty);
+    const capacity = whole(directSlots ? liveSlot?.capacity : slot?.capacity);
+    const vmsProductId = clean(directSlots ? liveSlot?.vmsProductId : slot?.vms_product_id);
+    if ((!directSlots && !slot) || !vmsProductId || /^(?:0+|null|undefined)$/i.test(vmsProductId)
+      || baselineQty < 0 || capacity <= 0 || baselineQty > capacity
+      || (finalQty !== null && finalQty > capacity)) {
       return NextResponse.json({ error: `Selection ${slotCode} is missing XY mapping, reliable stock/capacity, or exceeds its capacity.` }, { status: 409 });
     }
-    const originalPrice = liveSlot?.priceLyd ?? priceBySlot.get(slotCode);
+    const originalPrice = directSlots ? liveSlot?.priceLyd : priceBySlot.get(slotCode);
     if (priceLyd !== null && (!originalPrice || !Number.isFinite(originalPrice) || originalPrice <= 0)) {
       return NextResponse.json({ error: `Selection ${slotCode} has no reliable previous XY price; retry after refreshing XY.` }, { status: 409 });
     }
