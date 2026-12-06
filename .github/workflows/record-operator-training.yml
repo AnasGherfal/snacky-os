@@ -1,0 +1,61 @@
+name: Record actual Snacky operator training
+on:
+  push:
+    branches: [training/operator-screen-recording]
+    paths:
+      - '.github/workflows/record-operator-training.yml'
+      - 'scripts/record-operator-training.mjs'
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install browser and video tooling
+        run: |
+          npm install --prefix .qa/browser --no-package-lock --ignore-scripts playwright@1.55.0
+          .qa/browser/node_modules/.bin/playwright install --with-deps chromium
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Isolated local rendering of actual operator page
+        run: |
+          # This checkout exists only in CI. Never deploy the fixture shell.
+          # The original operator page and all its UI components are unchanged.
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('src/components/AppShell.tsx')
+          s=p.read_text()
+          s=s.replace('const profile = await requireShellProfile(pathname);','const profile = {id:"11111111-1111-4111-8111-000000000004",full_name:"مشغل تدريبي",email:null,phone:null,role:"operator" as const,roles:["operator" as const],can_add_products:false,active_status:"active" as const,team_member_id:"11111111-1111-4111-8111-000000000005"};')
+          assert s!=p.read_text()
+          p.write_text(s)
+          Path('src/app/operator/layout.tsx').write_text('import type {ReactNode} from "react"; export default function OperatorLayout({children}:{children:ReactNode}){return children;}')
+          PY
+          mkdir -p diagnostics/operator-training
+          npm run dev -- -H 127.0.0.1 -p 3000 >diagnostics/operator-training/server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 5 http://127.0.0.1:3000/login >/dev/null; then break; fi
+            sleep 2
+          done
+          node scripts/record-operator-training.mjs
+      - name: Convert actual browser recording to mobile MP4
+        run: |
+          test -f diagnostics/operator-training/capture-status.json
+          video=$(find diagnostics/operator-training -name '*.webm' | head -1)
+          test -n "$video"
+          ffmpeg -y -i "$video" -c:v libx264 -preset fast -crf 22 -pix_fmt yuv420p -movflags +faststart -vf 'scale=780:1688' diagnostics/operator-training/Snacky_Operator_Actual_UI_AR.mp4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Snacky-Operator-Actual-UI-AR
+          path: diagnostics/operator-training/
+          retention-days: 14
