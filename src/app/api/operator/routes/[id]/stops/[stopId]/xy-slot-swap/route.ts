@@ -1,3 +1,4 @@
+import { isRouteScopeId } from "@/lib/route-scope-id";
 import { NextResponse } from "next/server";
 import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
 import { canAccessOperatorRoute } from "@/lib/authz";
@@ -48,7 +49,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string; stopId: string }> },
 ) {
   const { id: routeId, stopId } = await params;
-  if (!isUuid(routeId) || !isUuid(stopId)) {
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) {
     return NextResponse.json({ success: false, error: "Invalid route or stop." }, { status: 400 });
   }
 
