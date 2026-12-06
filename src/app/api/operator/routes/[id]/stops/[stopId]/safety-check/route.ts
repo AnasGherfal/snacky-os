@@ -1,3 +1,4 @@
+import { isRouteScopeId } from "@/lib/route-scope-id";
 import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
@@ -7,10 +8,6 @@ import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-
 
 function clean(value: unknown) {
   return String(value ?? "").trim();
-}
-
-function isUuid(value: unknown) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clean(value));
 }
 
 function isMissingTable(error: unknown) {
@@ -50,7 +47,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string; stopId: string }> },
 ) {
   const { id: routeId, stopId } = await params;
-  if (!isUuid(routeId) || !isUuid(stopId)) return NextResponse.json({ success: false, code: "INVALID_ROUTE_SCOPE", error: "Invalid route or stop id." }, { status: 400 });
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) return NextResponse.json({ success: false, code: "INVALID_ROUTE_SCOPE", error: "Invalid route or stop id." }, { status: 400 });
   const context = await loadContext(routeId, stopId);
   if ("error" in context) return context.error;
 
@@ -69,7 +66,7 @@ export async function POST(
   { params }: { params: Promise<{ id: string; stopId: string }> },
 ) {
   const { id: routeId, stopId } = await params;
-  if (!isUuid(routeId) || !isUuid(stopId)) return NextResponse.json({ success: false, code: "INVALID_ROUTE_SCOPE", error: "Invalid route or stop id." }, { status: 400 });
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) return NextResponse.json({ success: false, code: "INVALID_ROUTE_SCOPE", error: "Invalid route or stop id." }, { status: 400 });
   const context = await loadContext(routeId, stopId);
   if ("error" in context) return context.error;
 
