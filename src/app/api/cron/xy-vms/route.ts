@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ensureFreshXyRoutePlanningData, syncXyMachineStatus } from "@/lib/xy-vms-sync";
 import { runRefillRouteAutomation } from "@/lib/refill-route-automation";
 import { retryPendingXySlotChanges } from "@/lib/xy-pending-slot-changes";
+import { recoverRecentXyConfiguration } from "@/lib/xy-post-refill-recovery";
 import { scanXyOperationalAlerts } from "@/lib/xy-operational-alerts";
 
 export const dynamic = "force-dynamic";
@@ -57,6 +58,13 @@ async function refreshXy(request: NextRequest) {
       pendingSlotChanges = { error: "Pending XY changes could not be checked." };
     }
     const result = await ensureFreshXyRoutePlanningData();
+    let postRefillRecovery: unknown = { skipped: true };
+    try {
+      postRefillRecovery = await recoverRecentXyConfiguration();
+    } catch (error) {
+      console.warn("[xy-cron] Post-refill recovery scan failed",error);
+      postRefillRecovery = {error:"Post-refill recovery could not be checked."};
+    }
     let machineStatusSync:{status?:string;error?:string;skipped?:boolean;reason?:string}={skipped:true,reason:"Planning refresh still running."};
     if(result.outcome!=="in_progress"){
       try{
@@ -95,6 +103,7 @@ async function refreshXy(request: NextRequest) {
       refillRouteAutomation: automation,
       machineStatusSync,
       pendingSlotChanges,
+      postRefillRecovery,
       operationalAlerts,
     }, {
       status,
