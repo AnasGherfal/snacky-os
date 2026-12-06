@@ -14,6 +14,9 @@ test("all affected machine visit endpoints use consistent route scope checks",()
  for(const suffix of ["route.ts","xy-slot-product/route.ts","xy-slot-swap/route.ts","xy-final-quantities/route.ts","quantity-confirmation/route.ts","smart-return/route.ts","adjustments/route.ts","completion-photo/route.ts","cash/route.ts"]){
   const src=fs.readFileSync(new URL("../"+base+suffix,import.meta.url),"utf8");
   assert.match(src,/!isRouteScopeId\(routeId\) \|\| !isRouteScopeId\(stopId\)/,suffix);
-  assert.match(src,/canAccessOperatorRoute/,suffix);
+  if(suffix==="adjustments/route.ts") {
+   assert.match(src,/getAuthAccessToken\(\)/);
+   assert.match(src,/supabase\.rpc\("create_route_inventory_adjustment"/);
+  } else assert.match(src,/canAccessOperatorRoute/,suffix);
  }
 });
