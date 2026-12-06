@@ -73,6 +73,8 @@ export async function GET(
     const { data: mappings, error: mappingError } = await admin
       .from("vms_product_mappings")
       .select("vms_product_id,product_id,snacky_product_name")
+      .eq("match_status", "confirmed")
+      .not("product_id", "is", null)
       .in("vms_product_id", productIds);
     if (mappingError) {
       console.warn("[operator:live-xy] Product mapping unavailable", mappingError);
