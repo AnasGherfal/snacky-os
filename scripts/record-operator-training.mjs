@@ -61,7 +61,7 @@ try{
  await locate(page.getByRole("heading",{name:"خانات الجهاز",exact:true}));await hold(2600);await screen("01-selections");
  const section=page.getByRole("region",{name:"مخزون خانات الجهاز"});
  await caption("افتح الصف وحدد رقم الخانة الموجود على الماكينة.");
- const row=section.getByRole("button",{name:/الصف 1/}).first();
+ const row=section.getByRole("button",{name:/الصف 0/}).first();
  if(await row.getAttribute("aria-expanded")==="false")await tap(row);
  const search=page.getByRole("button",{name:"البحث عن منتج بديل للخانة 001"});
  await locate(search);await hold(2200);await screen("02-lane");
