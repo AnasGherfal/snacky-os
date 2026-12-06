@@ -865,7 +865,7 @@ export default function MachineStopPage() {
   );
   const refreshLiveXy = useCallback(async () => {
     if (!routeId || !stopId) return;
-    setXyLayoutEvidence(null);
+    // Keep evidence from the same stop visible during a refresh or temporary XY failure.
     setXyLiveState((previous) => ({ ...previous, state: "loading", error: null }));
     try {
       const response = await fetchWithTimeout(`/api/operator/routes/${routeId}/stops/${stopId}/xy-live-layout`, {
@@ -2098,6 +2098,8 @@ export default function MachineStopPage() {
           productCatalogLoading={productCatalogLoading}
           isLiveXy={xyLiveState.state === "live"}
           hiddenSelections={stopData.hiddenSelections ?? []}
+          layoutEvidence={xyLayoutEvidence?.routeId === routeId && xyLayoutEvidence.stopId === stopId ? xyLayoutEvidence.evidence : undefined}
+          evidenceFresh={xyLiveState.state === "live" || xyLiveState.state === "partial"}
           unmappedSelections={unmappedSelections}
           onChangeProduct={(slotCode) => {
             setXySwapSourceSlotCode(null);
