@@ -382,3 +382,30 @@ test("machine price and catalog reference remain separate and replacement can be
  assert.match(page,/currentSellingPriceLyd: p.currentSellingPriceLyd/);
  assert.match(page,/productId === productId\) delete next\[slotCode\]/);
 });
+
+test("unknown XY stock stays unknown on repeated partial refresh and duplicate lanes stay unverified",async()=>{
+ const {mergeOperatorXyLiveLayout}=await import("../src/lib/operator-xy-layout-reconciliation.ts");
+ const lane={slotCode:"027",vmsProductId:"456",productId:null,productName:"New",currentQty:null,capacity:16,priceLyd:null};
+ const first=mergeOperatorXyLiveLayout([], [lane], [], "2026-12-06T13:00:00Z");
+ const second=mergeOperatorXyLiveLayout(first.slots, [], [], "2026-12-06T13:01:00Z");
+ assert.equal(second.slots[0].sourceState,"unverified");
+ assert.equal(second.slots[0].liveStockKnown,false);
+ const duplicate=mergeOperatorXyLiveLayout([], [{...lane,currentQty:5},{...lane,vmsProductId:"789",currentQty:7}], [], "2026-12-06T13:02:00Z");
+ assert.equal(duplicate.slots.length,1);
+ assert.equal(duplicate.slots[0].sourceState,"unverified");
+ assert.equal(duplicate.slots[0].productId,null);
+ assert.deepEqual(duplicate.fallbackSlotCodes,["027"]);
+});
+test("product changes and quantity updates validate displayed identity and reject unsafe lanes",()=>{
+ const product=read("src/app/api/operator/routes/[id]/stops/[stopId]/xy-slot-product/route.ts");
+ const quantity=read("src/app/api/operator/routes/[id]/stops/[stopId]/xy-final-quantities/route.ts");
+ const page=read("src/app/operator/routes/[id]/stops/[stopId]/page.tsx");
+ const control=read("src/lib/xy-vms-control.ts");
+ assert.match(product,/confirmedVendorIds.size!==1/);
+ assert.match(product,/physicalOverrides/);
+ assert.match(product,/body.expectedVmsProductId !== undefined/);
+ assert.match(quantity,/selection.expectedVmsProductId !== vmsProductId/);
+ assert.match(page,/expectedVmsProductId: slot.vmsProductId/);
+ assert.match(control,/matching.length === 1/);
+ assert.match(control,/lastState.currentQty > lastState.capacity/);
+});
