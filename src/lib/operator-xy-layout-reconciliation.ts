@@ -41,7 +41,7 @@ export type OperatorXyCatalogImage = { id: string; imageUrl?: string | null };
 const clean = (value: unknown) => String(value ?? "").trim();
 const meaningfulProduct = (value: unknown) => {
   const str = clean(value);
-  return str && !["0", "0000", "null", "undefined"].includes(str.toLowerCase()) ? str : null;
+  return str && !/^(?:0+|null|undefined)$/i.test(str) ? str : null;
 };
 const validQuantity = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -135,7 +135,7 @@ export function mergeOperatorXyLiveLayout(
       plannedProductName: prior?.plannedProductName ?? null,
       mismatch: Boolean(plannedProductId && productId && plannedProductId !== productId),
       liveStockKnown: hasLiveQty,
-      sourceState: hasLiveQty ? "live" : "last_imported",
+      sourceState: hasLiveQty ? "live" : identicalProduct && prior?.capturedAt ? "last_imported" : "unverified",
     });
   }
 
