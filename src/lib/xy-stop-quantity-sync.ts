@@ -82,9 +82,13 @@ export async function retryPendingStopXyQuantities() {
       }
 
       const slots = await readXyMachineLayout(row.vms_machine_id);
-      const current = slots.find((slot) => slot.slotCode === row.slot_code);
-      if (!current || !current.vmsProductId || current.currentQty === null
-          || current.priceLyd === null || current.priceLyd <= 0) {
+      const matchingSlots = slots.filter((slot) => slot.slotCode === row.slot_code);
+      const current = matchingSlots[0];
+      if (matchingSlots.length !== 1 || !current || !current.vmsProductId || /^(?:0+|null|undefined)$/i.test(current.vmsProductId)
+          || current.currentQty === null || !Number.isSafeInteger(current.currentQty) || current.currentQty < 0
+          || current.capacity === null || !Number.isSafeInteger(current.capacity) || current.capacity <= 0
+          || current.currentQty > current.capacity
+          || current.priceLyd === null || !Number.isFinite(current.priceLyd) || current.priceLyd <= 0) {
         await settle("conflict", "XY did not report a reliable product, stock or selling price.");
         summary.conflict++; continue;
       }
