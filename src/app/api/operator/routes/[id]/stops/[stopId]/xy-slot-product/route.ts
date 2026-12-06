@@ -5,7 +5,7 @@ import { canAccessOperatorRoute } from "@/lib/authz";
 import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { readXyMachineLayout, setXySlotProduct, verifyXySlot } from "@/lib/xy-vms-control";
-import { resolveXyProductChangeQuantity } from "@/lib/xy-product-change-quantity";
+import { resolveXyProductChangeQuantity, isRetryableXyProductResponse } from "@/lib/xy-product-change-quantity";
 import {strictSameOrigin} from "@/lib/request-origin";
 import {isTerminalRouteStatus} from "@/lib/route-workflow";
 import {inspectorSlotCode,isPhotoCorrectionCandidate,photoCorrectionBaselineMatches,type InspectorResult} from "@/lib/xy-photo-selection-inspector";
@@ -369,13 +369,62 @@ export async function POST(
       await writePhotoAudit(admin,photoScope,{id:photoEventId("photo_correction",photoInspectionId,photoRow.slotCode),action:PHOTO_CORRECTION_APPROVED,proofPath:photoProof,inspectionId:photoInspectionId,slotCode:photoRow.slotCode,summary:"Operator checked entire physical lane, paused vending and approved product, quantity and price",before:slots[0],after:{productId,priceLyd,stockQty:targetStockQty}});
     }catch{return NextResponse.json({success:false,error:"Could not save a unique approval or recheck live XY. Do not resend an already submitted correction."},{status:409});}
   }
-  const write = await setXySlotProduct({
-    vmsMachineId: String(machine.vms_machine_id),
-    slotCode,
-    vmsProductId: targetVmsProductId,
-    priceLyd,
-    stockQty: targetStockQty,
-  });
+  // Persist the authorized intent BEFORE sending XY a command. A timeout,
+  // restart, or failed readback must not lose the desired product/price.
+  let reservedQueueId: string | null = null;
+  if (queueOnOffline && currentStockQty !== null && beforeSlot.vmsProductId) {
+    const {data: reserved,error: reserveError}=await admin.from("xy_pending_slot_changes").insert({
+      route_id: routeId,
+      route_stop_id: stopId,
+      machine_id: machine.id,
+      vms_machine_id: String(machine.vms_machine_id),
+      slot_code: slotCode,
+      previous_vms_product_id: beforeSlot.vmsProductId,
+      previous_stock_qty: Number(currentStockQty),
+      target_product_id: product.id,
+      target_vms_product_id: targetVmsProductId,
+      target_price_lyd: priceLyd,
+      target_stock_qty: targetStockQty,
+      physical_change_confirmed: verifiedPhysicalSwap,
+      lane_disabled_confirmed: verifiedPhysicalSwap,
+      zero_stock_relabel: zeroStockRelabel,
+      smart_route_swap: Boolean(smartRouteSwap),
+      created_by_user_id: profile.id,
+      next_attempt_at: new Date(Date.now()+10*60_000).toISOString(),
+      last_error: "XY command intent saved; awaiting first verification.",
+    }).select("id").single();
+    if(reserveError||!reserved) return NextResponse.json({success:false,code:"XY_QUEUE_SAVE_FAILED",error:"Could not reserve this selection for durable verification. No XY command sent."},{status:409});
+    reservedQueueId=String(reserved.id);
+  }
+  const settleReserved = async (status:"verified"|"conflict"|"pending",lastError:string|null) => {
+    if(!reservedQueueId) return true;
+    const {data,error}=await admin.from("xy_pending_slot_changes").update({
+      status,last_error:lastError,updated_at:new Date().toISOString(),
+      ...(status==="verified"?{verified_at:new Date().toISOString()}:{}),
+    }).eq("id",reservedQueueId).eq("status","pending").eq("attempt_count",0).select("id").maybeSingle();
+    return !error&&Boolean(data);
+  };
+  const queuedResponse=(message:string,writeAccepted?:boolean)=>NextResponse.json({
+    success:true,verified:false,queued:true,queueId:reservedQueueId,targetStockQty,writeAccepted:writeAccepted===true,
+    code: "XY_ACCEPTED_PENDING_VERIFICATION",message,
+  },{status:202});
+
+  let write: Awaited<ReturnType<typeof setXySlotProduct>>;
+  try {
+    write = await setXySlotProduct({
+      vmsMachineId: String(machine.vms_machine_id),
+      slotCode,
+      vmsProductId: targetVmsProductId,
+      priceLyd,
+      stockQty: targetStockQty,
+    });
+  } catch {
+    if(reservedQueueId){
+      await settleReserved("pending","XY response unavailable; delivery uncertain. Automatic readback required.");
+      return queuedResponse("Saved in Snacky. XY response is uncertain; automatic verification will continue.");
+    }
+    return NextResponse.json({success:false,verified:false,error:"XY response unavailable. The change is not verified. Check live XY before sending another command."},{status:503});
+  }
 
   if (!write.accepted) {
     if(photoCorrection&&photoProof&&photoRow){
@@ -414,42 +463,14 @@ export async function POST(
     });
 
     const xyMachineOffline = /设备不在线|device\s*(?:is\s*)?offline|machine\s*(?:is\s*)?offline|not\s+online/i.test(String(write.message ?? ""));
-    if (xyMachineOffline && queueOnOffline) {
-      if (currentStockQty === null || !beforeSlot.vmsProductId) {
-        return NextResponse.json({
-          success: false, code: "XY_QUEUE_REQUIRES_BASELINE",
-          error: "XY did not provide a safe original product/quantity baseline for this lane. Save the change for admin review.",
-        }, { status: 409 });
+    if (reservedQueueId) {
+      if(isRetryableXyProductResponse(write)){
+        await settleReserved("pending","XY temporarily unavailable or response uncertain; automatic verification scheduled.");
+        return queuedResponse("Saved in Snacky. XY will check and safely retry when available.");
       }
-      const { data: queued, error: queueError } = await admin.from("xy_pending_slot_changes").insert({
-        route_id: routeId,
-        route_stop_id: stopId,
-        machine_id: machine.id,
-        vms_machine_id: String(machine.vms_machine_id),
-        slot_code: slotCode,
-        previous_vms_product_id: beforeSlot.vmsProductId,
-        previous_stock_qty: Number(currentStockQty),
-        target_product_id: product.id,
-        target_vms_product_id: targetVmsProductId,
-        target_price_lyd: priceLyd,
-        target_stock_qty: targetStockQty,
-        physical_change_confirmed: verifiedPhysicalSwap,
-        lane_disabled_confirmed: verifiedPhysicalSwap,
-        zero_stock_relabel: zeroStockRelabel,
-        smart_route_swap: Boolean(smartRouteSwap),
-        created_by_user_id: profile.id,
-      }).select("id").single();
-      if (queueError || !queued) {
-        return NextResponse.json({
-          success: false, code: "XY_QUEUE_SAVE_FAILED",
-          error: "Could not safely save the change for automatic retry. The machine was not changed.",
-        }, { status: 409 });
+      if(!await settleReserved("conflict",`XY rejected product change: ${write.message??write.code??"unknown"}`)){
+        return queuedResponse("XY rejected the change but the queue status could not be confirmed; verification remains pending.");
       }
-      return NextResponse.json({
-        success: true, verified: false, queued: true, queueId: queued.id,
-        targetStockQty,
-        message: "Saved in Snacky. XY will retry the product change only if the original product and quantity remain unchanged.",
-      }, { status: 202 });
     }
     return NextResponse.json({
       success: false,
@@ -467,13 +488,18 @@ export async function POST(
     }, { status: xyMachineOffline ? 503 : 502 });
   }
 
-  const verification = await verifyXySlot({
-    vmsMachineId: String(machine.vms_machine_id),
-    slotCode,
-    expectedVmsProductId: targetVmsProductId,
-    expectedPriceLyd: priceLyd,
-    expectedStockQty: targetStockQty,
-  });
+  let verification: Awaited<ReturnType<typeof verifyXySlot>>;
+  try {
+    verification = await verifyXySlot({
+      vmsMachineId: String(machine.vms_machine_id),
+      slotCode,
+      expectedVmsProductId: targetVmsProductId,
+      expectedPriceLyd: priceLyd,
+      expectedStockQty: targetStockQty,
+    });
+  } catch {
+    verification={verified:false,state:null};
+  }
 
   const {error:verificationAuditError}=await admin.from("system_activity_logs").insert({
     actor_user_id: profile.id,
@@ -525,44 +551,9 @@ export async function POST(
     // Persist the same carefully guarded pending operation used for offline XY
     // so the cron worker can read back and verify it without operator retries.
     // Never queue an unsafe explicit stock edit unless it was physically confirmed.
-    if (queueOnOffline && currentStockQty !== null && beforeSlot.vmsProductId) {
-      const { data: queued, error: queueError } = await admin.from("xy_pending_slot_changes").insert({
-        route_id: routeId,
-        route_stop_id: stopId,
-        machine_id: machine.id,
-        vms_machine_id: String(machine.vms_machine_id),
-        slot_code: slotCode,
-        previous_vms_product_id: beforeSlot.vmsProductId,
-        previous_stock_qty: Number(currentStockQty),
-        target_product_id: product.id,
-        target_vms_product_id: targetVmsProductId,
-        target_price_lyd: priceLyd,
-        target_stock_qty: targetStockQty,
-        physical_change_confirmed: verifiedPhysicalSwap,
-        lane_disabled_confirmed: verifiedPhysicalSwap,
-        zero_stock_relabel: zeroStockRelabel,
-        smart_route_swap: Boolean(smartRouteSwap),
-        created_by_user_id: profile.id,
-        last_error: "XY acknowledged the command, but product/price/quantity readback has not verified it.",
-      }).select("id").single();
-      if (queueError || !queued) {
-        return NextResponse.json({
-          success: false, verified: false, writeAccepted: true,
-          code: "XY_ACCEPTED_VERIFICATION_QUEUE_FAILED",
-          error: "XY accepted the command, but Snacky could not track machine verification. Do not send it again; ask an admin to check the live XY lane.",
-          slot: verification.state,
-        }, { status: 409 });
-      }
-      return NextResponse.json({
-        success: true,
-        verified: false,
-        queued: true,
-        writeAccepted: true,
-        queueId: queued.id,
-        targetStockQty,
-        code: "XY_ACCEPTED_PENDING_VERIFICATION",
-        message: "XY accepted the instruction, but this lane is NOT verified yet. Snacky will safely check and retry. Do not treat the product as changed until XY confirms it.",
-      }, { status: 202 });
+    if (reservedQueueId) {
+      await settleReserved("pending","XY acknowledged the command, but product/price/quantity readback has not verified it.");
+      return queuedResponse("XY accepted the instruction, but this lane is NOT verified yet. Snacky will keep checking.",true);
     }
     return NextResponse.json({
       success: false,
@@ -575,6 +566,7 @@ export async function POST(
     }, { status: 409 });
   }
 
+  if(reservedQueueId && !await settleReserved("verified",null)) return queuedResponse("XY readback matched, but Snacky could not confirm queue settlement. Automatic verification will continue.",true);
   return NextResponse.json({
     success: true,
     verified: true,
