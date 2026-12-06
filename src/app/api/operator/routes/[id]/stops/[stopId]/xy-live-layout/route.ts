@@ -109,6 +109,7 @@ export async function GET(
           slotCode: slot.slotCode,
           vmsProductId: slot.vmsProductId,
           productId: mapping?.product_id ?? null,
+          mappingStatus: mappingError ? "unavailable" : mapping?.product_id ? "confirmed" : "unmapped",
           productName: clean(slot.productName) || clean(mapping?.snacky_product_name) || clean(slot.vmsProductId) || "Unknown XY product",
           imageUrl: imageByProductId.get(clean(mapping?.product_id)) || clean(slot.imageUrl) || null,
           currentQty: slot.currentQty,
