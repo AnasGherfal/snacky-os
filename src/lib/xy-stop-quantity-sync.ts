@@ -1,6 +1,7 @@
 import "server-only";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { readXyMachineLayout, setXySlotProduct, verifyXySlot } from "@/lib/xy-vms-control";
+import {isRetryableXyProductResponse,queuedProductReadbackMatches} from "@/lib/xy-product-change-quantity";
 
 type SyncRow = {
   id: string;
@@ -21,17 +22,13 @@ type SyncRow = {
   created_at: string;
 };
 
-function isOffline(message: string) {
-  return /设备不在线|device\s*(?:is\s*)?offline|machine\s*(?:is\s*)?offline|not\s+online/i.test(message);
-}
-
 export async function retryPendingStopXyQuantities() {
   const db = getSupabaseAdminClient();
   if (!db) throw new Error("Protected XY sync queue is not configured.");
   const { data, error } = await db.from("xy_stop_quantity_syncs")
     .select("id,route_id,route_stop_id,machine_id,vms_machine_id,slot_code,expected_vms_product_id,expected_xy_qty,target_qty,max_capacity,expected_price_lyd,target_price_lyd,update_stock,apply_immediately,attempt_count,created_at")
     .eq("status", "pending").lte("next_attempt_at", new Date().toISOString())
-    .order("created_at", { ascending: true }).limit(5);
+    .order("next_attempt_at", { ascending: true }).order("created_at", { ascending: true }).limit(5);
   if (error) throw error;
   const summary = { checked: 0, verified: 0, waiting: 0, offline: 0, conflict: 0, errors: 0 };
 
@@ -53,7 +50,7 @@ export async function retryPendingStopXyQuantities() {
         status, last_error: details?.slice(0, 750) ?? null,
         updated_at: new Date().toISOString(),
         ...(status === "verified" ? { verified_at: new Date().toISOString() } : {}),
-      }).eq("id", row.id).eq("status", "pending");
+      }).eq("id", row.id).eq("status", "pending").eq("attempt_count",row.attempt_count+1);
       if (updateError) console.error("[xy-stop-quantities] Failed updating queue status", updateError);
     };
 
@@ -82,15 +79,15 @@ export async function retryPendingStopXyQuantities() {
       }
 
       const slots = await readXyMachineLayout(row.vms_machine_id);
-      const matchingSlots = slots.filter((slot) => slot.slotCode === row.slot_code);
+      const matchingSlots = slots.filter((slot) => Number(slot.slotCode) === Number(row.slot_code));
       const current = matchingSlots[0];
-      if (matchingSlots.length !== 1 || !current || !current.vmsProductId || /^(?:0+|null|undefined)$/i.test(current.vmsProductId)
+      if (matchingSlots.length !== 1 || !current || current.slotCode!==row.slot_code || !current.vmsProductId || /^(?:0+|null|undefined)$/i.test(current.vmsProductId)
           || current.currentQty === null || !Number.isSafeInteger(current.currentQty) || current.currentQty < 0
           || current.capacity === null || !Number.isSafeInteger(current.capacity) || current.capacity <= 0
           || current.currentQty > current.capacity
           || current.priceLyd === null || !Number.isFinite(current.priceLyd) || current.priceLyd <= 0) {
-        await settle("conflict", "XY did not report a reliable product, stock or selling price.");
-        summary.conflict++; continue;
+        await settle("pending", "XY lane data temporarily incomplete; will check again.");
+        summary.waiting++; continue;
       }
       if (current.vmsProductId !== row.expected_vms_product_id
           || (row.update_stock && current.capacity !== null && row.target_qty > current.capacity)
@@ -114,9 +111,27 @@ export async function retryPendingStopXyQuantities() {
         await settle("conflict", "XY selling price changed since this edit; manual review required.");
         summary.conflict++; continue;
       }
-      if (row.update_stock && current.currentQty !== row.expected_xy_qty) {
+      if (row.update_stock && !qtyAlreadySet && current.currentQty !== row.expected_xy_qty) {
         await settle("conflict", "XY stock changed since the operator saved the quantity. Recheck; no stale overwrite.");
         summary.conflict++; continue;
+      }
+      // A delayed or reopened price command must not overwrite a newer
+      // visit, hidden lane, product change or machine reassignment.
+      const [newerVisit,hidden,machine,newerProduct]=await Promise.all([
+        db.from("route_stops").select("id").eq("machine_id",row.machine_id).neq("id",row.route_stop_id).or(`arrived_at.gt.${row.created_at},completed_at.gt.${row.created_at}`).limit(1),
+        db.from("xy_hidden_machine_selections").select("slot_code").eq("machine_id",row.machine_id),
+        db.from("machines").select("vms_machine_id").eq("id",row.machine_id).maybeSingle(),
+        db.from("xy_pending_slot_changes").select("id").eq("machine_id",row.machine_id).eq("slot_code",row.slot_code).gt("created_at",row.created_at).neq("status","cancelled").limit(1),
+      ]);
+      if(newerVisit.error||hidden.error||machine.error||newerProduct.error)throw Error("Cannot check newer machine changes before XY write.");
+      if((newerVisit.data??[]).length||(hidden.data??[]).some(h=>Number(h.slot_code)===Number(row.slot_code))||!machine.data||String(machine.data.vms_machine_id)!==row.vms_machine_id||(newerProduct.data??[]).length){
+        await settle("conflict","Newer visit, product intent or machine configuration superseded the old selection request.");
+        summary.conflict++;continue;
+      }
+      const freshSlots=(await readXyMachineLayout(row.vms_machine_id)).filter(slot=>Number(slot.slotCode)===Number(row.slot_code));
+      const fresh=freshSlots.length===1?freshSlots[0]:null;
+      if(!fresh||fresh.slotCode!==row.slot_code||fresh.vmsProductId!==current.vmsProductId||fresh.priceLyd!==current.priceLyd||fresh.currentQty!==current.currentQty||fresh.capacity!==current.capacity){
+        await settle("pending","XY changed during safety checks; retrying with fresh data.");summary.waiting++;continue;
       }
       const desiredQty = row.update_stock ? row.target_qty : current.currentQty;
 
@@ -128,7 +143,7 @@ export async function retryPendingStopXyQuantities() {
         stockQty: desiredQty,
       });
       if (!result.accepted) {
-        if (isOffline(String(result.message ?? ""))) {
+        if (isRetryableXyProductResponse(result)) {
           await settle("pending", "Machine is offline; will retry.");
           summary.offline++;
         } else {
@@ -145,7 +160,7 @@ export async function retryPendingStopXyQuantities() {
         expectedPriceLyd: desiredPrice,
         expectedStockQty: desiredQty,
       });
-      if (!verified.verified) {
+      if (!verified.verified && !(row.update_stock===false && verified.state && queuedProductReadbackMatches({target_vms_product_id:row.expected_vms_product_id,target_price_lyd:desiredPrice,target_stock_qty:desiredQty},verified.state,true))) {
         await settle("pending", "XY accepted the selection update; readback pending.");
         summary.waiting++; continue;
       }
