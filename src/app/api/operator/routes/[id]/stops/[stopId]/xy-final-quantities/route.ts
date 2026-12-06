@@ -1,3 +1,4 @@
+import { isRouteScopeId } from "@/lib/route-scope-id";
 import { NextResponse } from "next/server";
 import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
 import { canAccessOperatorRoute } from "@/lib/authz";
@@ -10,7 +11,6 @@ const clean = (value: unknown) => String(value ?? "").trim();
 const whole = (value: unknown) => value !== null && value !== undefined
   && typeof value !== "boolean" && String(value).trim() !== ""
   && Number.isSafeInteger(Number(value)) ? Number(value) : -1;
-const uuid = (value: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clean(value));
 
 /** Save ONLY selected real XY final-lane quantities, never route bag refills.
  * The worker waits for Complete Stop and checks the live original product + stock
@@ -18,7 +18,7 @@ const uuid = (value: unknown) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89a
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string; stopId: string }> }) {
   const { id: routeId, stopId } = await params;
-  if (!uuid(routeId) || !uuid(stopId)) return NextResponse.json({ error: "Invalid stop." }, { status: 400 });
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) return NextResponse.json({ error: "Invalid stop." }, { status: 400 });
   const accessToken = await getAuthAccessToken();
   const profile = await getCurrentProfile();
   const client = getSupabaseServerClient(accessToken);
