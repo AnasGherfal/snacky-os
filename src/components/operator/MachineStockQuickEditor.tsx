@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useLanguage } from "@/components/I18nProvider";
 import { ProductThumbnail } from "@/components/ProductThumbnail";
+import { machineSelectionVisibility, selectionDisplayCode } from "@/lib/xy-machine-layout-groups";
+import { hasXyAssignedProduct, type XyLayoutEvidence } from "@/lib/xy-layout-evidence";
 
 export type QuickMachineSlot = {
   slotCode: string;
@@ -48,6 +50,8 @@ export function MachineStockQuickEditor({
   onLoadAllProducts,
   productCatalogLoading = false,
   isLiveXy = false,
+  layoutEvidence,
+  evidenceFresh = false,
 }: {
   rows: QuickMachineRow[];
   values: Record<string, number>;
@@ -68,6 +72,8 @@ export function MachineStockQuickEditor({
   onLoadAllProducts?: () => void;
   productCatalogLoading?: boolean;
   isLiveXy?: boolean;
+  layoutEvidence?: XyLayoutEvidence;
+  evidenceFresh?: boolean;
 }) {
   const { locale } = useLanguage();
   const ar = locale === "ar";
@@ -112,7 +118,7 @@ export function MachineStockQuickEditor({
       setError(tr("Enter a whole number of units for the row.", "أدخل عدد وحدات صحيحاً للصف."));
       return;
     }
-    const applicable = row.slots.filter((slot) => slot.vmsProductId && slot.capacity > 0);
+    const applicable = row.slots.filter((slot) => hasXyAssignedProduct(slot.vmsProductId) && slot.capacity > 0 && slot.sourceState !== "unverified");
     const tooSmall = applicable.filter((slot) => parsed > slot.capacity);
     if (tooSmall.length) {
       setError(tr(
@@ -151,6 +157,7 @@ export function MachineStockQuickEditor({
       `سعر الخانة ${slot.slotCode} = ${value.toFixed(2)} د.ل محفوظ مؤقتاً إلى حين إنهاء الموقع.`));
   };
 
+  const displayRows = machineSelectionVisibility(rows, layoutEvidence?.review ?? [], hiddenSelections.map(row => row.slot_code));
   const changedCount = new Set([...Object.keys(values), ...Object.keys(prices), ...Object.keys(productSelections)]).size;
   return (
     <section className="rounded-2xl border border-emerald-200 bg-white p-3 shadow-sm sm:p-5" aria-label={tr("Machine lane inventory", "مخزون خانات الجهاز")}>
@@ -168,9 +175,11 @@ export function MachineStockQuickEditor({
 
       {feedback ? <p role="status" aria-live="polite" className="mb-3 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm font-bold text-emerald-800">✓ {feedback}</p> : null}
       <div className="space-y-2">
-        {rows.map((row) => {
-          const usable = row.slots.filter((s) => s.vmsProductId && s.capacity > 0);
-          if (!usable.length) return (
+        {displayRows.map((row) => {
+          const usable = row.slots.filter((s) => hasXyAssignedProduct(s.vmsProductId) && s.capacity > 0 && s.sourceState !== "unverified");
+          const unusable = row.slots.filter(slot => !usable.includes(slot));
+          const reviewCards = [...row.reviews, ...unusable.map(slot => ({slotCode: selectionDisplayCode(slot.slotCode), state: "unassigned" as const, currentQty: null, capacity: null, previouslyConfigured: false, lastShipmentDate: null}))];
+          if (!usable.length && !reviewCards.length && !row.unreportedCodes.length) return (
             <div key={row.rowIndex} className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
               <div className="font-bold text-slate-800">{tr(`Row ${row.rowIndex}`, `الصف ${row.rowIndex}`)}</div>
               <p className="mt-1 text-xs leading-5 text-slate-600">{tr(
@@ -179,7 +188,8 @@ export function MachineStockQuickEditor({
               )}</p>
             </div>
           );
-          const rowName = `${usable[0].slotCode}–${usable[usable.length - 1].slotCode}`;
+          const visibleCodes = [...new Set([...usable.map(s => selectionDisplayCode(s.slotCode)), ...reviewCards.map(s => s.slotCode)])].sort((a,b) => Number(a)-Number(b));
+          const rowName = visibleCodes.length ? `${visibleCodes[0]}–${visibleCodes[visibleCodes.length - 1]}` : "";
           const setCount = usable.filter((s) => Object.hasOwn(values, s.slotCode)).length;
           const open = Boolean(expanded[row.rowIndex]);
           return (
@@ -187,8 +197,10 @@ export function MachineStockQuickEditor({
               <div className="flex flex-wrap items-center gap-2 p-3">
                 <button type="button" onClick={() => setExpanded((prev) => ({ ...prev, [row.rowIndex]: !open }))}
                   className="min-h-11 min-w-0 flex-1 text-start" aria-expanded={open}>
-                  <div className="font-bold text-slate-950">{tr(`Row ${row.rowIndex}`, `الصف ${row.rowIndex}`)} <span className="font-mono text-sm text-slate-500">{rowName}</span></div>
+                  <div className="font-bold text-slate-950">{tr(`Row ${row.rowIndex}`, `الصف ${row.rowIndex}`)} <bdi dir="ltr" className="font-mono text-sm text-slate-500">{rowName}</bdi></div>
                   <div className="text-xs text-slate-500">{tr(`${setCount}/${usable.length} selected · Tap to edit lanes`, `تم ضبط ${setCount} من ${usable.length} · اضغط لتعديل الخانات`)}</div>
+                  <div dir="ltr" className="mt-2 flex flex-wrap gap-1.5">{visibleCodes.map(code => <bdi key={code} className={`rounded px-1.5 py-0.5 text-xs font-bold ${reviewCards.some(item => item.slotCode === code) ? "bg-amber-100 text-amber-950" : "bg-slate-900 text-white"}`}>{code}</bdi>)}</div>
+                  {row.unreportedCodes.length ? <div className="mt-2 text-xs text-amber-900">{tr("Numbers not returned by XY (physical presence unverified)", "أرقام لم ترجع من XY (وجودها الفعلي غير مؤكد)")}: <bdi dir="ltr">{row.unreportedCodes.join(", ")}</bdi></div> : null}
                   <div className="mt-2 flex max-w-full gap-1.5 overflow-x-auto pb-1" dir="ltr" aria-hidden="true">
                     {usable.map((slot) => {
                       const pendingId = productSelections[slot.slotCode];
@@ -212,14 +224,24 @@ export function MachineStockQuickEditor({
                   onChange={(e) => setRowInputs((prev) => ({ ...prev, [row.rowIndex]: e.target.value }))}
                   aria-label={tr(`Row ${row.rowIndex} final quantity`, `الكمية النهائية للصف ${row.rowIndex}`)}
                   className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-3 text-center text-base font-semibold text-slate-900 sm:w-20" />
-                <button type="button" onClick={() => setWholeRow(row)}
+                <button type="button" disabled={!usable.length} onClick={() => setWholeRow(row)}
                   className="min-h-11 rounded-lg bg-emerald-700 px-3 text-sm font-bold text-white">
                   {tr("Set row", "ضبط الصف")}
                 </button>
               </div>
               {open ? (
                 <div className="grid grid-cols-2 gap-2 border-t border-slate-200 bg-white p-3 sm:grid-cols-3 lg:grid-cols-5">
-                  {usable.map((slot) => {
+                  {[...usable.map(slot => ({kind: "editable" as const, slot, code: selectionDisplayCode(slot.slotCode)})), ...reviewCards.map(review => ({kind: "review" as const, review, code: review.slotCode}))].sort((a,b) => Number(a.code) - Number(b.code)).map(entry => {
+                    if (entry.kind === "review") {
+                      const review = entry.review;
+                      return <div key={entry.code} className="min-w-0 rounded-lg border border-amber-300 bg-amber-50 p-2">
+                        <bdi dir="ltr" className="inline-block rounded bg-amber-900 px-2 py-1 text-sm font-black text-white">{entry.code}</bdi>
+                        <p className="mt-2 text-xs font-bold text-amber-950">{review.state === "missing_from_read" ? tr("Missing from XY read", "لم تظهر في قراءة XY") : review.state === "hidden_configured_conflict" ? tr("Previously hidden; configuration conflict", "خانة مخفية سابقاً وتحتاج مراجعة") : tr("No verified product assignment", "لا يوجد منتج معرّف بشكل مؤكد")}</p>
+                        <p className="mt-1 text-xs leading-5 text-amber-900">{evidenceFresh ? tr("Check the physical lane and its configuration on the machine, then refresh XY. No stock or price can be assumed.", "راجع الخانة الفعلية وإعداداتها على الماكينة ثم حدّث XY. لا يمكن افتراض الكمية أو السعر.") : tr("Last available evidence; refresh XY to verify.", "آخر بيانات متاحة؛ حدّث XY للتحقق.")}</p>
+                        {review.lastShipmentDate ? <p className="mt-1 text-xs text-amber-900">{tr("Last known sale", "آخر بيع مسجل")}: <bdi>{review.lastShipmentDate}</bdi></p> : null}
+                      </div>;
+                    }
+                    const slot = entry.slot;
                     const changed = Object.hasOwn(values, slot.slotCode) || Object.hasOwn(prices, slot.slotCode)
                       || Object.hasOwn(productSelections, slot.slotCode);
                     const actionStatus = saveStatuses[slot.slotCode];
@@ -242,7 +264,7 @@ export function MachineStockQuickEditor({
                         <div className="flex items-start gap-2.5">
                           <ProductThumbnail imageUrl={selectedImageUrl} name={selectedName} size="md" />
                           <div className="min-w-0 flex-1">
-                            <span className="block font-mono text-sm font-bold text-slate-950">{slot.slotCode}</span>
+                            <bdi dir="ltr" className="inline-block whitespace-nowrap rounded bg-slate-900 px-2 py-1 font-mono text-sm font-black text-white">{selectionDisplayCode(slot.slotCode)}</bdi>
                             <span title={selectedName} className="mt-0.5 block break-words text-xs font-semibold leading-4 text-slate-700">{selectedName}</span>
                             {replacementSelected ? (
                               <span className="mt-1 inline-flex rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
