@@ -1,3 +1,4 @@
+import { isRouteScopeId } from "@/lib/route-scope-id";
 import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
@@ -72,7 +73,7 @@ async function loadContext(routeId: string, stopId: string) {
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string; stopId: string }> }) {
   const { id: routeId, stopId } = await params;
-  if (!isUuid(routeId) || !isUuid(stopId)) return NextResponse.json({ success: false, error: "Invalid route or stop id." }, { status: 400 });
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) return NextResponse.json({ success: false, error: "Invalid route or stop id." }, { status: 400 });
   const context = await loadContext(routeId, stopId);
   if ("error" in context) return context.error;
 
@@ -94,7 +95,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string; stopId: string }> }) {
   const { id: routeId, stopId } = await params;
-  if (!isUuid(routeId) || !isUuid(stopId)) {
+  if (!isRouteScopeId(routeId) || !isRouteScopeId(stopId)) {
     return NextResponse.json({ success: false, error: "Invalid route or stop id." }, { status: 400 });
   }
 
