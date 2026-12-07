@@ -278,6 +278,33 @@ export async function POST(
     const rows = buildMachineQuantityRows(sources);
     const confirmationKey = machineQuantityConfirmationKey(rows);
 
+    // Do not accept an offline exception for an online, complete layout.
+    // An operator must correct known discrepancies, not describe them away.
+    if(mode==="sync_pending"||mode==="machine_offline"||mode==="xy_screenshot"){
+      const relation=Array.isArray(context.stop.machine)?context.stop.machine[0]:context.stop.machine;
+      const machineId=clean(relation?.vms_machine_id);
+      if(machineId){
+        let live:Awaited<ReturnType<typeof readXyMachineLayout>>|null=null;
+        try{live=await readXyMachineLayout(machineId);}catch{/* Genuine vendor unavailability retains the existing pending path. */}
+        if(live){
+          const [expected,hidden]=await Promise.all([
+            context.admin.from("latest_vms_stock_by_slot").select("slot_code").eq("machine_id",context.stop.machine_id),
+            context.admin.from("xy_hidden_machine_selections").select("slot_code").eq("machine_id",context.stop.machine_id)
+          ]);
+          if(expected.error||hidden.error)return NextResponse.json({success:false,error:"Could not check machine coverage. Retry before completion."},{status:503});
+          const prepared=prepareFinalXyReadback(live,(expected.data??[]).map(row=>clean(row.slot_code)),(hidden.data??[]).map(row=>clean(row.slot_code)),context.stop.machine_id);
+          if(prepared.rows.length&&!prepared.problems.length){
+            const vendorIds=prepared.rows.flatMap(row=>row.vmsProductId?[row.vmsProductId]:[]);
+            const {data:mappings,error:mappingError}=await context.admin.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").in("vms_product_id",vendorIds);
+            if(mappingError)return NextResponse.json({success:false,error:"Could not check product mapping."},{status:503});
+            const byVendor=new Map((mappings??[]).map(row=>[clean(row.vms_product_id),clean(row.product_id)]));
+            const shortfalls=findFilledProductShortfalls((payload.filledItems as MachineQuantityFilledItem[]).map(row=>({productId:clean(row.productId),quantity:Number(row.quantity)})),prepared.rows.map(row=>({productId:row.vmsProductId?byVendor.get(row.vmsProductId)||null:null,currentQty:row.currentQty})));
+            if(shortfalls.length)return NextResponse.json({success:false,code:"XY_FILLED_PRODUCT_CORRECTION_REQUIRED",error:"XY is responding. Identify and correct the actual selections of the missing filled products before completing the stop.",shortfalls},{status:409});
+            return NextResponse.json({success:false,code:"XY_ONLINE_REVIEW_REQUIRED",error:"XY is responding with a complete layout. Read and confirm the final machine review instead of recording an offline exception."},{status:409});
+          }
+        }
+      }
+    }
     let finalReadback: FinalXySelection[]|null=null;
     if(mode==="machine_readback"){
       const machineRelation=Array.isArray(context.stop.machine)?context.stop.machine[0]:context.stop.machine;
@@ -303,7 +330,7 @@ export async function POST(
       const vendorIds=result.rows.map(row=>row.vmsProductId).filter((id):id is string=>Boolean(id));
       if(filledIds.size){
         if(!vendorIds.length)return NextResponse.json({success:false,error:"No mapped sellable products in the final machine read."},{status:409});
-        const {data:mappings,error:mappingError}=await context.admin.from("vms_product_mappings").select("product_id,vms_product_id").in("vms_product_id",vendorIds);
+        const {data:mappings,error:mappingError}=await context.admin.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").in("vms_product_id",vendorIds);
         if(mappingError)return NextResponse.json({success:false,error:"Could not verify filled product identities."},{status:503});
         const byVendor=new Map((mappings??[]).map(row=>[clean(row.vms_product_id),clean(row.product_id)]));
         const shortfalls=findFilledProductShortfalls((payload.filledItems as MachineQuantityFilledItem[]).map(row=>({productId:clean(row.productId),quantity:Number(row.quantity)})),result.rows.map(row=>({productId:row.vmsProductId?byVendor.get(row.vmsProductId)||null:null,currentQty:row.currentQty})));
@@ -339,7 +366,7 @@ export async function POST(
 
       // Legacy exact-lane verification is read-only. Do not write an old route plan into a machine.
       const vendorIds=liveLayout.map(slot=>clean(slot.vmsProductId)).filter(Boolean);
-      const {data:mappings,error:mappingError}=await context.admin.from("vms_product_mappings").select("product_id,vms_product_id").in("vms_product_id",vendorIds);
+      const {data:mappings,error:mappingError}=await context.admin.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").in("vms_product_id",vendorIds);
       if(mappingError)return NextResponse.json({success:false,error:"Could not verify product mappings."},{status:503});
       const byVendor=new Map((mappings??[]).map(row=>[clean(row.vms_product_id),clean(row.product_id)]));
       const liveBySlot=new Map(liveLayout.map(slot=>[clean(slot.slotCode),slot]));
