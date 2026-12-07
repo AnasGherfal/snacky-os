@@ -95,7 +95,7 @@ test("actual endpoint rejects stale review, omitted lanes, unmapped filled produ
  const h=harness({live:[lane("021","water",3)]});const r=await h.POST(request({...reviewedPayload,reviewedSelections:[lane("021","water",3)]}),scope);assert.equal((await r.json()).code,"XY_FILLED_PRODUCT_SHORTFALL");assert.equal(h.saved.length,0);
 });
 test("actual endpoint permits documented offline pending evidence without claiming verification or touching XY",async()=>{
- const h=harness({xyFails:true});const r=await h.POST(request({mode:"sync_pending",offlineNote:"Network unavailable at machine",filledItems}),scope);assert.equal(r.status,200);assert.equal(h.saved[0].verification_status,"offline_pending");assert.equal(h.saved[0].offline_reason,"Network unavailable at machine");assert.equal(h.calls.length,0);
+ const h=harness({xyFails:true});const r=await h.POST(request({mode:"sync_pending",offlineNote:"Network unavailable at machine",filledItems}),scope);assert.equal(r.status,200);assert.equal(h.saved[0].verification_status,"offline_pending");assert.equal(h.saved[0].offline_reason,"Network unavailable at machine");assert.equal(h.calls.length,1);
 });
 test("actual endpoint rejects cross-site, foreign, closed and mismatched visits without mutation",async()=>{
  for(const opts of [{assigned:false},{stopStatus:"completed"},{mismatch:true}]){const h=harness(opts);assert.ok((await h.POST(request(reviewedPayload),scope)).status>=400);assert.equal(h.saved.length,0);assert.equal(h.calls.length,0);}
@@ -197,7 +197,7 @@ test("zero-fill contradiction blocks confirmation before evidence is persisted, 
  const conflict={product_name:"Water",expected_qty:13,reported_added_qty:0,xy_increase:13};
  const zeroItems=[{...filledItems[0],quantity:0,slotQuantities:[{machineSlotId:slotId,slotCode:"021",quantity:0}]}];
  for(const payload of [{...reviewedPayload,filledItems:zeroItems},{mode:"sync_pending",offlineNote:"Network unavailable",filledItems:zeroItems}]){
-  const h=harness({zeroFillConflicts:[conflict]});
+  const h=harness({zeroFillConflicts:[conflict],xyFails:payload.mode==="sync_pending"});
   const r=await h.POST(request(payload),scope);
   assert.equal(r.status,409,JSON.stringify(await r.json()));
   assert.equal(h.saved.length,0);
@@ -223,3 +223,21 @@ test("database validation error fails closed rather than saving unverified evide
  assert.ok(prepareFinalXyReadback([...real,...ghosts],configured,hidden,"other-machine").problems.length);
  assert.ok(prepareFinalXyReadback([...real,{...ghosts[0],currentQty:6},...ghosts.slice(1)],configured,hidden,id).problems.length);
  });
+
+test("online wrong product cannot be bypassed with pending, offline or screenshot modes",async()=>{
+ for(const code of ["037","052","021","001"]){
+  const h=harness({live:[lane(code,"wrong-sku",13)],expected:[code]});
+  for(const mode of ["sync_pending","machine_offline"]){
+   const response=await h.POST(request({mode,offlineNote:"product not matching",filledItems}),scope);
+   assert.equal(response.status,409);assert.equal((await response.json()).code,"XY_FILLED_PRODUCT_CORRECTION_REQUIRED");assert.equal(h.saved.length,0);
+  }
+ }
+});
+test("online matching stock still requires real review, offline still saves pending",async()=>{
+ const h=harness();
+ const response=await h.POST(request({mode:"sync_pending",offlineNote:"network unavailable",filledItems}),scope);
+ assert.equal(response.status,409);assert.equal((await response.json()).code,"XY_ONLINE_REVIEW_REQUIRED");assert.equal(h.saved.length,0);
+ const offline=harness({xyFails:true});
+ assert.equal((await offline.POST(request({mode:"sync_pending",offlineNote:"network unavailable",filledItems}),scope)).status,200);
+ assert.equal(offline.saved[0].verification_status,"offline_pending");
+});
