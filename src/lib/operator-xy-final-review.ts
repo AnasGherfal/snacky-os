@@ -95,12 +95,42 @@ export function compareFinalXyReadback(review:unknown,live:unknown,expectedCodes
 export function findFilledProductShortfalls(
  filled:readonly {productId:string;quantity:number}[],
  selections:readonly {productId:string|null;currentQty:number}[],
+ observedPeaks:Readonly<Record<string,number>>={},
 ){
  const added=new Map<string,number>(),live=new Map<string,number>();
  for(const row of filled)if(row.productId&&integer(row.quantity)&&row.quantity>0)added.set(row.productId,(added.get(row.productId)??0)+row.quantity);
  for(const row of selections)if(row.productId&&integer(row.currentQty))live.set(row.productId,(live.get(row.productId)??0)+row.currentQty);
  return [...added].flatMap(([productId,filledQty])=>{
   const finalQty=live.get(productId)??0;
-  return finalQty<filledQty?[{productId,filledQty,finalQty}]:[];
+  const peak=observedPeaks[productId];
+  // A verified in-visit stock peak may explain subsequent depletion, but a
+  // missing SKU or completely empty product still requires a physical recheck.
+  const supportedQty=finalQty>0&&integer(peak)?Math.max(finalQty,peak):finalQty;
+  return supportedQty<filledQty?[{productId,filledQty,finalQty}]:[];
  });
+}
+
+/** Use only coherent snapshots captured after arrival for the current SKU/lane
+ * assignments. Never combine peaks from different times, credit ghost channels,
+ * or claim a stock decrease is a proven sale. No machine/inventory writes. */
+export type FinalStockHistoryRow={captured_at:string;slot_code:string;vms_product_id:string|null;current_qty:number|null;capacity:number|null};
+export function observedFinalStockPeaks(
+ selections:readonly (FinalXySelection&{productId:string|null})[],
+ history:readonly FinalStockHistoryRow[], arrivedAt:string|null|undefined, readAt:string,
+):Record<string,number>{
+ const start=Date.parse(arrivedAt??""),end=Date.parse(readAt);
+ if(!Number.isFinite(start)||!Number.isFinite(end)||start>end)return {};
+ const groups=new Map<string,typeof selections[number][]>();
+ for(const row of selections){if(!row.productId||!row.vmsProductId)continue;const group=groups.get(row.productId)??[];group.push(row);groups.set(row.productId,group);}
+ const snapshots=new Map<string,Map<string,FinalStockHistoryRow|null>>();
+ for(const row of history){const time=Date.parse(row.captured_at);if(!Number.isFinite(time)||time<start||time>end)continue;const code=clean(row.slot_code).padStart(3,"0");const sample=snapshots.get(row.captured_at)??new Map<string,FinalStockHistoryRow|null>();sample.set(code,sample.has(code)?null:row);snapshots.set(row.captured_at,sample);}
+ const peaks:Record<string,number>={};
+ for(const [productId,lanes] of groups){
+  for(const sample of snapshots.values()){
+   let total=0,complete=true;
+   for(const lane of lanes){const row=sample.get(lane.slotCode);if(!row||clean(row.vms_product_id)!==lane.vmsProductId||row.capacity!==lane.capacity||!integer(row.current_qty)||row.current_qty>lane.capacity){complete=false;break;}total+=row.current_qty;}
+   if(complete)peaks[productId]=Math.max(peaks[productId]??0,total);
+  }
+ }
+ return peaks;
 }
