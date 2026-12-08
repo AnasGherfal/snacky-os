@@ -99,7 +99,7 @@ test("operator UI offers action links, accessible progress, and keeps quantity a
   assert.ok(stop.includes('id="cleaning-checklist"'));
   assert.ok(stop.includes('stopReadiness.next.kind === "cleaning"'));
   assert.ok(stop.includes("onClick={handleCompleteStop}"));
-  assert.ok(stop.includes('mode: "sync_pending"'));
+  assert.ok(stop.includes('mode: "review_exception"'));
   assert.ok(stop.includes("const actualFilledLines = stopData.refillItems.map"));
   assert.ok(card.includes('aria-labelledby="stop-ready-title"'));
   assert.ok(card.includes('aria-live="polite"'));

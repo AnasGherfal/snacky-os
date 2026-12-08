@@ -130,7 +130,7 @@ test("operator checkpoint saves XY screenshots and never blocks a power-off mach
   assert.doesNotMatch(card, /quantityChoices|tap the same number/);
   assert.match(page, /save_actual_machine_quantities/);
   assert.doesNotMatch(page, /quantityReadyForSubmit/);
-  assert.match(page, /mode: "sync_pending"/);
+  assert.match(page, /mode: "review_exception"/);
   assert.match(page, /filledItems: actualFilledLines/);
   assert.match(api, /buildOperatorRouteAccessContext/);
   assert.match(api, /xy_screenshot/);

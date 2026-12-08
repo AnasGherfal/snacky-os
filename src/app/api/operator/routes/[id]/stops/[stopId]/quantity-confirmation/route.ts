@@ -249,7 +249,7 @@ export async function POST(
     }
 
     if (["completed","reviewed","skipped","cancelled","canceled"].includes(clean(context.stop.status))) return NextResponse.json({success:false,error:"This stop is already closed."},{status:409});
-    if (!["xy_api","machine_readback","xy_screenshot","machine_offline","sync_pending"].includes(mode)) {
+    if (!["xy_api","machine_readback","xy_screenshot","machine_offline","sync_pending","review_exception"].includes(mode)) {
       return NextResponse.json({ success: false, code: "INVALID_MODE", error: "Choose direct XY verification, XY screenshots, or machine power off." }, { status: 400 });
     }
     // Known photo discrepancies must be verified or explicitly recorded for management.
@@ -268,7 +268,10 @@ export async function POST(
       return NextResponse.json({ success: false, code: "XY_SCREENSHOT_REQUIRED", error: "Upload one to four current XY inventory screenshots." }, { status: 400 });
     }
     const offlineNote = clean(payload.offlineNote).slice(0, 500);
-    const offlineReason = mode === "machine_offline"
+    if(mode==="review_exception"&&offlineNote.length<10)return NextResponse.json({success:false,code:"XY_EXCEPTION_REASON_REQUIRED",error:"Explain why final XY verification cannot be completed (at least 10 characters)."},{status:400});
+    const offlineReason = mode === "review_exception"
+      ? offlineNote
+      : mode === "machine_offline"
       ? offlineNote || "Machine has no electricity."
       : mode === "sync_pending"
         ? offlineNote || "XY sync pending — actual refill totals saved; machine status and lane sync require verification."
@@ -278,8 +281,9 @@ export async function POST(
     const rows = buildMachineQuantityRows(sources);
     const confirmationKey = machineQuantityConfirmationKey(rows);
 
-    // Do not accept an offline exception for an online, complete layout.
-    // An operator must correct known discrepancies, not describe them away.
+    // Legacy offline/screenshot claims still require unavailable or incomplete XY.
+    // Explicit review_exception is a documented management handoff, not verification.
+    // Keep independent refill-accounting checks below for every mode.
     if(mode==="sync_pending"||mode==="machine_offline"||mode==="xy_screenshot"){
       const relation=Array.isArray(context.stop.machine)?context.stop.machine[0]:context.stop.machine;
       const machineId=clean(relation?.vms_machine_id);
@@ -430,6 +434,7 @@ export async function POST(
       confirmation_key: confirmationKey,
       verification_status: (mode === "xy_api" || mode === "machine_readback") ? "xy_api_verified" : mode === "xy_screenshot" ? "xy_screenshot_saved" : "offline_pending",
       evidence_files: evidenceFiles,
+      ...(mode==="review_exception"?{auto_sync_eligible:false}:{}),
       offline_reason: offlineReason,
       submitted_at: now,
       confirmed_at: now,

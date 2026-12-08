@@ -244,7 +244,7 @@ test("offline XY changes are durable, gated by physical safety, and retried by s
 
 test("quantity custody is recorded at Complete Stop, never when just opening a stop", () => {
   assert.match(operatorStop, /const actualFilledLines = stopData\.refillItems\.map/);
-  assert.match(operatorStop, /mode: "sync_pending"/);
+  assert.match(operatorStop, /mode: "review_exception"/);
   assert.match(operatorStop, /filledItems: actualFilledLines/);
   assert.match(operatorStop, /finalReviewDecision.kind==="readback"/);
   assert.match(operatorStop, /offlineNote:finalReviewDecision.reason/);
