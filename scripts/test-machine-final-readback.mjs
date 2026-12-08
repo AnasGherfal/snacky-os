@@ -278,3 +278,28 @@ test("actual endpoint independently accepts in-visit stock evidence, not a clien
  const stale=harness({live,arrivedAt:visitStart,history:[sample("021","water",16,20,"2026-12-08T05:30:00Z")]});
  const bad=await stale.POST(request(payload),scope);assert.equal(bad.status,409);assert.equal(stale.saved.length,0);
 });
+
+test("explicit management exception allows online unresolved XY discrepancies without claiming verification",async()=>{
+ for(const options of [{live:[lane("021","wrong-sku",13)]},{live:[lane("021","water",3)]},{xyFails:true},{pending:true},{}]){
+  const h=harness(options);
+  const response=await h.POST(request({mode:"review_exception",offlineNote:"XY data cannot be reconciled with physical count",filledItems}),scope);
+  assert.equal(response.status,200,JSON.stringify(await response.json()));
+  assert.equal(h.saved.length,1);assert.equal(h.saved[0].verification_status,"offline_pending");assert.equal(h.saved[0].auto_sync_eligible,false);
+  assert.equal(h.saved[0].offline_reason,"XY data cannot be reconciled with physical count");
+  assert.equal(h.saved[0].quantity_rows[0].addedQty,13);assert.equal(h.saved[0].quantity_rows[0].finalMachineReadback,undefined);
+ }
+});
+test("explicit exception requires explanation and preserves independent accounting and access guards",async()=>{
+ for(const opts of [{},{assigned:false},{stopStatus:"completed"},{zeroFillConflicts:[{product_name:"Water"}]},{zeroFillError:{message:"unavailable"}}]){
+  const h=harness(opts);
+  const response=await h.POST(request({mode:"review_exception",offlineNote:Object.keys(opts).length?"XY returned incorrect quantities":"short",filledItems}),scope);
+  assert.ok(response.status>=400);assert.equal(h.saved.length,0);
+ }
+});
+test("the exception remains accessible even with positive shortfalls and is explicitly submitted as pending",()=>{
+ const ui=fs.readFileSync("src/components/operator/FinalMachineReview.tsx","utf8");
+ const page=fs.readFileSync("src/app/operator/routes/[id]/stops/[stopId]/page.tsx","utf8");
+ assert.match(ui,/!busy&&!repairing\?<details/);
+ assert.doesNotMatch(ui,/shortfalls\.length===0&&error\?<details/);
+ assert.match(page,/mode: "review_exception",offlineNote:finalReviewDecision.reason/);
+});
