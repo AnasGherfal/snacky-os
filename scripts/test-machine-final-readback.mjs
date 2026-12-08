@@ -2,7 +2,7 @@ import {isRouteScopeId} from "../src/lib/route-scope-id.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {compareFinalXyReadback,normalizeFinalXySelections,prepareFinalXyReadback,findFilledProductShortfalls} from "../src/lib/operator-xy-final-review.ts";
+import {compareFinalXyReadback,normalizeFinalXySelections,prepareFinalXyReadback,findFilledProductShortfalls,observedFinalStockPeaks} from "../src/lib/operator-xy-final-review.ts";
 import {classifyXyLane,normalizeXyLiveSelection} from "../src/lib/xy-vms-data.ts";
 import {getStopCompletionReadiness} from "../src/lib/operator-stop-readiness.ts";
 const lane=(slotCode, vmsProductId, currentQty, priceLyd=3, capacity=20)=>({slotCode,vmsProductId,currentQty,priceLyd,capacity});
@@ -61,22 +61,23 @@ const scope={params:Promise.resolve({id:routeId,stopId})};
 const current=[lane("021","water",16,3,20)];
 const filledItems=[{productId,quantity:13,slotQuantities:[{machineSlotId:slotId,slotCode:"021",quantity:13}]}];
 const source=fs.readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/quantity-confirmation/route.ts","utf8");
-function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=false,xyFails=false,pending=false,expected=["021"],hidden=[],mapping=true,photoState=null,zeroFillConflicts=[],zeroFillError=null}={}){
+function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=false,xyFails=false,pending=false,expected=["021"],hidden=[],mapping=true,photoState=null,zeroFillConflicts=[],zeroFillError=null,arrivedAt=null,history=[]}={}){
  const saved=[],reads=[],calls=[],rpcCalls=[];
  const data={
   routes:{id:routeId,operator_id:"operator",status:"in_progress"},
-  route_stops:{id:stopId,route_id:mismatch?"wrong-route":routeId,machine_id:machineId,status:stopStatus,machine:{vms_machine_id:"vendor-machine"}},
+  route_stops:{id:stopId,route_id:mismatch?"wrong-route":routeId,machine_id:machineId,status:stopStatus,arrived_at:arrivedAt,machine:{vms_machine_id:"vendor-machine"}},
   route_stop_items:[{product_id:productId,machine_slot_id:slotId,slot_code:"021",planned_quantity:13,slot_allocations:[{machine_slot_id:slotId,slot_code:"021",current_qty:3,final_take_qty:13}],product:{name:"Water"}}],
   machine_slots:[{id:slotId,product_id:productId,slot_code:"021"}],
   xy_hidden_machine_selections:hidden.map(slot_code=>({slot_code})),
   latest_vms_stock_by_slot:expected.map(slot_code=>({slot_code})),
   xy_stop_quantity_syncs:pending?[{id:"pending"}]:[],
   xy_pending_slot_changes:[],
+  vms_stock_snapshots:history,
   vms_product_mappings:mapping?[{vms_product_id:"water",product_id:productId}]:[]
  };
  function from(table){
   reads.push(table);let record;
-  const q={select(){return q},eq(){return q},limit(){return q},in(){return q},maybeSingle:async()=>({data:data[table]??null,error:null}),then(resolve){return Promise.resolve({data:data[table]??[],error:null}).then(resolve)},upsert(value){assert.equal(table,"route_stop_quantity_confirmations");saved.push(value);record=value;return q},single:async()=>({data:record,error:null})};return q;
+  const q={select(){return q},eq(){return q},limit(){return q},in(){return q},gte(){return q},lte(){return q},order(){return q},maybeSingle:async()=>({data:data[table]??null,error:null}),then(resolve){return Promise.resolve({data:data[table]??[],error:null}).then(resolve)},upsert(value){assert.equal(table,"route_stop_quantity_confirmations");saved.push(value);record=value;return q},single:async()=>({data:record,error:null})};return q;
  }
  const client={from,async rpc(name,args){assert.equal(name,"snacky_xy_zero_fill_conflicts_v1");assert.equal(args.p_stop_id,stopId);rpcCalls.push(args);return {data:zeroFillConflicts,error:zeroFillError};}};
  const imports={isRouteScopeId,NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},revalidatePath:()=>{},getAuthAccessToken:async()=>"local",getCurrentProfile:async()=>({id:"operator",team_member_id:"operator"}),canAccessOperatorRoute:()=>assigned,isOwnerAdminRole:()=>false,buildOperatorRouteAccessContext:async()=>({}),getSupabaseAdminClient:()=>client,getSupabaseServerClient:()=>client,readXyMachineLayout:async id=>{calls.push(id);if(xyFails)throw Error("offline");return live;},strictSameOrigin,currentCompletionPhoto:async()=>photoState?"current-proof":null,photoAuditState:async()=>photoState,...quantity,...review,...verification};
@@ -240,4 +241,40 @@ test("online matching stock still requires real review, offline still saves pend
  const offline=harness({xyFails:true});
  assert.equal((await offline.POST(request({mode:"sync_pending",offlineNote:"network unavailable",filledItems}),scope)).status,200);
  assert.equal(offline.saved[0].verification_status,"offline_pending");
+});
+
+const visitStart="2026-12-08T05:41:00Z",snapshotTime="2026-12-08T05:50:00Z",reviewTime="2026-12-08T06:10:00Z";
+const sample=(slot_code,vms_product_id,current_qty,capacity=7,captured_at=snapshotTime)=>({slot_code,vms_product_id,current_qty,capacity,captured_at});
+test("Khalij moved Bebeto and Shark stock survive sales after an observed in-visit refill",()=>{
+ const filled=[{productId:"peach",quantity:7},{productId:"shark",quantity:3}];
+ const live=[{...lane("040","0176",6,4,7),productId:"peach"},{...lane("052","0214",6,5,7),productId:"shark"}];
+ const history=[sample("037","0176",0,7,"2026-12-08T05:30:00Z"),sample("040","0176",7),sample("052","0214",7)];
+ const peaks=observedFinalStockPeaks(live,history,visitStart,reviewTime);
+ assert.deepEqual(peaks,{peach:7,shark:7});
+ assert.deepEqual(findFilledProductShortfalls(filled,live,peaks),[]);
+ // Missing or zero stock is never excused by historical peaks.
+ assert.equal(findFilledProductShortfalls(filled,[{...live[0],currentQty:0},live[1]],peaks).length,1);
+ assert.equal(findFilledProductShortfalls(filled,[live[1]],peaks).length,1);
+});
+test("stock history rejects stale, wrong-slot, wrong-SKU, duplicate, overflow and partial snapshots",()=>{
+ const live=[{...lane("040","0176",3,4,7),productId:"peach"},{...lane("039","0176",3,4,7),productId:"peach"}];
+ const fill=[{productId:"peach",quantity:12}];
+ const valid=[sample("040","0176",7),sample("039","0176",7)];
+ const verify=history=>findFilledProductShortfalls(fill,live,observedFinalStockPeaks(live,history,visitStart,reviewTime)).length;
+ assert.equal(verify(valid),0);
+ for(const invalid of [
+  valid.map(r=>({...r,captured_at:"2026-12-08T05:30:00Z"})),
+  valid.map(r=>({...r,captured_at:"2026-12-08T06:20:00Z"})),
+  [sample("037","0176",7),valid[1]],[sample("040","0204",7),valid[1]],
+  [valid[0],valid[0],valid[1]],[sample("040","0176",8),valid[1]],
+  [valid[0]],[valid[0],{...valid[1],captured_at:"2026-12-08T05:55:00Z"}],
+ ])assert.equal(verify(invalid),1);
+});
+test("actual endpoint independently accepts in-visit stock evidence, not a client-supplied peak",async()=>{
+ const live=[lane("021","water",12,3,20)];
+ const payload={...reviewedPayload,reviewedSelections:live,observedPeaks:{[productId]:999}};
+ const h=harness({live,arrivedAt:visitStart,history:[sample("021","water",16,20)]});
+ const r=await h.POST(request(payload),scope);assert.equal(r.status,200,JSON.stringify(await r.json()));assert.equal(h.saved.length,1);
+ const stale=harness({live,arrivedAt:visitStart,history:[sample("021","water",16,20,"2026-12-08T05:30:00Z")]});
+ const bad=await stale.POST(request(payload),scope);assert.equal(bad.status,409);assert.equal(stale.saved.length,0);
 });
