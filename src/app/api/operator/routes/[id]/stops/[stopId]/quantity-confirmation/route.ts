@@ -16,7 +16,7 @@ import {
 import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { readXyMachineLayout } from "@/lib/xy-vms-control";
-import { compareFinalXyReadback,prepareFinalXyReadback,findFilledProductShortfalls,type FinalXySelection } from "@/lib/operator-xy-final-review";
+import { compareFinalXyReadback,prepareFinalXyReadback,findFilledProductShortfalls,observedFinalStockPeaks,type FinalXySelection } from "@/lib/operator-xy-final-review";
 import { strictSameOrigin } from "@/lib/request-origin";
 import {currentCompletionPhoto,photoAuditState,type PhotoScope} from "@/lib/route-photo-inspection-audit";
 import { verifyMachineQuantityRowsAgainstXy } from "@/lib/xy-quantity-verification";
@@ -63,7 +63,7 @@ async function loadContext(routeId: string, stopId: string) {
 
   const [{ data: route, error: routeError }, { data: stop, error: stopError }] = await Promise.all([
     client.from("routes").select("id, operator_id, status").eq("id", routeId).maybeSingle(),
-    client.from("route_stops").select("id, route_id, machine_id, status, machine:machines(vms_machine_id)").eq("id", stopId).maybeSingle(),
+    client.from("route_stops").select("id, route_id, machine_id, status, arrived_at, machine:machines(vms_machine_id)").eq("id", stopId).maybeSingle(),
   ]);
   if (routeError || stopError) return { error: NextResponse.json({ success: false, code: "CONTEXT_LOAD_FAILED", error: errorMessage(routeError ?? stopError) }, { status: 500 }) };
   if (!route || !stop || stop.route_id !== routeId) return { error: NextResponse.json({ success: false, code: "STOP_NOT_FOUND", error: "Route stop was not found." }, { status: 404 }) };
@@ -333,7 +333,11 @@ export async function POST(
         const {data:mappings,error:mappingError}=await context.admin.from("vms_product_mappings").select("product_id,vms_product_id").eq("match_status","confirmed").in("vms_product_id",vendorIds);
         if(mappingError)return NextResponse.json({success:false,error:"Could not verify filled product identities."},{status:503});
         const byVendor=new Map((mappings??[]).map(row=>[clean(row.vms_product_id),clean(row.product_id)]));
-        const shortfalls=findFilledProductShortfalls((payload.filledItems as MachineQuantityFilledItem[]).map(row=>({productId:clean(row.productId),quantity:Number(row.quantity)})),result.rows.map(row=>({productId:row.vmsProductId?byVendor.get(row.vmsProductId)||null:null,currentQty:row.currentQty})));
+        const mappedRows=result.rows.map(row=>({...row,productId:row.vmsProductId?byVendor.get(row.vmsProductId)||null:null}));
+        const readAt=new Date().toISOString();
+        const history=context.stop.arrived_at?await context.admin.from("vms_stock_snapshots").select("captured_at,slot_code,vms_product_id,current_qty,capacity").eq("machine_id",context.stop.machine_id).gte("captured_at",context.stop.arrived_at).lte("captured_at",readAt).order("captured_at",{ascending:false}).limit(1000):{data:[],error:null};
+        const peaks=observedFinalStockPeaks(mappedRows,history.error?[]:history.data??[],context.stop.arrived_at,readAt);
+        const shortfalls=findFilledProductShortfalls((payload.filledItems as MachineQuantityFilledItem[]).map(row=>({productId:clean(row.productId),quantity:Number(row.quantity)})),mappedRows,peaks);
         if(shortfalls.length)return NextResponse.json({success:false,code:"XY_FILLED_PRODUCT_SHORTFALL",error:"XY has fewer units than the recorded refill for one or more products. Check the machine or record a documented exception.",shortfalls},{status:409});
       }
       finalReadback=result.rows;
