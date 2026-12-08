@@ -1754,7 +1754,7 @@ export default function MachineStopPage() {
       { // Always bind a fresh final-machine decision to the refill being submitted.
         const finalReviewPayload = finalReviewDecision.kind==="readback"
           ? {mode:"machine_readback",reviewedSelections:finalReviewDecision.selections}
-          : {mode: "sync_pending",offlineNote:finalReviewDecision.reason};
+          : {mode: "review_exception",offlineNote:finalReviewDecision.reason};
         const evidenceResponse = await fetchWithTimeout(`/api/operator/routes/${routeId}/stops/${stopId}/quantity-confirmation`, {
           method: "POST",
           cache: "no-store",
