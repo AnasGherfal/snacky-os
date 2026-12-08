@@ -4,7 +4,7 @@ import { canAccessOperatorRoute } from "@/lib/authz";
 import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { readXyMachineLayout } from "@/lib/xy-vms-control";
-import { prepareFinalXyReadback } from "@/lib/operator-xy-final-review";
+import { prepareFinalXyReadback, observedFinalStockPeaks } from "@/lib/operator-xy-final-review";
 import { buildXyLayoutEvidence, hasXyAssignedProduct, xyEvidenceCode, type XyLayoutEvidence } from "@/lib/xy-layout-evidence";
 
 const clean = (value: unknown) => String(value ?? "").trim();
@@ -24,7 +24,7 @@ export async function GET(
 
   const [{ data: route, error: routeError }, { data: stop, error: stopError }] = await Promise.all([
     client.from("routes").select("id,operator_id").eq("id", routeId).maybeSingle(),
-    client.from("route_stops").select("id,route_id,machine_id").eq("id", stopId).maybeSingle(),
+    client.from("route_stops").select("id,route_id,machine_id,arrived_at").eq("id", stopId).maybeSingle(),
   ]);
   if (routeError || stopError) return NextResponse.json({ error: "Could not check route access." }, { status: 500 });
   if (!route || !stop || stop.route_id !== routeId) return NextResponse.json({ error: "Stop not found." }, { status: 404 });
@@ -46,6 +46,7 @@ export async function GET(
 
   try {
     const slots = await readXyMachineLayout(String(machine.vms_machine_id));
+    const readAt = new Date().toISOString();
     if (!slots.length) throw new Error("XY returned no selections.");
     const hiddenCodes = new Set((hidden ?? []).map((row: any) => xyEvidenceCode(row.slot_code)).filter(Boolean));
     const expectedCodes = (expected ?? []).map((row: any) => xyEvidenceCode(row.slot_code)).filter((code):code is string => code!==null&&!hiddenCodes.has(code));
@@ -78,6 +79,7 @@ export async function GET(
       .in("vms_product_id", productIds);
     if (mappingError) {
       console.warn("[operator:live-xy] Product mapping unavailable", mappingError);
+      return NextResponse.json({ok:false,error:"XY product mapping unavailable. Retry the read."},{status:503});
     }
     const mappingByCode = new Map(
       (mappings ?? []).map((row: any) => [clean(row.vms_product_id), row]),
@@ -96,10 +98,15 @@ export async function GET(
       (matchingProducts ?? []).map((product: any) => [clean(product.id), clean(product.image_url) || null]),
     );
 
+    const history = stop.arrived_at ? await admin.from("vms_stock_snapshots")
+      .select("captured_at,slot_code,vms_product_id,current_qty,capacity").eq("machine_id",stop.machine_id)
+      .gte("captured_at",stop.arrived_at).lte("captured_at",readAt).order("captured_at",{ascending:false}).limit(1000) : {data:[],error:null};
+    const observedPeaks = observedFinalStockPeaks(finalReview.rows.map(row=>({...row,productId:mappingByCode.get(clean(row.vmsProductId))?.product_id??null})),history.error?[]:history.data??[],stop.arrived_at,readAt);
     return NextResponse.json({
       ok: true,
       source: "xy_live",
-      fetchedAt: new Date().toISOString(),
+      fetchedAt: readAt,
+      observedPeaks,
       expectedCodes,
       finalReview,
       layoutEvidence,
