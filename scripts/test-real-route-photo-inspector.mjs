@@ -66,11 +66,11 @@ function request(body={proofPath},origin="https://snacky.example"){
  return new Request("https://snacky.example/api/route/photo-inspector",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(body)});
 }
 const approval=(id,extra={})=>({slotCode:"021",productId:waterId,priceLyd:2,queueOnOffline:false,photoInspectionId:id,photoConfirmedQty:16,photoLaneChecked:true,physicalChangeConfirmed:true,laneDisabledConfirmed:true,...extra});
-test("automatic inspection uses the server-saved proof and never accepts an arbitrary uploaded photo or machine",()=>{
+test("retained inspection diagnostics are scoped to saved proof; no automatic operator completion inspection",()=>{
  const api=read("src/app/api/operator/routes/[id]/stops/[stopId]/photo-inspector/route.ts"),page=read("src/app/operator/routes/[id]/stops/[stopId]/page.tsx"),ui=read("src/components/operator/RoutePhotoInspector.tsx");
  assert.match(api,/currentCompletionPhoto/);assert.match(api,/download\(proofPath\)/);assert.match(api,/scope.machineId/);
  assert.doesNotMatch(api,/formData\(|setXySlotProduct\(|\.insert\(|\.update\(|\.upsert\(/);
- assert.match(page,/setInspectorRevision\(previous=>previous\+1\)/);assert.match(page,/const canSubmitStop = stopReadiness\.canComplete && Boolean\(banknoteTopup\) && !stopData\.banknoteTopupUnavailable;/);assert.match(page,/photoReviewReady: !photoReviewState.blocking/);assert.match(page,/photoReviewWorking: photoReviewState.working/);
+ assert.doesNotMatch(page,/RoutePhotoInspector|photoReviewState|setInspectorRevision/);assert.match(page,/const canSubmitStop = stopReadiness\.canComplete && Boolean\(banknoteTopup\) && !stopData\.banknoteTopupUnavailable;/);assert.match(page,/operatorSelfReviewRequired: true/);assert.match(page,/operatorSelfReviewReady: selfReviewReady/);
  assert.match(ui,/void requestAnalysis\(false,true\)/);assert.match(ui,/photoInspectionId:inspection.inspectionId/);assert.doesNotMatch(ui,/type="file"|setXySlotProduct/);
 });
 test("diagnostics never spend credits and reject unauthorised, closed and cross-origin visits",async()=>{
