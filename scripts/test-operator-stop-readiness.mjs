@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { getStopCompletionReadiness } from "../src/lib/operator-stop-readiness.ts";
+import { getStopCompletionReadiness, OPERATOR_SELF_REVIEW_CHECKS, operatorSelfReviewComplete } from "../src/lib/operator-stop-readiness.ts";
 
 const base = {
   cleaningDone: false,
@@ -125,4 +125,29 @@ test("photo review progress uses the same completion gate and links to the unres
  assert.equal(getStopCompletionReadiness({...ready,photoReviewReady:true,photoReviewWorking:false}).canComplete,true);
  assert.equal(getStopCompletionReadiness({...ready,photoReviewReady:true,photoReviewWorking:true}).canComplete,false);
  assert.equal(getStopCompletionReadiness({...ready,photoReviewReady:true,finalMachineReviewReady:false}).canComplete,false);
+});
+
+
+test("every personal check is required; no automatic AI result or technical exception can waive it",()=>{
+ const required={...base,cleaningDone:true,savedPhoto:true,finalMachineReviewRequired:true,finalMachineReviewReady:true,operatorSelfReviewRequired:true};
+ assert.equal(getStopCompletionReadiness({...required,operatorSelfReviewReady:false}).canComplete,false);
+ assert.equal(getStopCompletionReadiness({...required,operatorSelfReviewReady:true}).canComplete,true);
+ assert.equal(operatorSelfReviewComplete([...OPERATOR_SELF_REVIEW_CHECKS]),true);
+ for(const value of [null,true,{},[],["products","quantities","machine_screen"],["products","quantities","machine_screen","proof_photo"],["products","products","machine_screen","proof_photo"],[...OPERATOR_SELF_REVIEW_CHECKS,"extra"]])assert.equal(operatorSelfReviewComplete(value),false);
+ const page=readFileSync("src/app/operator/routes/[id]/stops/[stopId]/page.tsx","utf8");
+ const api=readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/route.ts","utf8");
+ const actions=readFileSync("src/lib/operator-actions.ts","utf8");
+ assert.doesNotMatch(page,/RoutePhotoInspector|photoReviewState/);
+ assert.match(page,/selfReview\?\.key===selfReviewKey/);
+ assert.match(page,/manualReview: selfReviewChecks/);
+ assert.match(page,/accountability:tr\(/);
+ assert.match(page,/تنبيه بشأن المسؤولية والخصومات/);
+ assert.match(page,/الخطأ التقني في XY وحده لا يُعد سبباً للخصم/);
+ assert.ok(OPERATOR_SELF_REVIEW_CHECKS.includes("accountability"));
+ assert.match(api,/manualReview: payload.manualReview/);
+ assert.match(actions,/!isRouteStopDoneStatus\(stop.status\) && !operatorSelfReviewComplete\(manualReview\)/);
+ assert.ok(actions.indexOf("OPERATOR_SELF_REVIEW_REQUIRED")<actions.indexOf('"snacky_commit_route_stop_inventory_v1"',actions.indexOf("export async function completeStop")));
+
+ assert.match(actions,/operator_self_review:/);
+ assert.match(actions,/source: "operator_declaration", automatic_inspection: false/);
 });

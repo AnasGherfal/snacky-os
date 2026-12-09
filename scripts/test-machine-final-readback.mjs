@@ -103,7 +103,7 @@ test("actual endpoint rejects cross-site, foreign, closed and mismatched visits 
  const h=harness();assert.equal((await h.POST(request(reviewedPayload,"https://evil.example"),scope)).status,403);assert.equal(h.reads.length,0);
 });
 
-test("known photo mismatch cannot bypass explicit review on final quantity confirmation",async()=>{const state={inspection:{results:[{slotCode:"021",status:"possible_mismatch"}]},deferred:false,corrections:{}};const h=harness({photoState:state});const r=await h.POST(request(reviewedPayload),scope);assert.equal(r.status,409);assert.equal((await r.json()).code,"PHOTO_REVIEW_REQUIRED");assert.equal(h.saved.length,0);const reviewed=harness({photoState:{...state,deferred:true}});assert.equal((await reviewed.POST(request(reviewedPayload),scope)).status,200);});
+test("old automatic photo discrepancies no longer block final quantity confirmation",async()=>{const state={inspection:{results:[{slotCode:"021",status:"possible_mismatch"}]},deferred:false,corrections:{}};const h=harness({photoState:state});const r=await h.POST(request(reviewedPayload),scope);assert.equal(r.status,200);assert.equal(h.saved.length,1);assert.doesNotMatch(source,/photoAuditState|PHOTO_REVIEW_REQUIRED/);});
 
 
 test("Attahadi sparse layout ignores only known XY placeholder channels absent from expected physical layout",()=>{

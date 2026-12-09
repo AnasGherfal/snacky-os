@@ -1,4 +1,5 @@
 "use server";
+import { OPERATOR_SELF_REVIEW_CHECKS, operatorSelfReviewComplete } from "@/lib/operator-stop-readiness";
 
 import { createHash } from "node:crypto";
 import { parseBanknoteTopup, readBanknoteTopup, sameBanknoteTopup, type BanknoteTopup } from "@/lib/banknote-topup";
@@ -2354,6 +2355,7 @@ export async function completeStop({
   cashCollected,
   cashBagId,
   banknoteTopup,
+  manualReview,
   notes,
   completionPhotoUrl,
   completionPhotoPath,
@@ -2371,6 +2373,7 @@ export async function completeStop({
   cashCollected: boolean;
   cashBagId?: string;
   banknoteTopup?: BanknoteTopup;
+  manualReview?: unknown;
   notes?: string;
   completionPhotoUrl?: string | null;
   completionPhotoPath?: string | null;
@@ -2458,6 +2461,17 @@ export async function completeStop({
       throw new Error("This stop does not belong to the selected route.");
     }
     logStop = stop;
+    // Historical completed retries remain readable; all new completions require the operator's declaration.
+    if (!isRouteStopDoneStatus(stop.status) && !operatorSelfReviewComplete(manualReview)) {
+      return actionFailure("Personally review and confirm all final work checks before completing this stop.", {
+        expectedCash: null, routeId, stopId, code: "OPERATOR_SELF_REVIEW_REQUIRED",
+      });
+    }
+    const operatorSelfReview = operatorSelfReviewComplete(manualReview) ? {
+      version: 1, checks: [...OPERATOR_SELF_REVIEW_CHECKS], actor_user_id: profile?.id ?? null,
+      actor_team_member_id: profile?.team_member_id ?? null, confirmed_at: requestedCompletionAt,
+      source: "operator_declaration", automatic_inspection: false,
+    } : null;
 
     const suppliedBanknotes = banknoteTopup === undefined ? null : parseBanknoteTopup(banknoteTopup);
     if (banknoteTopup !== undefined && !suppliedBanknotes) throw new Error("Invalid banknote declaration. Enter 0–30 notes and their source.");
@@ -2480,7 +2494,7 @@ export async function completeStop({
 
     const { data: existingProof, error: existingProofError } = await completionWorkflowClient
       .from("machine_refill_history")
-      .select("id, refill_at, machine_photo_url, machine_photo_path, linked_issue_id, issue_notes")
+      .select("id, refill_at, machine_photo_url, machine_photo_path, linked_issue_id, issue_notes, raw_record")
       .eq("legacy_refill_id", `route_stop:${stopId}`)
       .maybeSingle();
     if (existingProofError) throwActionError(existingProofError, "Could not verify the existing refill proof.");
@@ -2867,6 +2881,8 @@ export async function completeStop({
         cash_collected: false,
         cash_bag_id: null,
         cash_handling: "separate_custody_workflow",
+        // Preserve original evidence on a completed retry; never invent a historical declaration.
+        operator_self_review: (existingProof?.raw_record as {operator_self_review?:unknown}|null)?.operator_self_review ?? (!isRouteStopDoneStatus(stop.status) ? operatorSelfReview : null),
         notes: notes?.trim() || null,
         fill_status: fillStatus,
         filled_items: normalizedFilledItems,
@@ -2948,6 +2964,7 @@ export async function completeStop({
         missing_products: normalizedMissingProducts,
         fill_status: fillStatus,
         refill_history_id: refillHistory?.id ?? null,
+        operator_self_review: refillHistoryPayload.raw_record.operator_self_review,
         movement_count: inventoryMovementCount,
         inventory_needs_review: inventoryNeedsReview,
       },

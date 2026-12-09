@@ -18,7 +18,6 @@ import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-
 import { readXyMachineLayout } from "@/lib/xy-vms-control";
 import { compareFinalXyReadback,prepareFinalXyReadback,findFilledProductShortfalls,observedFinalStockPeaks,type FinalXySelection } from "@/lib/operator-xy-final-review";
 import { strictSameOrigin } from "@/lib/request-origin";
-import {currentCompletionPhoto,photoAuditState,type PhotoScope} from "@/lib/route-photo-inspection-audit";
 import { verifyMachineQuantityRowsAgainstXy } from "@/lib/xy-quantity-verification";
 
 function clean(value: unknown) {
@@ -252,14 +251,8 @@ export async function POST(
     if (!["xy_api","machine_readback","xy_screenshot","machine_offline","sync_pending","review_exception"].includes(mode)) {
       return NextResponse.json({ success: false, code: "INVALID_MODE", error: "Choose direct XY verification, XY screenshots, or machine power off." }, { status: 400 });
     }
-    // Known photo discrepancies must be verified or explicitly recorded for management.
-    // A missing or failed AI scan never blocks the independent physical review.
-    const photoScope:PhotoScope={routeId,stopId,machineId:String(context.stop.machine_id),profile:context.profile};
-    const savedProof=await currentCompletionPhoto(context.admin,photoScope);
-    if(savedProof){
-      const audit=await photoAuditState(context.admin,photoScope,savedProof);
-      if(audit.inspection&&!audit.deferred&&audit.inspection.results.some(row=>row.status!=="match"&&audit.corrections[row.slotCode]!=="verified"))return NextResponse.json({success:false,code:"PHOTO_REVIEW_REQUIRED",error:"Finish the photo discrepancy review or save remaining issues for management before recording final machine quantities."},{status:409});
-    }
+    // Photo AI is no longer a completion gate. Required personal review is
+    // validated and recorded by the actual stop-completion action.
     const filledItemsError = validateFilledItems(payload.filledItems);
     if (filledItemsError) return NextResponse.json({ success: false, code: "INVALID_FILLED_ITEMS", error: filledItemsError }, { status: 400 });
 
