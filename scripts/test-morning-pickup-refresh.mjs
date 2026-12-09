@@ -6,7 +6,7 @@ import {buildMorningPickupRecommendations,morningPickupAllowed,matchingMorningRe
 const line=(overrides={})=>({id:"l1",stopId:"s1",machineId:"m1",productId:"p1",plannedQty:13,planAt:"2026-11-29T20:00:00Z",allocations:[{slot_code:"011",current_qty:3,capacity:16,final_take_qty:13}],stopOrder:1,...overrides});
 const slot=(overrides={})=>({slotCode:"11",productId:"p1",vmsProductId:"v1",currentQty:1,capacity:16,...overrides});
 const machine=(overrides={})=>({slots:[slot()],expectedCodes:["011"],readAt:"2026-11-30T06:00:00Z",...overrides});
-const recommend=(l=line(),m=machine(),qty=100)=>buildMorningPickupRecommendations([l],new Map([["m1",m]]),new Map([["p1",qty]]))[0];
+const recommend=(l=line(),m=machine(),qty=100)=>buildMorningPickupRecommendations([l],new Map([["m1",m]]),new Map([[l.productId,qty]]))[0];
 
 test("overnight sales increase pickup without changing nightly assignment",()=>{
  const original=line();
