@@ -87,6 +87,6 @@ export function getStopCompletionReadiness(input: StopReadinessInput) {
 /** An operator's own declaration, not an AI finding or a digital verification. */
 export const OPERATOR_SELF_REVIEW_CHECKS = ["products","quantities","machine_screen","proof_photo","accountability"] as const;
 export type OperatorSelfReviewCheck = typeof OPERATOR_SELF_REVIEW_CHECKS[number];
-export function operatorSelfReviewComplete(value:unknown):value is OperatorSelfReviewCheck[]{
+export function operatorSelfReviewComplete(value:unknown):boolean{
  return Array.isArray(value)&&value.length===OPERATOR_SELF_REVIEW_CHECKS.length&&OPERATOR_SELF_REVIEW_CHECKS.every(check=>value.includes(check));
 }
