@@ -134,9 +134,9 @@ test("every personal check is required; no automatic AI result or technical exce
  assert.equal(getStopCompletionReadiness({...required,operatorSelfReviewReady:true}).canComplete,true);
  assert.equal(operatorSelfReviewComplete([...OPERATOR_SELF_REVIEW_CHECKS]),true);
  for(const value of [null,true,{},[],["products","quantities","machine_screen"],["products","products","machine_screen","proof_photo"],[...OPERATOR_SELF_REVIEW_CHECKS,"extra"]])assert.equal(operatorSelfReviewComplete(value),false);
- const page=fs.readFileSync("src/app/operator/routes/[id]/stops/[stopId]/page.tsx","utf8");
- const api=fs.readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/route.ts","utf8");
- const actions=fs.readFileSync("src/lib/operator-actions.ts","utf8");
+ const page=readFileSync("src/app/operator/routes/[id]/stops/[stopId]/page.tsx","utf8");
+ const api=readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/route.ts","utf8");
+ const actions=readFileSync("src/lib/operator-actions.ts","utf8");
  assert.doesNotMatch(page,/RoutePhotoInspector|photoReviewState/);
  assert.match(page,/selfReview\?\.key===selfReviewKey/);
  assert.match(page,/manualReview: selfReviewChecks/);
