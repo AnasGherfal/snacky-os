@@ -1,11 +1,11 @@
 /** Morning pickup is a recommendation, not a warehouse movement or a re-merchandising plan.
  * The approved product, machine and nightly planned quantity remain unchanged. */
 export type MorningAllocation={slot_code?:unknown;current_qty?:unknown;capacity?:unknown;final_take_qty?:unknown;target_qty?:unknown;substituted?:unknown;transition_mode?:unknown};
-export type MorningLine={id:string;stopId:string;machineId:string;productId:string;plannedQty:number;planAt:string|null;allocations:unknown;stopOrder:number};
+export type MorningLine={id:string;stopId:string;machineId:string;productId:string;plannedQty:number;planAt:string|null;allocations:unknown;stopOrder:number;source?:string|null};
 export type MorningSlot={slotCode:string;productId:string|null;vmsProductId:string|null;currentQty:number|null;capacity:number|null};
 export type MorningBaseline={capturedAt:string;slots:MorningSlot[]};
 export type MorningMachine={slots:MorningSlot[];expectedCodes:string[];baseline?:MorningBaseline|null;blocked?:boolean;readAt?:string|null};
-export type MorningReason="live_target"|"live_baseline"|"xy_unavailable"|"layout_changed"|"no_nightly_baseline"|"duplicate_assignment"|"planned_product_change"|"invalid_plan";
+export type MorningReason="manual_assignment"|"live_target"|"live_baseline"|"xy_unavailable"|"layout_changed"|"no_nightly_baseline"|"duplicate_assignment"|"planned_product_change"|"invalid_plan";
 export type MorningRecommendation={id:string;stopId:string;machineId:string;productId:string;plannedQty:number;desiredQty:number;pickupQty:number;warehouseQty:number;reason:MorningReason;warehouseLimited:boolean;readAt:string|null};
 const clean=(v:unknown)=>String(v??"").trim();
 const units=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0;
@@ -29,6 +29,9 @@ function safeSlotMap(slots:readonly MorningSlot[]){
 function demand(line:MorningLine,machine:MorningMachine|undefined,duplicate:boolean):{desiredQty:number;reason:MorningReason}{
  const retain=(reason:MorningReason)=>({desiredQty:line.plannedQty,reason});
  if(!units(line.plannedQty)||line.plannedQty<=0)return retain("invalid_plan");
+ // Explicit owner quantities may include new lanes or product replacements not yet programmed in XY.
+ // Preserve the exact approved amount; only physical warehouse availability may cap it.
+ if(line.source==="manual_admin_assignment")return retain("manual_assignment");
  if(duplicate)return retain("duplicate_assignment");
  if(!machine||machine.blocked||!machine.readAt)return retain("xy_unavailable");
  const live=safeSlotMap(machine.slots);
@@ -68,6 +71,9 @@ function demand(line:MorningLine,machine:MorningMachine|undefined,duplicate:bool
  const totalCapacity=old.reduce((sum,[,s])=>sum+Number(s.capacity),0);
  const oldStock=old.reduce((sum,[,s])=>sum+Number(s.currentQty),0);
  const liveStock=current.reduce((sum,[,s])=>sum+Number(s.currentQty),0);
+ // Without explicit lane allocations, a target exceeding the old layout may be a merchandising change.
+ // Do not silently shrink it using the old capacity, even for legacy/unknown sources.
+ if(oldStock+line.plannedQty>totalCapacity)return retain("planned_product_change");
  return {desiredQty:Math.max(0,Math.min(totalCapacity,oldStock+line.plannedQty)-liveStock),reason:"live_baseline"};
 }
 export function buildMorningPickupRecommendations(lines:readonly MorningLine[],machines:ReadonlyMap<string,MorningMachine>,warehouse:ReadonlyMap<string,number>):MorningRecommendation[]{
@@ -104,24 +110,29 @@ export function morningPickupAllowed(state:{status:string;assigned:boolean;stopS
 /** Bind automatic suggestions and durable operator drafts to the exact route
  * line identities and original quantities. A changed plan never inherits an
  * old checkmark or a stale morning proposal. */
-export type PickupIdentity={routeStopItemId:string;routeStopId:string|null;machineId:string|null;productId:string;requestedQty:number;alreadyPickedQty:number};
+export type PickupIdentity={routeStopItemId:string;routeStopId:string|null;machineId:string|null;productId:string;requestedQty:number;alreadyPickedQty:number;source?:string|null};
 export function pickupPlanSignature(lines:readonly PickupIdentity[],mode:string){
  return JSON.stringify([mode,[...lines].map(line=>[line.routeStopItemId,line.routeStopId,line.machineId,line.productId,line.requestedQty,line.alreadyPickedQty]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])))]);
 }
 export function matchingMorningRecommendations(lines:readonly PickupIdentity[],raw:unknown):Map<string,MorningRecommendation>|null{
  if(!Array.isArray(raw)||raw.length!==lines.length)return null;
  const byId=new Map<string,MorningRecommendation>();
- const reasons:MorningReason[]=["live_target","live_baseline","xy_unavailable","layout_changed","no_nightly_baseline","duplicate_assignment","planned_product_change","invalid_plan"];
+ const reasons:MorningReason[]=["manual_assignment","live_target","live_baseline","xy_unavailable","layout_changed","no_nightly_baseline","duplicate_assignment","planned_product_change","invalid_plan"];
  for(const value of raw){
   if(!value||typeof value!=="object")return null;
   const row=value as MorningRecommendation;
   if(typeof row.id!=="string"||byId.has(row.id)||!units(row.pickupQty)||!units(row.desiredQty)||!units(row.warehouseQty)||row.pickupQty>row.desiredQty||row.pickupQty>row.warehouseQty||!reasons.includes(row.reason)||typeof row.warehouseLimited!=="boolean")return null;
   byId.set(row.id,row);
  }
- if(lines.some(line=>{const row=byId.get(line.routeStopItemId);return !row||row.stopId!==line.routeStopId||row.machineId!==line.machineId||row.productId!==line.productId||row.plannedQty!==line.requestedQty||line.alreadyPickedQty>0;}))return null;
+ if(lines.some(line=>{const row=byId.get(line.routeStopItemId);return !row||row.stopId!==line.routeStopId||row.machineId!==line.machineId||row.productId!==line.productId||row.plannedQty!==line.requestedQty||line.alreadyPickedQty>0||(line.source==="manual_admin_assignment"&&(row.reason!=="manual_assignment"||row.desiredQty!==line.requestedQty||(!row.warehouseLimited&&row.pickupQty!==line.requestedQty)));}))return null;
  return byId;
 }
 export type PickupDraftLine={id:string;quantity:number;reason:string;notes:string;morning?:MorningRecommendation};
+/** Do not overwrite previously counted stock. Require a fresh checkmark if an older
+ * automatic suggestion had reduced a manual assignment before this fix. */
+export function manualPickupDraftNeedsReview(line:PickupIdentity,saved:PickupDraftLine){
+ return line.source==="manual_admin_assignment"&&saved.quantity<line.requestedQty&&Boolean(saved.morning&&saved.morning.reason!=="manual_assignment"&&saved.morning.desiredQty<line.requestedQty);
+}
 export type PickupDraft={version:2;signature:string;touched:boolean;lines:PickupDraftLine[];checkedIds:string[];selectedStopIds:string[];extras:Array<{id:string;targetStopId:string;productId:string;quantity:number;reason:string;notes:string}>;morningCheckedAt:string|null};
 export function restorePickupDraft(raw:unknown,identities:readonly PickupIdentity[],mode:string):PickupDraft|null{
  if(!raw||typeof raw!=="object"||Array.isArray(raw))return null;
