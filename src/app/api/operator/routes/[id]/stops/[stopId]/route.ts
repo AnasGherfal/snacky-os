@@ -236,7 +236,7 @@ function logOptionalStopDataIssue({
 function responseStatusForCompleteStop(result: { success: boolean; error?: string; code?: string }) {
   if (result.success) return 200;
   const code = String(result.code ?? "");
-  if (code === "BANKNOTE_TOPUP_REQUIRED") return 428;
+  if (code === "BANKNOTE_TOPUP_REQUIRED" || code === "OPERATOR_SELF_REVIEW_REQUIRED") return 428;
   const text = `${code} ${result.error ?? ""}`.toLowerCase();
   if (text.includes("session") || text.includes("sign in")) return 401;
   if (code === "42501" || text.includes("permission") || text.includes("authorized")) return 403;
@@ -1423,6 +1423,7 @@ export async function POST(
       cashCollected: false,
       cashBagId: "",
       banknoteTopup: suppliedBanknoteTopup,
+      manualReview: payload.manualReview,
       notes: String(payload.notes ?? ""),
       completionPhotoUrl: payload.completionPhotoUrl ? String(payload.completionPhotoUrl) : null,
       completionPhotoPath: payload.completionPhotoPath ? String(payload.completionPhotoPath) : null,
