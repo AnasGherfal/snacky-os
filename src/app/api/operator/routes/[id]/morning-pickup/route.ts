@@ -30,7 +30,7 @@ export async function GET(_request:Request,{params}:{params:Promise<{id:string}>
  try{
   const [stopsResult,itemsResult,stockResult,movementResult,batchesResult,checklistResult]=await Promise.all([
    db.from("route_stops").select("id,machine_id,status,stop_order").eq("route_id",routeId).order("stop_order").limit(13),
-   db.from("route_stop_items").select("id,route_stop_id,machine_id,product_id,planned_quantity,picked_quantity,filled_quantity,returned_quantity,is_checked,slot_allocations,created_at,updated_at").eq("route_id",routeId).limit(501),
+   db.from("route_stop_items").select("id,route_stop_id,machine_id,product_id,planned_quantity,picked_quantity,filled_quantity,returned_quantity,is_checked,slot_allocations,source,created_at,updated_at").eq("route_id",routeId).limit(501),
    db.from("route_stock_lines").select("id").eq("route_id",routeId).or("picked_qty.gt.0,returned_qty.gt.0").limit(1),
    db.from("inventory_movements").select("id").eq("related_route_id",routeId).eq("reason","storage_to_operator_bag").limit(1),
    db.from("route_pickup_batches").select("id").eq("route_id",routeId).is("returned_to_assigned_at",null).or("prepared_at.not.is.null,confirmed_at.not.is.null,storage_deducted.eq.true").limit(1),
@@ -43,7 +43,7 @@ export async function GET(_request:Request,{params}:{params:Promise<{id:string}>
   const stopById=new Map(stops.map(s=>[String(s.id),s]));
   const lines:MorningLine[]=items.filter(row=>Number(row.planned_quantity)>0).map(row=>({
    id:String(row.id),stopId:String(row.route_stop_id),machineId:String(row.machine_id),productId:String(row.product_id),
-   plannedQty:Number(row.planned_quantity),planAt:row.updated_at??row.created_at??null,allocations:row.slot_allocations,
+   plannedQty:Number(row.planned_quantity),planAt:row.updated_at??row.created_at??null,allocations:row.slot_allocations,source:row.source,
    stopOrder:Number(stopById.get(String(row.route_stop_id))?.stop_order??999)
   }));
   if(!lines.length||lines.some(line=>String(stopById.get(line.stopId)?.machine_id??"")!==line.machineId||!Number.isSafeInteger(line.plannedQty)))return skipped("invalid_or_empty_plan");
@@ -73,7 +73,7 @@ export async function GET(_request:Request,{params}:{params:Promise<{id:string}>
   const machineVendor=new Map((machinesResult.data??[]).map(row=>[String(row.id),clean(row.vms_machine_id)]));
   const hiddenByMachine=new Map(machineIds.map(id=>[id,new Set((hiddenResult.data??[]).filter(row=>String(row.machine_id)===id).map(row=>morningSlotCode(row.slot_code)).filter((code):code is string=>Boolean(code)))]));
   async function historicalBaseline(machineId:string,hidden:Set<string|null>,resolve:(id:string)=>string|null):Promise<MorningBaseline|null>{
-   const manual=lines.filter(line=>line.machineId===machineId&&(!Array.isArray(line.allocations)||!line.allocations.length));
+   const manual=lines.filter(line=>line.machineId===machineId&&line.source!=="manual_admin_assignment"&&(!Array.isArray(line.allocations)||!line.allocations.length));
    if(!manual.length)return null;
    const anchors=manual.map(line=>Date.parse(line.planAt??"")).filter(Number.isFinite);
    if(anchors.length!==manual.length)return null;
@@ -116,7 +116,7 @@ export async function GET(_request:Request,{params}:{params:Promise<{id:string}>
   // changes persisted plan rows, so a race cannot change warehouse custody.
   const [latest,latestItems,recentBatch,latestRoute,recentChecklist,recentMovement]=await Promise.all([
    db.from("route_stops").select("id,machine_id,status,stop_order").eq("route_id",routeId).limit(13),
-   db.from("route_stop_items").select("id,route_stop_id,machine_id,product_id,planned_quantity,picked_quantity,filled_quantity,returned_quantity,is_checked,slot_allocations,created_at,updated_at").eq("route_id",routeId).limit(501),
+   db.from("route_stop_items").select("id,route_stop_id,machine_id,product_id,planned_quantity,picked_quantity,filled_quantity,returned_quantity,is_checked,slot_allocations,source,created_at,updated_at").eq("route_id",routeId).limit(501),
    db.from("route_pickup_batches").select("id").eq("route_id",routeId).is("returned_to_assigned_at",null).or("prepared_at.not.is.null,confirmed_at.not.is.null,storage_deducted.eq.true").limit(1),
    client.from("routes").select("id,operator_id,status").eq("id",routeId).maybeSingle(),
    db.from("route_pick_list_items").select("id").eq("route_id",routeId).eq("is_active",true).or("is_checked.eq.true,picked_qty.gt.0").limit(1),
