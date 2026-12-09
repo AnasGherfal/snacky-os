@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
-import {buildMorningPickupRecommendations,morningPickupAllowed,matchingMorningRecommendations,pickupPlanSignature,restorePickupDraft,actualLaneEntryLimit} from "../src/lib/morning-pickup-refresh.ts";
+import {buildMorningPickupRecommendations,morningPickupAllowed,matchingMorningRecommendations,pickupPlanSignature,restorePickupDraft,manualPickupDraftNeedsReview,actualLaneEntryLimit} from "../src/lib/morning-pickup-refresh.ts";
 
 const line=(overrides={})=>({id:"l1",stopId:"s1",machineId:"m1",productId:"p1",plannedQty:13,planAt:"2026-11-29T20:00:00Z",allocations:[{slot_code:"011",current_qty:3,capacity:16,final_take_qty:13}],stopOrder:1,...overrides});
 const slot=(overrides={})=>({slotCode:"11",productId:"p1",vmsProductId:"v1",currentQty:1,capacity:16,...overrides});
@@ -101,4 +101,54 @@ test("automatic route refresh is read-only, scoped, and separate from actual pic
  assert.match(page,/restorePickupDraft/);
  assert.match(page,/confirmPickupDirect/);
  assert.match(page,/allSelectedPickupItemsChecked/);
+});
+
+test("Khalij manual Mr Crunch Cheese and Paprika assignments remain fourteen each even with only one seven-unit XY lane",()=>{
+ const lines=[
+  line({id:"cheese",productId:"cheese",source:"manual_admin_assignment",plannedQty:14,allocations:[]}),
+  line({id:"paprika",productId:"paprika",source:"manual_admin_assignment",plannedQty:14,allocations:[]})
+ ];
+ const slots=[slot({slotCode:"005",productId:"cheese",vmsProductId:"0206",capacity:7,currentQty:0}),slot({slotCode:"003",productId:"paprika",vmsProductId:"0192",capacity:7,currentQty:0})];
+ const m=machine({slots,expectedCodes:["003","005"],baseline:{capturedAt:"2026-11-29T19:30:00Z",slots}});
+ const warehouse=new Map([["cheese",66],["paprika",51]]);
+ const result=buildMorningPickupRecommendations(lines,new Map([["m1",m]]),warehouse);
+ assert.deepEqual(result.map(r=>r.pickupQty),[14,14]);
+ assert.ok(result.every(r=>r.reason==="manual_assignment"&&r.desiredQty===14&&!r.warehouseLimited));
+ assert.equal(recommend(lines[0],m,9).pickupQty,9);
+ assert.equal(recommend(lines[0],m,9).warehouseLimited,true);
+ assert.equal(recommend(lines[0],machine({blocked:true}),100).pickupQty,14);
+ assert.equal(recommend(line({source:"manual_admin_assignment"}),machine(),100).pickupQty,13);
+ assert.equal(recommend(line({source:"refill_recommendation"}),machine(),100).pickupQty,15);
+});
+test("legacy product-total target above existing capacity is retained for layout review",()=>{
+ const l=line({plannedQty:14,allocations:[]});
+ const slots=[slot({capacity:7,currentQty:0})];
+ const m=machine({slots,baseline:{capturedAt:"2026-11-29T19:30:00Z",slots}});
+ const result=recommend(l,m);
+ assert.equal(result.reason,"planned_product_change");
+ assert.equal(result.pickupQty,14);
+});
+test("stale automatic reductions cannot be attached to manual management quantities; touched draft must be rechecked",()=>{
+ const id={...identities[0],source:"manual_admin_assignment",requestedQty:14};
+ const stale={...recommend(),plannedQty:14,desiredQty:7,pickupQty:7,reason:"live_baseline"};
+ assert.equal(matchingMorningRecommendations([id],[stale]),null);
+ const fresh={...stale,reason:"manual_assignment",desiredQty:14,pickupQty:14};
+ assert.equal(matchingMorningRecommendations([id],[fresh]).get("l1").pickupQty,14);
+ assert.equal(matchingMorningRecommendations([id],[{...fresh,pickupQty:7}]),null);
+ assert.equal(matchingMorningRecommendations([id],[{...fresh,pickupQty:7,warehouseQty:7,warehouseLimited:true}]).get("l1").pickupQty,7);
+ const saved={id:"l1",quantity:7,reason:"Other",notes:"Morning refresh",morning:stale};
+ assert.equal(manualPickupDraftNeedsReview(id,saved),true);
+ assert.equal(manualPickupDraftNeedsReview(id,{...saved,quantity:14}),false);
+ assert.equal(manualPickupDraftNeedsReview({...id,source:"refill_recommendation"},saved),false);
+ assert.equal(manualPickupDraftNeedsReview(id,{...saved,morning:fresh}),false);
+});
+test("both morning reads carry assignment provenance; pickup screen exposes protected target and clears stale checkmarks",()=>{
+ const api=fs.readFileSync(new URL("../src/app/api/operator/routes/[id]/morning-pickup/route.ts",import.meta.url),"utf8");
+ const page=fs.readFileSync(new URL("../src/app/operator/routes/[id]/pick-list/page.tsx",import.meta.url),"utf8");
+ assert.equal((api.match(/is_checked,slot_allocations,source,created_at,updated_at/g)||[]).length,2);
+ assert.match(api,/source:row.source/);
+ assert.match(page,/source: optionalText\(item.source\)/);
+ assert.match(page,/manualPickupDraftNeedsReview\(item,saved\)/);
+ assert.match(page,/restored.checkedIds.filter\(id=>!recheckManualIds.has\(id\)\)/);
+ assert.match(page,/Management assignment — not automatically reduced/);
 });
