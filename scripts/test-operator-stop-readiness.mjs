@@ -133,13 +133,17 @@ test("every personal check is required; no automatic AI result or technical exce
  assert.equal(getStopCompletionReadiness({...required,operatorSelfReviewReady:false}).canComplete,false);
  assert.equal(getStopCompletionReadiness({...required,operatorSelfReviewReady:true}).canComplete,true);
  assert.equal(operatorSelfReviewComplete([...OPERATOR_SELF_REVIEW_CHECKS]),true);
- for(const value of [null,true,{},[],["products","quantities","machine_screen"],["products","products","machine_screen","proof_photo"],[...OPERATOR_SELF_REVIEW_CHECKS,"extra"]])assert.equal(operatorSelfReviewComplete(value),false);
+ for(const value of [null,true,{},[],["products","quantities","machine_screen"],["products","quantities","machine_screen","proof_photo"],["products","products","machine_screen","proof_photo"],[...OPERATOR_SELF_REVIEW_CHECKS,"extra"]])assert.equal(operatorSelfReviewComplete(value),false);
  const page=readFileSync("src/app/operator/routes/[id]/stops/[stopId]/page.tsx","utf8");
  const api=readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/route.ts","utf8");
  const actions=readFileSync("src/lib/operator-actions.ts","utf8");
  assert.doesNotMatch(page,/RoutePhotoInspector|photoReviewState/);
  assert.match(page,/selfReview\?\.key===selfReviewKey/);
  assert.match(page,/manualReview: selfReviewChecks/);
+ assert.match(page,/accountability:tr\(/);
+ assert.match(page,/تنبيه بشأن المسؤولية والخصومات/);
+ assert.match(page,/الخطأ التقني في XY وحده لا يُعد سبباً للخصم/);
+ assert.ok(OPERATOR_SELF_REVIEW_CHECKS.includes("accountability"));
  assert.match(api,/manualReview: payload.manualReview/);
  assert.match(actions,/!isRouteStopDoneStatus\(stop.status\) && !operatorSelfReviewComplete\(manualReview\)/);
  assert.ok(actions.indexOf("OPERATOR_SELF_REVIEW_REQUIRED")<actions.indexOf('"snacky_commit_route_stop_inventory_v1"',actions.indexOf("export async function completeStop")));
