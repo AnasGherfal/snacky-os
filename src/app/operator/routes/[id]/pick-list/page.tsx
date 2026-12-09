@@ -11,7 +11,7 @@ import { startRoute } from "@/lib/operator-actions";
 import { formatProductQuantity } from "@/lib/product-quantity";
 import { comparePickupProductRows } from "@/lib/route-pickup-checklist";
 import { filterPickupItemsForDisplay } from "@/lib/route-pickup-checklist";
-import { isFreshMorningRecommendation,matchingMorningRecommendations,pickupPlanSignature,restorePickupDraft,type MorningRecommendation,type PickupDraft } from "@/lib/morning-pickup-refresh";
+import { isFreshMorningRecommendation,matchingMorningRecommendations,manualPickupDraftNeedsReview,pickupPlanSignature,restorePickupDraft,type MorningRecommendation,type PickupDraft } from "@/lib/morning-pickup-refresh";
 
 const LEGACY_PICKUP_CHECKLIST_STORAGE_PREFIX = "snacky:route-pickup-checklist";
 const PICKUP_PROGRESS_STORAGE_PREFIX = "snacky:route-pick-progress";
@@ -33,6 +33,7 @@ type PickStopItem = {
   isSupplemental: boolean;
   reason: string;
   notes: string;
+  source: string | null;
   morning?: MorningRecommendation;
 };
 
@@ -368,6 +369,7 @@ export default function PickListPage() {
                   ? Math.min(requestedQty, availableStorageQty)
                   : (hasSavedPickQty ? unitQuantity(item.picked_qty) : Math.min(requestedQty, availableStorageQty)),
                 isSupplemental,
+                source: optionalText(item.source),
                 reason: textOrFallback(item.reason, "Product not available in storage"),
                 notes: optionalText(item.notes) ?? "",
               };
@@ -425,11 +427,13 @@ export default function PickListPage() {
       const untouchedDraft=rawDraft!==null&&typeof rawDraft==="object"&&!Array.isArray(rawDraft)&&(rawDraft as {version?:number;touched?:boolean}).version===2&&(rawDraft as {touched?:boolean}).touched===false;
        const hadUnreliableDraft=storageUnavailable||Boolean(rawDraft&&!untouchedDraft&&(!Array.isArray(rawDraft)||rawDraft.length>0)&&!restored);
       let nextMorning:MorningState=emptyMorning;
+      const recheckManualIds=new Set<string>();
       if(restored){
         const savedById=new Map(restored.lines.map(row=>[row.id,row]));
         for(const item of identities){
           const saved=savedById.get(item.routeStopItemId)!;
           item.confirmedQty=saved.quantity;item.reason=saved.reason;item.notes=saved.notes;
+          if(manualPickupDraftNeedsReview(item,saved))recheckManualIds.add(item.routeStopItemId);
           // Only restore a proposal if its identity still agrees with the saved plan.
           if(saved.morning&&matchingMorningRecommendations([item],[saved.morning]))item.morning=saved.morning;
         }
@@ -463,9 +467,10 @@ export default function PickListPage() {
       }else if(initialEligible)nextMorning={...emptyMorning,status:hadUnreliableDraft?"locked":"unavailable"};
       if(sequence!==loadSequence.current)return;
       if(hadUnreliableDraft)setNotice(isArabic?"تغيرت قائمة الاستلام أو لم تُحفظ الكميات السابقة. راجع ما أخذته فعلياً وأعد تحديد المنتجات. لم يُطبّق تحديث تلقائي.":"The previous checklist quantities could not be safely restored. Recheck what you physically collected. No automatic refresh was applied.");
+      if(recheckManualIds.size)setNotice(isArabic?"كانت بعض الكميات المسندة يدوياً مخفضة بتحديث سابق. راجع الكمية المعتمدة وما استلمته فعلياً ثم أعد تحديدها. لم نغيّر كميات الاستلام المسجلة.":"An older refresh reduced some manual assignments. Recheck the assigned quantity and actual pickup before checking those items again. Your entered counts have not changed.");
       setMorning(nextMorning);
       setPickupTouched(Boolean(restored||hadUnreliableDraft));
-      setCheckedPickupItemIds(restored?restored.checkedIds:[]);
+      setCheckedPickupItemIds(restored?restored.checkedIds.filter(id=>!recheckManualIds.has(id)):[]);
       setStopGroups(groups);
       const requestedGroup = requestedStopId ? groups.find((group) => group.routeStopId === requestedStopId) : null;
       // A stop query parameter is a viewing/focus hint only. It must never
@@ -757,7 +762,7 @@ export default function PickListPage() {
         <section className={`rounded-2xl border p-4 ${morning.status==="fresh"?"border-emerald-200 bg-emerald-50":"border-amber-200 bg-amber-50"}`} dir={isArabic?"rtl":"ltr"} aria-live="polite">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1"><h2 className="font-bold">{isArabic?"تحديث الاستلام قبل الانطلاق":"Morning pickup refresh"}</h2>
-              <p className="mt-1 text-sm leading-6">{pickupTouched?(isArabic?"تم تثبيت قائمة العمل بعد بدء المراجعة. الكميات والعلامات لا تتغير تلقائياً.":"Pickup review started. Your quantities and checkmarks will not be changed automatically."):morning.status==="fresh"||morning.status==="partial"?(isArabic?"تمت مقارنة خطة الليل مع أحدث قراءة XY والمخزون. راجع الكميات وخذها فعلياً قبل التأكيد.":"Nightly assignments compared with current XY and warehouse stock. Review and physically collect each quantity before confirming."):(isArabic?"تعذر تحديث بعض البيانات. راجع خطة الليل يدوياً؛ لا توجد قراءة حديثة مؤكدة.":"Fresh data could not be fully verified. Review the nightly quantities manually.")}</p>
+              <p className="mt-1 text-sm leading-6">{pickupTouched?(isArabic?"تم تثبيت قائمة العمل بعد بدء المراجعة. الكميات والعلامات لا تتغير تلقائياً.":"Pickup review started. Your quantities and checkmarks will not be changed automatically."):morning.status==="fresh"||morning.status==="partial"?(isArabic?"تُحدّث كميات التعبئة الآلية وفق XY والمخزون، وتبقى كميات الإدارة المعتمدة كما هي ضمن المتوفر بالمخزن. راجع الاستلام الفعلي قبل التأكيد.":"Automatic refill quantities are compared with current XY and warehouse stock. Management assignments are preserved, subject to available warehouse stock. Physically collect and review each quantity."):(isArabic?"تعذر تحديث بعض البيانات. راجع خطة الليل يدوياً؛ لا توجد قراءة حديثة مؤكدة.":"Fresh data could not be fully verified. Review the nightly quantities manually.")}</p>
               {morning.checkedAt?<p className="mt-1 text-xs text-slate-600">{isArabic?"آخر فحص":"Last check"}: {new Date(morning.checkedAt).toLocaleString(isArabic?"ar-LY":"en-GB",{timeZone:"Africa/Tripoli"})}</p>:null}
             </div>
             <button type="button" className="btn-secondary min-h-11" disabled={pickupTouched||prepared||submitting||smartPlanning} onClick={()=>void loadPickList()}>{isArabic?"تحديث الآن":"Refresh now"}</button>
@@ -921,7 +926,7 @@ export default function PickListPage() {
                             <div>{copy.planned}: <b>{formatProductQuantity(item.requestedQty, packaging, { compact: true })}</b></div>
                           )}
                           <div>{copy.available}: <b>{formatProductQuantity(item.availableStorageQty, packaging, { compact: true })}</b></div>
-                          {item.morning?<div className={`rounded-md px-2 py-1 font-semibold ${isFreshMorningRecommendation(item.morning.reason)&&!item.morning.warehouseLimited?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-900"}`}>
+                          {item.source==="manual_admin_assignment"?<div className="rounded-md bg-blue-50 px-2 py-1 font-semibold text-blue-900">{isArabic?"تعيين الإدارة — لا يُخفض تلقائياً":"Management assignment — not automatically reduced"}{item.morning?.warehouseLimited?(isArabic?" · محدود بالمخزن":" · warehouse limited"):null}</div>:item.morning?<div className={`rounded-md px-2 py-1 font-semibold ${isFreshMorningRecommendation(item.morning.reason)&&!item.morning.warehouseLimited?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-900"}`}>
                             {isArabic?"اقتراح الصباح":"Morning suggestion"}: {item.morning.plannedQty} → {item.morning.pickupQty}
                             {item.morning.warehouseLimited?(isArabic?" · محدود بالمخزن":" · warehouse limited"):null}
                             {!isFreshMorningRecommendation(item.morning.reason)?(isArabic?" · تحقق يدوياً":" · manual review"):null}
