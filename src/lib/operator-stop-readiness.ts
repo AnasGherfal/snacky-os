@@ -2,7 +2,7 @@
  * Stock, proof and cash commit remain authoritative on the server.
  * No additional XY screenshot or manual quantity-save step is introduced.
  */
-export type StopReadinessKind = "cleaning" | "photo" | "smart-return" | "smart-xy" | "compressor" | "cash" | "final-machine-review" | "photo-inspection" | "banknote-topup";
+export type StopReadinessKind = "cleaning" | "photo" | "smart-return" | "smart-xy" | "compressor" | "cash" | "final-machine-review" | "photo-inspection" | "operator-self-review" | "banknote-topup";
 export type StopReadinessStep = {
   kind: StopReadinessKind;
   anchor: string;
@@ -25,6 +25,8 @@ export type StopReadinessInput = {
   cashReady?: boolean;
   banknoteRequired?: boolean;
   banknoteReady?: boolean;
+  operatorSelfReviewRequired?: boolean;
+  operatorSelfReviewReady?: boolean;
   photoReviewRequired?: boolean;
   photoReviewReady?: boolean;
   photoReviewWorking?: boolean;
@@ -68,6 +70,7 @@ export function getStopCompletionReadiness(input: StopReadinessInput) {
   }
   if(input.photoReviewRequired)steps.push({kind:"photo-inspection",anchor:"machine-photo-inspector",done:Boolean(input.photoReviewReady)&&!input.photoReviewWorking});
   if(input.finalMachineReviewRequired)steps.push({kind:"final-machine-review",anchor:"final-machine-review",done:Boolean(input.finalMachineReviewReady)});
+  if(input.operatorSelfReviewRequired)steps.push({kind:"operator-self-review",anchor:"operator-self-review",done:input.operatorSelfReviewReady===true});
   const missing = steps.filter(step => !step.done);
   const busy = input.submitting || input.photoSaving || Boolean(input.photoReviewWorking);
   return {
@@ -79,4 +82,11 @@ export function getStopCompletionReadiness(input: StopReadinessInput) {
     canComplete: missing.length === 0 && !busy,
     next: missing[0] ?? null,
   };
+}
+
+/** An operator's own declaration, not an AI finding or a digital verification. */
+export const OPERATOR_SELF_REVIEW_CHECKS = ["products","quantities","machine_screen","proof_photo"] as const;
+export type OperatorSelfReviewCheck = typeof OPERATOR_SELF_REVIEW_CHECKS[number];
+export function operatorSelfReviewComplete(value:unknown):value is OperatorSelfReviewCheck[]{
+ return Array.isArray(value)&&value.length===OPERATOR_SELF_REVIEW_CHECKS.length&&OPERATOR_SELF_REVIEW_CHECKS.every(check=>value.includes(check));
 }
