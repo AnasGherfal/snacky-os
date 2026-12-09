@@ -8,6 +8,7 @@ const titles: Record<StopReadinessKind, {en:string; ar:string}> = {
   "smart-return": { en: "Return replaced products", ar: "إرجاع المنتجات المستبدلة" },
   "smart-xy": { en: "Save Smart Route XY changes", ar: "حفظ تغييرات XY للجولة الذكية" },
   compressor: { en: "Compressor ON proof", ar: "إثبات تشغيل الضاغط" },
+  "operator-self-review": {en:"Personal final work review (required)",ar:"مراجعة العمل الشخصية (إلزامي)"},
   "photo-inspection": {en:"Photo product review (if available)",ar:"مراجعة المنتجات بالصورة (إن توفرت)"},
   "final-machine-review": {en:"Final machine quantities & prices",ar:"الكميات والأسعار النهائية للماكينة"},
   cash: { en: "Cash bag or documented exception", ar: "سحب النقدية أو تسجيل سبب التعذر" },
