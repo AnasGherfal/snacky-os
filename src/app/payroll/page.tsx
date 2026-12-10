@@ -108,6 +108,7 @@ export default async function PayrollOverviewPage({
   const salaryPrepaymentTotal = salaryPrepayments.reduce((total,row)=>total+Number(row.amount_lyd??0),0);
 
   const quickLinks = [
+    { title: "Operator Performance / أداء المشغلين", body: "Monthly work, incident history, pending and approved deductions, and coverage follow-ups.", href: "/payroll/performance" },
     {
       title: "Operator Pay Profiles",
       body: "Set only the recurring rules: base salary, route rate, stop rate, km pay, and fuel allowance.",
