@@ -67,6 +67,7 @@ export default async function OperatorPerformancePage({searchParams}: {searchPar
     const time=(v:string|null)=>v?new Date(v).toLocaleString(ar?"ar-LY":"en-GB",{timeZone:"Africa/Tripoli",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",hour12:false}):"—";
     return <div className="space-y-6" dir={ar?"rtl":"ltr"}>
       <PageHeader title={tr("Operator performance & deductions","أداء المشغلين والخصومات")} subtitle={tr("Monthly management review of work, incidents and salary deductions.","مراجعة شهرية للإدارة للعمل والمخالفات والخصومات.")} breadcrumbs={[{label:tr("Payroll","المرتبات"),href:"/payroll"},{label:tr("Operator performance","أداء المشغلين")}]} action={<Link className="btn-secondary" href="/payroll/incidents">{tr("Manage incidents","إدارة المخالفات")}</Link>}/>
+      <Link className="btn-primary" href="/payroll/service">{tr("Today’s service outcomes & stock risks","نتائج خدمة اليوم ومخاطر المخزون")}</Link>
       <form className="surface-card flex flex-wrap items-end gap-3 p-4">
         <label className="block"><span className="block text-sm">{tr("Month","الشهر")}</span><input className="field-input" type="month" name="month" defaultValue={month}/></label>
         <label className="block"><span className="block text-sm">{tr("Operator","المشغل")}</span><select className="field-input" name="operator" defaultValue={selected}><option value="">{tr("All operators","كل المشغلين")}</option>{operators.map(o=><option key={o.id} value={o.id}>{o.full_name}</option>)}</select></label>
