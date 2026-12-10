@@ -33,3 +33,13 @@ export function stockReview(observation:{priority:string;oldest_at:string|null;u
   if(observation.unknown_lanes>0||observation.unmapped_lanes>0)return "verify";
   return ["healthy","monitor"].includes(observation.priority)?observation.priority:"verify";
 }
+
+// Alerts describe service obligations, never an automatic disciplinary finding.
+export function serviceAlertKinds(schedule:ScheduleStatus|null,stock:string,hasBackup:boolean){
+  const kinds:string[]=[];
+  if(schedule==="due_soon")kinds.push("service_due_soon");
+  if(schedule==="deadline_passed")kinds.push("service_deadline_review");
+  if(["immediate","urgent","today"].includes(stock))kinds.push("service_stock_"+stock);
+  if(!hasBackup&&kinds.length)kinds.push("service_coverage_gap");
+  return kinds;
+}

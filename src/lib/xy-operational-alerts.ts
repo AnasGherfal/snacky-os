@@ -1,4 +1,5 @@
 import "server-only";
+import { serviceTargets, tripoliClock, scheduleStatus, stockReview, serviceAlertKinds } from "@/lib/service-outcomes";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { getXyLiveSalesConfig } from "@/lib/xy-live-sales-sync";
 import { getXyStockActivityNotices } from "@/lib/xy-stock-activity-alerts";
@@ -17,6 +18,7 @@ type Notice = {
   messageAr: string;
   url: string;
   sourceId?: string;
+  recipientId?: string;
 };
 type Machine = {
   id: string; name: string; machine_code: string | null; status: string;
@@ -59,7 +61,7 @@ export async function scanXyOperationalAlerts(options: { now?: Date } = {}) {
     activeBatchResult, salesRunResult, lastSalesSuccessResult,
     productQueueResult, selectionQueueResult,
   ] = await Promise.all([
-    db.from("profiles").select("id,role,roles").eq("active_status", "active"),
+    db.from("profiles").select("id,role,roles,team_member_id,must_change_password").eq("active_status", "active"),
     db.from("machines").select("id,name,machine_code,status,vms_machine_id,vms_online_status,last_vms_status_at,created_at").not("vms_machine_id", "is", null).eq("status", "active"),
     db.from("latest_vms_stock_by_slot").select("machine_id").eq("source_provider", "xy").limit(2000),
     db.from("vms_sync_runs").select("id,status,completed_at,response_summary,created_at").eq("provider", "xy").eq("sync_type", "machine_goods").order("created_at", { ascending: false }).limit(1).maybeSingle(),
@@ -303,18 +305,66 @@ export async function scanXyOperationalAlerts(options: { now?: Date } = {}) {
   });
   notices.push(...activityAlerts);
 
+  // Service targets are a pilot, not working hours or approved salary changes.
+  // Reuse this existing worker and in-app notification ledger; no extra cron or build.
+  try {
+    const clock=tripoliClock(now);
+    const start=new Date(clock.day+"T00:00:00+02:00");
+    const end=new Date(start.getTime()+86400000);
+    const [coverage,memberRows,visits,observations,openStops]=await Promise.all([
+      db.from("smart_work_coverage_settings").select("machine_id,value").eq("kind","machine"),
+      db.from("team_members").select("id,active,active_status,must_change_password,role,roles").eq("active",true).eq("active_status","active"),
+      db.from("route_stops").select("machine_id,route_id,status,completed_at").gte("completed_at",start.toISOString()).lt("completed_at",end.toISOString()),
+      db.rpc("snacky_smart_duty_observations"),
+      db.from("route_stops").select("machine_id,route_id,status,routes!inner(operator_id,route_date,status)").in("routes.status",["assigned","in_progress","pickup_confirmed"]).lte("routes.route_date",clock.day).not("status","in","(completed,skipped,canceled)"),
+    ]);
+    for(const result of [coverage,memberRows,visits,observations,openStops])reportError(result.error,"service review");
+    const eligible=new Set((memberRows.data??[]).filter(m=>!m.must_change_password&& (m.role==="operator"||m.role==="owner"||m.role==="admin"||m.role==="supervisor"||m.roles?.some((role:string)=>["operator","owner","admin","supervisor"].includes(role)))).map(m=>String(m.id)));
+    const profiles=(ownersResult.data??[]).filter(p=>!p.must_change_password&&p.team_member_id&&eligible.has(String(p.team_member_id)));
+    const open=(openStops.data??[]) as unknown as Array<{machine_id:string;routes:{operator_id:string|null}|Array<{operator_id:string|null}>}>;
+    for(const machine of machines){
+      const target=serviceTargets.find(t=>t.machineId===machine.id);
+      const cfg=(coverage.data??[]).find(c=>c.machine_id===machine.id)?.value as {enabled?:boolean;primaryId?:string;backupId?:string}|undefined;
+      const activePrimary=cfg?.enabled&&cfg.primaryId&&eligible.has(cfg.primaryId)?cfg.primaryId:null;
+      const activeBackup=Boolean(cfg?.enabled&&cfg.backupId&&eligible.has(cfg.backupId)&&cfg.backupId!==activePrimary);
+      const candidates=[...new Set(open.filter(s=>s.machine_id===machine.id).map(s=>Array.isArray(s.routes)?s.routes[0]?.operator_id:s.routes?.operator_id))];
+      // Existing assigned work wins. Conflicting/unknown assignments require owner review,
+      // not a reminder to an arbitrary employee or a new route.
+      const responsible=candidates.length===1&&candidates[0]&&eligible.has(candidates[0])?candidates[0]:candidates.length===0?activePrimary:null;
+      const operator=profiles.find(p=>String(p.team_member_id)===responsible&&(p.role==="operator"||p.roles?.includes("operator")));
+      const schedule=target?scheduleStatus(target,now,(visits.data??[]).filter(v=>v.machine_id===machine.id)):null;
+      const obs=(observations.data??[]) as Array<{machine_id:string;priority:string;oldest_at:string|null;unknown_lanes:number;unmapped_lanes:number}>;
+      const stock=stockReview(obs.find(o=>o.machine_id===machine.id),now);
+      for(const kind of serviceAlertKinds(schedule,stock,activeBackup)){
+        const details:Record<string,[string,string,string,string]>={
+          service_due_soon:["Service deadline approaching","No completed visit is recorded yet; review readiness before the planned deadline.","اقتراب موعد الخدمة","لم تسجل زيارة مكتملة بعد؛ راجع جاهزية الماكينة قبل الموعد المخطط."],
+          service_deadline_review:["Service deadline passed","No completed visit is recorded before the target. Check actual service, access and circumstances; arrange coverage if needed.","تجاوز موعد الخدمة","لا توجد زيارة مكتملة مسجلة قبل الموعد. تحقق من الخدمة والظروف ورتب التغطية عند الحاجة."],
+          service_stock_immediate:["Immediate stock attention","Verified stock readings indicate immediate attention; arrange service as soon as access allows.","المخزون يحتاج تدخلاً فورياً","تشير قراءة المخزون إلى ضرورة التدخل فوراً حسب إمكانية الوصول."],
+          service_stock_urgent:["Urgent stock review","Review depleted slots and arrange timely service even outside the planned visit schedule.","مراجعة عاجلة للمخزون","راجع الخانات الناقصة ورتب الخدمة في الوقت المناسب حتى خارج الجدول المخطط."],
+          service_stock_today:["Stock service required","Review the machine and plan a refill based on actual stock.","الماكينة تحتاج خدمة","راجع الماكينة ورتب التعبئة حسب المخزون الفعلي."],
+          service_coverage_gap:["No active configured backup","The machine needs attention and has no active backup configured. Owner must arrange coverage; no assignment was changed.","لا يوجد بديل نشط","الماكينة تحتاج متابعة ولا يوجد بديل نشط في الإعدادات. على الإدارة ترتيب التغطية دون تغيير تلقائي للتعيين."],
+        };
+        const d=details[kind];
+        if(!d)continue;
+        notices.push(simpleNotice(kind,machine.id,clock.day,d[0]+": "+machine.name,d[1],d[2]+": "+machine.name,d[3],"/payroll/service",machine.id));
+        if(kind==="service_due_soon"&&operator&&!owners.some(o=>o.id===operator.id)){
+          notices.push({...simpleNotice(kind,machine.id,clock.day,d[0]+": "+machine.name,d[1],d[2]+": "+machine.name,d[3],"/operator/routes",machine.id),recipientId:operator.id});
+        }
+      }
+    }
+  } catch(error) {
+    // An unavailable service review must not stop the existing XY health/sales scan.
+    console.warn("[xy-alerts] service outcome review unavailable",error);
+  }
+
   let created = 0;
   let existing = 0;
   // Current XY scans run frequently; most event keys were inserted in an
   // earlier pass. Look up only those exact keys before attempting a write.
   // The partial unique index on event_key is still the concurrency authority:
   // no upsert, no read_at reset, no API change to existing notifications.
-  const expectedKeys: string[] = [];
-  for (const owner of owners) {
-    for (const notice of notices) {
-      expectedKeys.push(xyOperationalAlertEventKey(notice.kind, `${owner.id}:${notice.scope}`, notice.episode));
-    }
-  }
+  const deliveries=notices.flatMap(notice=>notice.recipientId?[{recipientId:notice.recipientId,notice}]:owners.map(owner=>({recipientId:owner.id,notice})));
+  const expectedKeys=deliveries.map(({recipientId,notice})=>xyOperationalAlertEventKey(notice.kind, `${recipientId}:${notice.scope}`, notice.episode));
   const lookup = await knownXyNotificationEventKeys(expectedKeys, async (keys) => {
     const result = await db.from("notifications")
       .select("event_key")
@@ -328,12 +378,11 @@ export async function scanXyOperationalAlerts(options: { now?: Date } = {}) {
     // insert + unique-conflict handling used before this optimization.
     console.warn("[xy-alerts] Existing-key lookup unavailable; using safe insert fallback.");
   }
-  for (const owner of owners) {
-    for (const notice of notices) {
-      const eventKey = xyOperationalAlertEventKey(notice.kind, `${owner.id}:${notice.scope}`, notice.episode);
+  for (const {recipientId,notice} of deliveries) {
+      const eventKey = xyOperationalAlertEventKey(notice.kind, `${recipientId}:${notice.scope}`, notice.episode);
       if (existingKeys.has(eventKey)) { existing++; continue; }
       const { error } = await db.from("notifications").insert({
-        user_id: owner.id,
+        user_id: recipientId,
         type: notice.type,
         title: notice.title,
         message: notice.message,
@@ -349,7 +398,6 @@ export async function scanXyOperationalAlerts(options: { now?: Date } = {}) {
       reportError(error,"persist in-app notification");
       existingKeys.add(eventKey);
       created++;
-    }
   }
   return { checked: true, ownerCount: owners.length, created, existing, alerts: notices.length, salesMonitoringReady: salesReady };
 }

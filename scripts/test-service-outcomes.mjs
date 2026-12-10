@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { serviceTargets, tripoliClock, scheduleStatus, stockReview } from "../src/lib/service-outcomes.ts";
+import { serviceTargets, tripoliClock, scheduleStatus, stockReview, serviceAlertKinds } from "../src/lib/service-outcomes.ts";
 const school=serviceTargets[0];
 test("Tripoli dates and deadlines are independent of server time zone",()=>{
  assert.equal(tripoliClock(new Date("2026-12-13T22:30:00Z")).day,"2026-12-14");
@@ -24,4 +24,11 @@ test("Stock status is independent of recorded work; stale data requires review",
 });
 test("Weekly planned visits match the six-machine agreement",()=>{
  assert.deepEqual(serviceTargets.map(t=>t.days.length),[5,6,6,3,3,2]);
+});
+
+test("service alerts escalate independently without treating a skipped route as completed",()=>{
+ assert.deepEqual(serviceAlertKinds("due_soon","healthy",false),["service_due_soon","service_coverage_gap"]);
+ assert.deepEqual(serviceAlertKinds("recorded_on_time","immediate",true),["service_stock_immediate"]);
+ assert.deepEqual(serviceAlertKinds("not_scheduled","urgent",false),["service_stock_urgent","service_coverage_gap"]);
+ assert.deepEqual(serviceAlertKinds("recorded_on_time","verify",false),[]);
 });
