@@ -223,6 +223,9 @@ export default async function TeamMemberProfilePage({
 
   const headerActions = manager ? (
     <div className="flex flex-wrap gap-2">
+      <SecondaryButton href={`/payroll/performance?operator=${id}`}>
+        Performance & deductions / الأداء والخصومات
+      </SecondaryButton>
       <SecondaryButton href="#operator-instructions">
         Assign instruction
       </SecondaryButton>
