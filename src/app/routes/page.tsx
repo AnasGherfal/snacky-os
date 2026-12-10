@@ -195,6 +195,13 @@ export default async function RoutesPage({ searchParams }: { searchParams: Promi
       <PageHeader title={locale === "ar" ? "الجولات" : "Routes"}
         subtitle={locale === "ar" ? "خطط جولات التعبئة، وعيّن المشغلين، وتابع مواقع الأجهزة." : "Plan refill routes, assign operators, and track machine stops."}
         action={<PrimaryButton href="/routes/new">{locale === "ar" ? "إنشاء جولة" : "Create route"}</PrimaryButton>} />
+      <WorkspaceDisclosure title={locale==="ar"?"فلسفة العمل: المرونة والمسؤولية":"Work philosophy: freedom and accountability"}>
+        <div className="space-y-2 text-sm">
+          <p>{locale==="ar"?"نقيّم النتائج وجودة الخدمة، لا عدد ساعات العمل. نظّم وقتك بحرية مع الالتزام بمواعيد خدمة المواقع والمهام المسندة.":"We evaluate results and service quality, not hours spent. Organize your own time while meeting location service targets and assigned responsibilities."}</p>
+          <p>{locale==="ar"?"يجب أن تكون الماكينات جاهزة قبل فترة الطلب. عند انخفاض المخزون أو حدوث عطل، أبلغ الإدارة وبادر بالتدخل حسب الأولوية. تأخير التعبئة إلى ما بعد الذروة لا يحقق الهدف.":"Machines must be ready before demand peaks. Report stock shortages or faults and act according to priority. A refill after the selling window does not meet the objective."}</p>
+          <p>{locale==="ar"?"إذا تعذر التنفيذ، أبلغ الإدارة في أقرب وقت لترتيب البديل. لا تعتبر الزيارة مكتملة قبل تنفيذ العمل وتسجيل الكميات والأدلة المطلوبة بدقة. تُراجع الظروف الطارئة بإنصاف، وتُتفق مستحقات التغطية الإضافية مع الإدارة.":"If you cannot complete the work, notify management promptly so coverage can be arranged. Do not mark a visit complete before performing the work and accurately recording quantities and required evidence. Emergencies are reviewed fairly; additional coverage compensation is agreed with management."}</p>
+        </div>
+      </WorkspaceDisclosure>
       {canReviewInventory ? <WorkspaceDisclosure title={locale==="ar"?"متابعة الجولات والمراجعة":"Route follow-up & review"} hint={routeNotes.length>0?(locale==="ar"?`${routeNotes.length} ملاحظات حديثة`:`${routeNotes.length} recent notes`):undefined}>
         <div className="flex flex-wrap gap-2"><SecondaryButton href="/routes/notes">{locale==="ar"?"ملاحظات المشغلين":"Operator notes"}</SecondaryButton><SecondaryButton href="/routes/inventory-review">{locale==="ar"?"مراجعة فروق المخزون":"Review inventory differences"}</SecondaryButton></div>
       {routeNotes.length > 0 ? (
