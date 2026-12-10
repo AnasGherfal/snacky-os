@@ -80,7 +80,7 @@ export default async function TeamPage({ searchParams }: { searchParams: Promise
       <PageHeader
         title="Team"
         subtitle="Manage Snacky OS users, roles, login links, and operational access."
-        action={<PrimaryButton href="/team/new">Add team member</PrimaryButton>}
+        action={<div className="flex flex-wrap gap-2"><SecondaryButton href="/payroll/performance">Operator performance / أداء المشغلين</SecondaryButton><PrimaryButton href="/team/new">Add team member</PrimaryButton></div>}
       />
 
       {tempPassword ? (
