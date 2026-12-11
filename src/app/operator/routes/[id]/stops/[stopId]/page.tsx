@@ -2052,7 +2052,7 @@ export default function MachineStopPage() {
           </div>
         )}
 
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <details className="rounded-xl border border-slate-200 bg-white p-3"><summary className="cursor-pointer text-sm font-semibold text-slate-700">{tr("Refill summary","ملخص التعبئة")}</summary><section className="mt-3 grid grid-cols-2 gap-2 xl:grid-cols-4">
           <Metric label={t("Assigned units")} value={stopExecutionSummary.assignedUnits} />
           <Metric label={t("Filled now")} value={stopExecutionSummary.filledUnits} />
           <Metric label={tr("Shortage to explain", "نقص يحتاج توضيحاً")} value={stopExecutionSummary.shortageUnits} tone={stopExecutionSummary.shortageUnits > 0 ? "warn" : "neutral"} />
@@ -2060,9 +2060,9 @@ export default function MachineStopPage() {
           <Metric label={t("Inventory adjustments")} value={stopExecutionSummary.adjustmentCount} />
           <Metric label={t("Proof photo")} value={stopExecutionSummary.proofReady ? t("Ready") : t("Needed")} tone={stopExecutionSummary.proofReady ? "neutral" : "warn"} />
           <Metric label={tr("Compressor proof", "إثبات الضاغط")} value={!compressorSafetyInstalled ? tr("Setup pending", "الإعداد معلق") : compressorProofReady ? tr("Ready", "جاهز") : tr("Needed", "مطلوب")} tone={compressorSafetyInstalled && !compressorProofReady ? "warn" : "neutral"} />
-        </section>
+        </section></details>
 
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+        <div className="text-xs text-slate-600">
 {t("Record what you actually filled, then finish the stop. Leftovers are handled later on the route leftovers screen, so you do not need to invent fake leftover numbers here.")}
         </div>
 
@@ -3191,11 +3191,11 @@ export default function MachineStopPage() {
         <section id="operator-self-review" className="scroll-mt-24 space-y-3 rounded-2xl border-2 border-slate-300 bg-white p-4" dir={locale==="ar"?"rtl":"ltr"}>
           <div><h2 className="text-lg font-bold">{tr("Review your work before submission (required)","راجع عملك قبل الإرسال (إلزامي)")}</h2><p className="mt-1 text-sm leading-6 text-slate-600">{tr("Inspect the actual machine yourself. Correct any mistakes before checking these items. Your confirmation is saved under your account. A technical XY exception does not waive this physical review.","افحص الماكينة بنفسك وصحّح أي خطأ قبل التأكيد. تُحفظ مراجعتك باسمك وتتحمل مسؤولية دقة عملك. الاستثناء التقني في XY لا يعفيك من المراجعة الفعلية.")}</p></div>
           {(!finalReviewDecision||finalPhotoSaving||!persistedMachinePhotoReady&&!stopData.hasCompletionPhoto)?<p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{tr("Save the final photo and complete the machine review or document a technical exception first.","احفظ الصورة النهائية وأكمل مراجعة الماكينة أو سجّل استثناءً تقنياً أولاً.")}</p>:null}
-          <div role="note" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm leading-6 text-amber-950"><p className="font-bold">{tr("Accountability and deductions","تنبيه بشأن المسؤولية والخصومات")}</p><p>{tr("Incorrect products, flavours, quantities or prices after confirming the review constitute an operational violation when caused by negligence or failure to review, and may result in a financial deduction under the approved violations policy, following management review and approval. A technical XY error alone is not grounds for a deduction.","عدم مطابقة الأصناف أو النكهات أو الكميات أو الأسعار بعد تأكيد المراجعة يُعد مخالفة تشغيلية إذا كان ناتجاً عن الإهمال أو عدم المراجعة، ويترتب عليه خصم مالي وفق لائحة المخالفات المعتمدة بعد مراجعة الإدارة واعتمادها. الخطأ التقني في XY وحده لا يُعد سبباً للخصم.")}</p></div>
+          <details className="rounded-lg border border-slate-200 p-3 text-xs leading-5 text-slate-700"><summary className="cursor-pointer font-semibold">{tr("Accountability and deductions","المسؤولية والخصومات")}</summary><p className="mt-2">{tr("Incorrect products, flavours, quantities or prices after confirming the review constitute an operational violation when caused by negligence or failure to review, and may result in a financial deduction under the approved violations policy, following management review and approval. A technical XY error alone is not grounds for a deduction.","عدم مطابقة الأصناف أو النكهات أو الكميات أو الأسعار بعد تأكيد المراجعة يُعد مخالفة تشغيلية إذا كان ناتجاً عن الإهمال أو عدم المراجعة، ويترتب عليه خصم مالي وفق لائحة المخالفات المعتمدة بعد مراجعة الإدارة واعتمادها. الخطأ التقني في XY وحده لا يُعد سبباً للخصم.")}</p></details>
           {OPERATOR_SELF_REVIEW_CHECKS.map(check=>{const labels:Record<OperatorSelfReviewCheck,string>={products:tr("I checked every physical selection: correct product and flavour, no mixed, expired or damaged items.","راجعت كل خانة فعلياً: الصنف والنكهة صحيحان ولا توجد منتجات مختلطة أو تالفة أو منتهية."),quantities:tr("I counted the actual refill and recorded the quantities and returns accurately in Snacky OS.","راجعت كميات التعبئة الفعلية والمرتجعات وسجلتها بدقة في سناكي."),machine_screen:tr("I checked product assignments, quantities and selling prices on the machine screen wherever available, corrected errors and documented any technical problem.","راجعت الأصناف والكميات والأسعار على شاشة الماكينة متى كانت متاحة وصححت الأخطاء ووثقت أي مشكلة تقنية."),proof_photo:tr("I reviewed the final photo; it clearly shows the actual machine after refill and cleaning.","راجعت الصورة النهائية وهي تُظهر حالة الماكينة الفعلية بعد التعبئة والتنظيف."),accountability:tr("I acknowledge that I have reviewed my work in full and accept responsibility for mistakes caused by negligence or failure to review, including deductions approved by management under the violations policy.","أقرّ بأنني راجعت عملي بالكامل، وأتحمل مسؤولية الأخطاء الناتجة عن الإهمال أو عدم المراجعة، وما يترتب عليها من خصومات تعتمدها الإدارة وفق لائحة المخالفات.")};return <label key={check} className="flex min-h-14 items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-medium"><input type="checkbox" className="mt-1 size-5 shrink-0" disabled={submitting||finalPhotoSaving||!finalReviewDecision||(!persistedMachinePhotoReady&&!stopData.hasCompletionPhoto)} checked={selfReviewChecks.includes(check)} onChange={event=>setSelfReview({key:selfReviewKey,checks:event.target.checked?[...selfReviewChecks.filter(value=>value!==check),check]:selfReviewChecks.filter(value=>value!==check)})}/><span>{labels[check]}</span></label>;})}
           <p role="status" className={selfReviewReady?"text-sm font-semibold text-emerald-700":"text-sm font-semibold text-amber-800"}>{selfReviewReady?tr("Personal review confirmed. You are responsible for the accuracy of the submitted work.","تم تأكيد المراجعة الشخصية. أنت مسؤول عن دقة العمل المرسل."):tr(`${selfReviewChecks.length}/${OPERATOR_SELF_REVIEW_CHECKS.length} checks confirmed`,`تم تأكيد ${selfReviewChecks.length}/${OPERATOR_SELF_REVIEW_CHECKS.length} من البنود`)}</p>
         </section>
-        <div className="sticky bottom-2 z-20 -mx-3 flex flex-col gap-2 border-t border-slate-200 bg-white/95 px-3 py-3 shadow-lg backdrop-blur sm:mx-0 sm:rounded-xl sm:border sm:border-slate-200 sm:px-4">
+        <div className="sticky bottom-0 z-20 -mx-3 flex flex-col gap-1.5 border-t border-slate-200 bg-white px-3 py-2 shadow-lg sm:mx-0 sm:rounded-xl sm:border sm:px-4">
           <p aria-live="polite" className={stopReadiness.remainingCount > 0 ? "text-sm font-semibold text-amber-900" : "text-sm font-semibold text-emerald-800"}>
             {submitting ? tr("Saving actual stock and completing stop…", "جارٍ حفظ المخزون الفعلي وإنهاء الموقع…")
               : finalPhotoSaving ? tr("Saving machine photo…", "جارٍ حفظ صورة الجهاز…")
@@ -3204,7 +3204,7 @@ export default function MachineStopPage() {
                 : tr("Ready. Actual quantities save on Complete Stop.", "جاهز. تُحفظ الكميات الفعلية عند إنهاء الموقع.")}
           </p>
           {(!banknoteTopup || stopData.banknoteTopupUnavailable) && !submitting && !finalPhotoSaving ? (
-            <a href="#banknote-topup" className="flex min-h-11 items-center justify-center rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-center text-sm font-semibold text-amber-950">
+            <a href="#banknote-topup" className="flex min-h-10 items-center justify-center rounded-lg border border-slate-300 px-3 py-1 text-center text-sm font-semibold text-slate-800">
               {tr("Required: record the 1 LYD change notes (even 0)", "إلزامي: سجّل أوراق الفكة حتى لو صفر")}
             </a>
           ) : null}
@@ -3218,7 +3218,7 @@ export default function MachineStopPage() {
           <button type="button" onClick={handleCompleteStop} disabled={!canSubmitStop} className="btn-primary min-h-12 w-full disabled:cursor-not-allowed disabled:opacity-50">
             {submitting ? `${t("Saving")}...` : t("Complete Stop")}
           </button>
-          <SecondaryButton href={routeHref} type="button">{tr("Cancel", "إلغاء")}</SecondaryButton>
+          <Link href={routeHref} className="py-1 text-center text-sm text-slate-600 underline">{tr("Back to route", "العودة للجولة")}</Link>
         </div>
 
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
