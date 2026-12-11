@@ -173,7 +173,7 @@ export function MachineStockQuickEditor({
         </div>
       </div>
 
-      {feedback ? <p role="status" aria-live="polite" className="mb-3 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm font-bold text-emerald-800">✓ {feedback}</p> : null}
+      {feedback ? <p role="status" aria-live="polite" className="mb-2 text-xs text-slate-600">✓ {feedback}</p> : null}
       <div className="space-y-2">
         {displayRows.map((row) => {
           const usable = row.slots.filter((s) => hasXyAssignedProduct(s.vmsProductId) && s.capacity > 0 && s.sourceState !== "unverified");
@@ -199,7 +199,7 @@ export function MachineStockQuickEditor({
                   className="min-h-11 min-w-0 flex-1 text-start" aria-expanded={open}>
                   <div className="font-bold text-slate-950">{tr(`Row ${row.rowIndex}`, `الصف ${row.rowIndex}`)} <bdi dir="ltr" className="font-mono text-sm text-slate-500">{rowName}</bdi></div>
                   <div className="text-xs text-slate-500">{tr(`${setCount}/${usable.length} selected · Tap to edit lanes`, `تم ضبط ${setCount} من ${usable.length} · اضغط لتعديل الخانات`)}</div>
-                  <div dir="ltr" className="mt-2 flex flex-wrap gap-1.5">{visibleCodes.map(code => <bdi key={code} className={`rounded px-1.5 py-0.5 text-xs font-bold ${reviewCards.some(item => item.slotCode === code) ? "bg-amber-100 text-amber-950" : "bg-slate-900 text-white"}`}>{code}</bdi>)}</div>
+                  <div dir="ltr" className="mt-2 flex flex-wrap gap-1.5">{visibleCodes.map(code => <bdi key={code} className={`rounded px-1.5 py-0.5 text-xs font-bold ${reviewCards.some(item => item.slotCode === code) ? "bg-slate-200 text-slate-600" : "bg-slate-900 text-white"}`}>{code}</bdi>)}</div>
                   {row.unreportedCodes.length ? <div className="mt-2 text-xs text-amber-900">{tr("Numbers not returned by XY (physical presence unverified)", "أرقام لم ترجع من XY (وجودها الفعلي غير مؤكد)")}: <bdi dir="ltr">{row.unreportedCodes.join(", ")}</bdi></div> : null}
                   <div className="mt-2 flex max-w-full gap-1.5 overflow-x-auto pb-1" dir="ltr" aria-hidden="true">
                     {usable.map((slot) => {
@@ -230,14 +230,14 @@ export function MachineStockQuickEditor({
                 </button>
               </div>
               {open ? (
-                <div className="grid grid-cols-2 gap-2 border-t border-slate-200 bg-white p-3 sm:grid-cols-3 lg:grid-cols-5">
+                <div className="grid grid-cols-2 items-start gap-2 border-t border-slate-200 bg-white p-2 sm:grid-cols-3 lg:grid-cols-5">
                   {[...usable.map(slot => ({kind: "editable" as const, slot, code: selectionDisplayCode(slot.slotCode)})), ...reviewCards.map(review => ({kind: "review" as const, review, code: review.slotCode}))].sort((a,b) => Number(a.code) - Number(b.code)).map(entry => {
                     if (entry.kind === "review") {
                       const review = entry.review;
-                      return <div key={entry.code} className="min-w-0 rounded-lg border border-amber-300 bg-amber-50 p-2">
-                        <bdi dir="ltr" className="inline-block rounded bg-amber-900 px-2 py-1 text-sm font-black text-white">{entry.code}</bdi>
-                        <p className="mt-2 text-xs font-bold text-amber-950">{review.state === "missing_from_read" ? tr("Missing from XY read", "لم تظهر في قراءة XY") : review.state === "hidden_configured_conflict" ? tr("Previously hidden; configuration conflict", "خانة مخفية سابقاً وتحتاج مراجعة") : tr("No verified product assignment", "لا يوجد منتج معرّف بشكل مؤكد")}</p>
-                        <p className="mt-1 text-xs leading-5 text-amber-900">{evidenceFresh ? tr("Check the physical lane and its configuration on the machine, then refresh XY. No stock or price can be assumed.", "راجع الخانة الفعلية وإعداداتها على الماكينة ثم حدّث XY. لا يمكن افتراض الكمية أو السعر.") : tr("Last available evidence; refresh XY to verify.", "آخر بيانات متاحة؛ حدّث XY للتحقق.")}</p>
+                      return <div key={entry.code} className={`min-w-0 self-start rounded-lg border p-2 ${review.state === "unassigned" ? "border-slate-200 bg-slate-50" : "border-amber-200 bg-amber-50"}`}>
+                        <bdi dir="ltr" className="inline-block rounded bg-slate-600 px-2 py-1 text-sm font-bold text-white">{entry.code}</bdi>
+                        <p className="mt-1 text-xs font-medium text-slate-700">{review.state === "missing_from_read" ? tr("Missing from XY read", "لم تظهر في قراءة XY") : review.state === "hidden_configured_conflict" ? tr("Previously hidden; configuration conflict", "خانة مخفية سابقاً وتحتاج مراجعة") : tr("No verified product", "بدون منتج مؤكد")}</p>
+                        {review.state !== "unassigned" ? <p className="mt-1 text-xs leading-5 text-amber-900">{evidenceFresh ? tr("Check the physical lane and its configuration on the machine, then refresh XY. No stock or price can be assumed.", "راجع الخانة الفعلية وإعداداتها على الماكينة ثم حدّث XY. لا يمكن افتراض الكمية أو السعر.") : tr("Last available evidence; refresh XY to verify.", "آخر بيانات متاحة؛ حدّث XY للتحقق.")}</p> : <p className="mt-1 text-xs text-slate-500">{tr("No quantity or price edit", "لا تعديل للكمية أو السعر")}</p>}
                         {review.lastShipmentDate ? <p className="mt-1 text-xs text-amber-900">{tr("Last known sale", "آخر بيع مسجل")}: <bdi>{review.lastShipmentDate}</bdi></p> : null}
                       </div>;
                     }
