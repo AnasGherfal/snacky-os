@@ -5,8 +5,6 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { DraftRestoreBanner, DraftSaveStatus, useDraftKey, useLocalDraft } from "@/components/LocalDraft";
 import { CompressorSafetyProofCard } from "@/components/operator/CompressorSafetyProofCard";
-import { FinalMachineReview } from "@/components/operator/FinalMachineReview";
-import type { FinalXyReviewDecision } from "@/lib/operator-xy-final-review";
 import { MachineQuantityConfirmationCard } from "@/components/operator/MachineQuantityConfirmationCard";
 import { StopCompletionReadinessCard } from "@/components/operator/StopCompletionReadinessCard";
 import { RouteStopCashCard } from "@/components/operator/RouteStopCashCard";
@@ -699,8 +697,6 @@ export default function MachineStopPage() {
   const [filledQtys, setFilledQtys] = useState<Record<string, number>>({});
   const [laneFilledQtys, setLaneFilledQtys] = useState<Record<string, number>>({});
   // Only touched physical XY selections. Never infer actual lane stock from a product total.
-  const [finalMachineReview, setFinalMachineReview] = useState<{key:string;decision:FinalXyReviewDecision}|null>(null);
-  const [finalReviewRevision, setFinalReviewRevision] = useState(0);
   const [selectionFinalQtys, setSelectionFinalQtys] = useState<Record<string, number>>({});
   const [selectionPrices, setSelectionPrices] = useState<Record<string, number>>({});
   const [selectionProductIds, setSelectionProductIds] = useState<Record<string, string>>({});
@@ -1620,12 +1616,10 @@ export default function MachineStopPage() {
     }
   };
 
-  const finalReviewKey = JSON.stringify([routeId,stopId,finalReviewRevision,filledQtys,laneFilledQtys,extraProducts,unavailableProducts,selectionFinalQtys,selectionPrices,selectionProductIds,stopData?.adjustments,stopData?.manualSales,selectionSaveStatuses]);
-  const finalReviewDecision = finalMachineReview?.key === finalReviewKey ? finalMachineReview.decision : null;
-  const selfReviewKey = JSON.stringify([finalReviewKey,finalReviewDecision,proofRevision,missingReports,cleaningDone]);
+  const selfReviewKey = JSON.stringify([routeId,stopId,filledQtys,laneFilledQtys,extraProducts,unavailableProducts,selectionFinalQtys,selectionPrices,selectionProductIds,stopData?.adjustments,stopData?.manualSales,selectionSaveStatuses,proofRevision,missingReports,cleaningDone]);
   const selfReviewChecks = selfReview?.key===selfReviewKey?selfReview.checks:[];
   const selfReviewReady = operatorSelfReviewComplete(selfReviewChecks);
-  const unsavedSelectionEdits = Object.keys(selectionFinalQtys).length>0 || Object.keys(selectionPrices).length>0 || Object.keys(selectionProductIds).length>0 || Object.values(selectionSaveStatuses).some(row=>row.status==="saving");
+  const selectionEditsPending = Object.keys(selectionProductIds).length > 0 || Object.values(selectionSaveStatuses).some(row => row.status === "saving");
   const handleCompleteStop = async () => {
     if (!stopData) return;
     const hasPersistedMachineProof = persistedMachinePhotoReady || Boolean(stopData.hasCompletionPhoto);
@@ -1669,15 +1663,10 @@ export default function MachineStopPage() {
       document.getElementById("banknote-topup")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
-    // The exception flow queues stock and price only, never product changes.
+    // Personal review queues explicit stock and price edits only, never unsaved product changes.
     // Do not close the visit and silently discard an unsaved replacement.
     if (Object.keys(selectionProductIds).length > 0 || Object.values(selectionSaveStatuses).some(row => row.status === "saving")) {
       setError(tr("Save all replacement products and finish saving selections before completing this stop.", "احفظ جميع المنتجات البديلة وانتظر انتهاء حفظ الخانات قبل إنهاء الموقع."));
-      return;
-    }
-    if(!finalReviewDecision || (finalReviewDecision.kind==="readback" && unsavedSelectionEdits)){
-      setError(tr("Review the final machine quantities and prices first.","راجع كميات وأسعار الماكينة النهائية أولاً."));
-      document.getElementById("final-machine-review")?.scrollIntoView({behavior:"smooth",block:"center"});
       return;
     }
     if(!selfReviewReady){
@@ -1707,7 +1696,7 @@ export default function MachineStopPage() {
       // Save exact final machine-lane stock in the secure async queue.
       // This is independent of bag-to-machine actual refill accounting and
       // NEVER waits for a remote XY write or readback.
-      // Direct machine readback is read-only. Never queue stale phone edits after verification.
+      // Only explicit phone edits are queued; never infer a lane update from the refill plan.
       const selectionCodes = new Set([...Object.keys(selectionFinalQtys), ...Object.keys(selectionPrices)]);
       const selections = Array.from(selectionCodes).map((slotCode) => ({
         slotCode,
@@ -1715,7 +1704,7 @@ export default function MachineStopPage() {
         ...(Object.hasOwn(selectionFinalQtys, slotCode) ? { finalQty: selectionFinalQtys[slotCode] } : {}),
         ...(Object.hasOwn(selectionPrices, slotCode) ? { priceLyd: selectionPrices[slotCode] } : {}),
       }));
-      if (selections.length && finalReviewDecision.kind==="exception") {
+      if (selections.length) {
         const saved = await fetchWithTimeout(`/api/operator/routes/${routeId}/stops/${stopId}/xy-final-quantities`, {
           method: "POST",
           cache: "no-store",
@@ -1751,16 +1740,14 @@ export default function MachineStopPage() {
         }
       }
 
-      { // Always bind a fresh final-machine decision to the refill being submitted.
-        const finalReviewPayload = finalReviewDecision.kind==="readback"
-          ? {mode:"machine_readback",reviewedSelections:finalReviewDecision.selections}
-          : {mode: "review_exception",offlineNote:finalReviewDecision.reason};
+      { // Bind the operator declaration to the exact actual refill accounting.
         const evidenceResponse = await fetchWithTimeout(`/api/operator/routes/${routeId}/stops/${stopId}/quantity-confirmation`, {
           method: "POST",
           cache: "no-store",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({
-            ...finalReviewPayload,
+            mode: "operator_declaration",
+            manualReview: selfReviewChecks,
             filledItems: actualFilledLines.map((item) => ({
               productId: item.productId,
               quantity: item.quantity,
@@ -1774,9 +1761,7 @@ export default function MachineStopPage() {
           route_stop_id: stopId,
         });
         if (!evidenceResponse.ok || savedEvidence.payload?.success !== true) {
-          setFinalMachineReview(null);
-          setFinalReviewRevision(revision=>revision+1);
-          document.getElementById("final-machine-review")?.scrollIntoView({behavior:"smooth",block:"center"});
+          document.getElementById("operator-self-review")?.scrollIntoView({behavior:"smooth",block:"center"});
           throw new Error(responseMessage(savedEvidence.payload) || tr(
             "Could not save actual machine quantities. Your draft is safe; retry Complete Stop.",
             "تعذر حفظ الكميات الفعلية. المسودة محفوظة، أعد الضغط على إنهاء الموقع.",
@@ -1957,9 +1942,7 @@ export default function MachineStopPage() {
     banknoteRequired: true,
     banknoteReady: Boolean(banknoteTopup) && !stopData.banknoteTopupUnavailable,
     operatorSelfReviewRequired: true,
-    operatorSelfReviewReady: selfReviewReady,
-    finalMachineReviewRequired: true,
-    finalMachineReviewReady: Boolean(finalReviewDecision && !Object.keys(selectionProductIds).length && !Object.values(selectionSaveStatuses).some(row => row.status === "saving") && (finalReviewDecision.kind==="exception" || !unsavedSelectionEdits)),
+    operatorSelfReviewReady: selfReviewReady && !selectionEditsPending,
   });
   const canSubmitStop = stopReadiness.canComplete && Boolean(banknoteTopup) && !stopData.banknoteTopupUnavailable;
 
@@ -3183,16 +3166,12 @@ export default function MachineStopPage() {
           )}
         </section>
 
-        <FinalMachineReview key={finalReviewKey} routeId={routeId} stopId={stopId} locale={locale === "ar" ? "ar" : "en"}
-
-          filledProducts={stopData.refillItems.map(item=>({productId:item.productId,productName:item.productName,quantity:filledQtys[item.productId]??0}))}
-          unsaved={unsavedSelectionEdits} disabled={submitting}
-          onDecision={decision=>{setSelfReview(null);setFinalMachineReview(decision?{key:finalReviewKey,decision}:null);}}/>
         <section id="operator-self-review" className="scroll-mt-24 space-y-3 rounded-2xl border-2 border-slate-300 bg-white p-4" dir={locale==="ar"?"rtl":"ltr"}>
-          <div><h2 className="text-lg font-bold">{tr("Review your work before submission (required)","راجع عملك قبل الإرسال (إلزامي)")}</h2><p className="mt-1 text-sm leading-6 text-slate-600">{tr("Inspect the actual machine yourself. Correct any mistakes before checking these items. Your confirmation is saved under your account. A technical XY exception does not waive this physical review.","افحص الماكينة بنفسك وصحّح أي خطأ قبل التأكيد. تُحفظ مراجعتك باسمك وتتحمل مسؤولية دقة عملك. الاستثناء التقني في XY لا يعفيك من المراجعة الفعلية.")}</p></div>
-          {(!finalReviewDecision||finalPhotoSaving||!persistedMachinePhotoReady&&!stopData.hasCompletionPhoto)?<p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{tr("Save the final photo and complete the machine review or document a technical exception first.","احفظ الصورة النهائية وأكمل مراجعة الماكينة أو سجّل استثناءً تقنياً أولاً.")}</p>:null}
+          <div><h2 className="text-lg font-bold">{tr("Review your work before submission (required)","راجع عملك قبل الإرسال (إلزامي)")}</h2><p className="mt-1 text-sm leading-6 text-slate-600">{tr("Inspect the actual machine yourself. Correct any mistakes before checking these items. Your confirmation is saved under your account. No separate XY read is required.","افحص الماكينة بنفسك وصحّح أي خطأ قبل التأكيد. تُحفظ مراجعتك باسمك وتتحمل مسؤولية دقة عملك. لا يلزم إجراء قراءة منفصلة من XY.")}</p></div>
+          {selectionEditsPending ? <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700">{tr("Save any replacement products before confirming your review.","احفظ المنتجات البديلة قبل تأكيد المراجعة.")}</p> : null}
+          {(finalPhotoSaving||!persistedMachinePhotoReady&&!stopData.hasCompletionPhoto)?<p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700">{tr("Save the final photo before confirming your review.","احفظ الصورة النهائية قبل تأكيد المراجعة.")}</p>:null}
           <details className="rounded-lg border border-slate-200 p-3 text-xs leading-5 text-slate-700"><summary className="cursor-pointer font-semibold">{tr("Accountability and deductions","المسؤولية والخصومات")}</summary><p className="mt-2">{tr("Incorrect products, flavours, quantities or prices after confirming the review constitute an operational violation when caused by negligence or failure to review, and may result in a financial deduction under the approved violations policy, following management review and approval. A technical XY error alone is not grounds for a deduction.","عدم مطابقة الأصناف أو النكهات أو الكميات أو الأسعار بعد تأكيد المراجعة يُعد مخالفة تشغيلية إذا كان ناتجاً عن الإهمال أو عدم المراجعة، ويترتب عليه خصم مالي وفق لائحة المخالفات المعتمدة بعد مراجعة الإدارة واعتمادها. الخطأ التقني في XY وحده لا يُعد سبباً للخصم.")}</p></details>
-          {OPERATOR_SELF_REVIEW_CHECKS.map(check=>{const labels:Record<OperatorSelfReviewCheck,string>={products:tr("I checked every physical selection: correct product and flavour, no mixed, expired or damaged items.","راجعت كل خانة فعلياً: الصنف والنكهة صحيحان ولا توجد منتجات مختلطة أو تالفة أو منتهية."),quantities:tr("I counted the actual refill and recorded the quantities and returns accurately in Snacky OS.","راجعت كميات التعبئة الفعلية والمرتجعات وسجلتها بدقة في سناكي."),machine_screen:tr("I checked product assignments, quantities and selling prices on the machine screen wherever available, corrected errors and documented any technical problem.","راجعت الأصناف والكميات والأسعار على شاشة الماكينة متى كانت متاحة وصححت الأخطاء ووثقت أي مشكلة تقنية."),proof_photo:tr("I reviewed the final photo; it clearly shows the actual machine after refill and cleaning.","راجعت الصورة النهائية وهي تُظهر حالة الماكينة الفعلية بعد التعبئة والتنظيف."),accountability:tr("I acknowledge that I have reviewed my work in full and accept responsibility for mistakes caused by negligence or failure to review, including deductions approved by management under the violations policy.","أقرّ بأنني راجعت عملي بالكامل، وأتحمل مسؤولية الأخطاء الناتجة عن الإهمال أو عدم المراجعة، وما يترتب عليها من خصومات تعتمدها الإدارة وفق لائحة المخالفات.")};return <label key={check} className="flex min-h-14 items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-medium"><input type="checkbox" className="mt-1 size-5 shrink-0" disabled={submitting||finalPhotoSaving||!finalReviewDecision||(!persistedMachinePhotoReady&&!stopData.hasCompletionPhoto)} checked={selfReviewChecks.includes(check)} onChange={event=>setSelfReview({key:selfReviewKey,checks:event.target.checked?[...selfReviewChecks.filter(value=>value!==check),check]:selfReviewChecks.filter(value=>value!==check)})}/><span>{labels[check]}</span></label>;})}
+          {OPERATOR_SELF_REVIEW_CHECKS.map(check=>{const labels:Record<OperatorSelfReviewCheck,string>={products:tr("I checked every physical selection: correct product and flavour, no mixed, expired or damaged items.","راجعت كل خانة فعلياً: الصنف والنكهة صحيحان ولا توجد منتجات مختلطة أو تالفة أو منتهية."),quantities:tr("I counted the actual refill and recorded the quantities and returns accurately in Snacky OS.","راجعت كميات التعبئة الفعلية والمرتجعات وسجلتها بدقة في سناكي."),machine_screen:tr("I checked product assignments, quantities and selling prices on the machine screen wherever available, corrected errors and documented any technical problem.","راجعت الأصناف والكميات والأسعار على شاشة الماكينة متى كانت متاحة وصححت الأخطاء ووثقت أي مشكلة تقنية."),proof_photo:tr("I reviewed the final photo; it clearly shows the actual machine after refill and cleaning.","راجعت الصورة النهائية وهي تُظهر حالة الماكينة الفعلية بعد التعبئة والتنظيف."),accountability:tr("I acknowledge that I have reviewed my work in full and accept responsibility for mistakes caused by negligence or failure to review, including deductions approved by management under the violations policy.","أقرّ بأنني راجعت عملي بالكامل، وأتحمل مسؤولية الأخطاء الناتجة عن الإهمال أو عدم المراجعة، وما يترتب عليها من خصومات تعتمدها الإدارة وفق لائحة المخالفات.")};return <label key={check} className="flex min-h-14 items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-medium"><input type="checkbox" className="mt-1 size-5 shrink-0" disabled={submitting||finalPhotoSaving||selectionEditsPending||(!persistedMachinePhotoReady&&!stopData.hasCompletionPhoto)} checked={selfReviewChecks.includes(check)} onChange={event=>setSelfReview({key:selfReviewKey,checks:event.target.checked?[...selfReviewChecks.filter(value=>value!==check),check]:selfReviewChecks.filter(value=>value!==check)})}/><span>{labels[check]}</span></label>;})}
           <p role="status" className={selfReviewReady?"text-sm font-semibold text-emerald-700":"text-sm font-semibold text-amber-800"}>{selfReviewReady?tr("Personal review confirmed. You are responsible for the accuracy of the submitted work.","تم تأكيد المراجعة الشخصية. أنت مسؤول عن دقة العمل المرسل."):tr(`${selfReviewChecks.length}/${OPERATOR_SELF_REVIEW_CHECKS.length} checks confirmed`,`تم تأكيد ${selfReviewChecks.length}/${OPERATOR_SELF_REVIEW_CHECKS.length} من البنود`)}</p>
         </section>
         <div className="sticky bottom-0 z-20 -mx-3 flex flex-col gap-1.5 border-t border-slate-200 bg-white px-3 py-2 shadow-lg sm:mx-0 sm:rounded-xl sm:border sm:px-4">

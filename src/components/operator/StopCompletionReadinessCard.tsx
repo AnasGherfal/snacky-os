@@ -85,8 +85,8 @@ export function StopCompletionReadinessCard({
       </div>
       <p className="border-t border-slate-100 px-4 py-3 text-xs leading-5 text-slate-600 sm:px-5">
         {tr(
-          "Actual refill quantities are saved automatically when you tap Complete Stop. XY screenshots are optional; the server will verify inventory and evidence before committing.",
-          "تُحفظ كميات التعبئة الفعلية تلقائياً عند الضغط على إنهاء الموقع. صور XY اختيارية، ويتحقق النظام من المخزون والإثبات قبل الاعتماد.",
+          "Actual refill quantities are saved on Complete Stop. Personally review the machine; no separate XY check is required. The server still checks inventory accounting.",
+          "تُحفظ كميات التعبئة الفعلية عند إنهاء الموقع. راجع الماكينة بنفسك؛ لا يلزم فحص XY منفصل. يتحقق النظام من حسابات المخزون.",
         )}
       </p></details>
     </section>

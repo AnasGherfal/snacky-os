@@ -18,6 +18,7 @@ import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-
 import { readXyMachineLayout } from "@/lib/xy-vms-control";
 import { compareFinalXyReadback,prepareFinalXyReadback,findFilledProductShortfalls,observedFinalStockPeaks,type FinalXySelection } from "@/lib/operator-xy-final-review";
 import { strictSameOrigin } from "@/lib/request-origin";
+import { operatorSelfReviewComplete } from "@/lib/operator-stop-readiness";
 import { verifyMachineQuantityRowsAgainstXy } from "@/lib/xy-quantity-verification";
 
 function clean(value: unknown) {
@@ -248,11 +249,14 @@ export async function POST(
     }
 
     if (["completed","reviewed","skipped","cancelled","canceled"].includes(clean(context.stop.status))) return NextResponse.json({success:false,error:"This stop is already closed."},{status:409});
-    if (!["xy_api","machine_readback","xy_screenshot","machine_offline","sync_pending","review_exception"].includes(mode)) {
+    if (!["xy_api","machine_readback","xy_screenshot","machine_offline","sync_pending","review_exception","operator_declaration"].includes(mode)) {
       return NextResponse.json({ success: false, code: "INVALID_MODE", error: "Choose direct XY verification, XY screenshots, or machine power off." }, { status: 400 });
     }
-    // Photo AI is no longer a completion gate. Required personal review is
-    // validated and recorded by the actual stop-completion action.
+    // The normal operator declaration requires every personal check; the stop
+    // completion action independently validates and records the same declaration.
+    if (mode === "operator_declaration" && !operatorSelfReviewComplete(payload.manualReview)) {
+      return NextResponse.json({ success: false, code: "OPERATOR_SELF_REVIEW_REQUIRED", error: "Personally confirm every final work check before completing the visit." }, { status: 400 });
+    }
     const filledItemsError = validateFilledItems(payload.filledItems);
     if (filledItemsError) return NextResponse.json({ success: false, code: "INVALID_FILLED_ITEMS", error: filledItemsError }, { status: 400 });
 
@@ -262,7 +266,10 @@ export async function POST(
     }
     const offlineNote = clean(payload.offlineNote).slice(0, 500);
     if(mode==="review_exception"&&offlineNote.length<10)return NextResponse.json({success:false,code:"XY_EXCEPTION_REASON_REQUIRED",error:"Explain why final XY verification cannot be completed (at least 10 characters)."},{status:400});
-    const offlineReason = mode === "review_exception"
+    // Reuse unverified evidence status without claiming an outage or an XY match.
+    const offlineReason = mode === "operator_declaration"
+      ? "Operator declaration — physical review confirmed; independent XY verification not performed."
+      : mode === "review_exception"
       ? offlineNote
       : mode === "machine_offline"
       ? offlineNote || "Machine has no electricity."
@@ -427,7 +434,7 @@ export async function POST(
       confirmation_key: confirmationKey,
       verification_status: (mode === "xy_api" || mode === "machine_readback") ? "xy_api_verified" : mode === "xy_screenshot" ? "xy_screenshot_saved" : "offline_pending",
       evidence_files: evidenceFiles,
-      ...(mode==="review_exception"?{auto_sync_eligible:false}:{}),
+      ...((mode==="review_exception" || mode==="operator_declaration")?{auto_sync_eligible:false}:{}),
       offline_reason: offlineReason,
       submitted_at: now,
       confirmed_at: now,
