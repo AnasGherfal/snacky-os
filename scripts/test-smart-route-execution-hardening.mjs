@@ -244,13 +244,11 @@ test("offline XY changes are durable, gated by physical safety, and retried by s
 
 test("quantity custody is recorded at Complete Stop, never when just opening a stop", () => {
   assert.match(operatorStop, /const actualFilledLines = stopData\.refillItems\.map/);
-  assert.match(operatorStop, /mode: "review_exception"/);
+  assert.match(operatorStop, /mode: "operator_declaration",\s*manualReview: selfReviewChecks/);
   assert.match(operatorStop, /filledItems: actualFilledLines/);
-  assert.match(operatorStop, /finalReviewDecision.kind==="readback"/);
-  assert.match(operatorStop, /offlineNote:finalReviewDecision.reason/);
-  assert.match(operatorStop, /finalMachineReviewRequired: true/);
-  assert.match(operatorStop, /if\s*\(\s*!finalReviewDecision/);
-  assert.match(operatorStop, /if \(selections.length && finalReviewDecision.kind==="exception"\)/);
+  assert.doesNotMatch(operatorStop, /finalMachineReviewRequired:\s*true|finalReviewDecision/);
+  assert.match(operatorStop, /if\s*\(\s*!selfReviewReady/);
+  assert.match(operatorStop, /if \(selections.length\)/);
   const completion = operatorStop.slice(operatorStop.indexOf("const handleCompleteStop = async"), operatorStop.indexOf("const payloadText = JSON.stringify(payload)"));
   assert.match(completion, /save_actual_machine_quantities/);
   assert.match(completion, /if\s*\(\s*!evidenceResponse\.ok\s*\|\|\s*savedEvidence\.payload\?\.success\s*!==\s*true\)/);

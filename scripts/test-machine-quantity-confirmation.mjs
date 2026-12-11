@@ -130,7 +130,11 @@ test("operator checkpoint saves XY screenshots and never blocks a power-off mach
   assert.doesNotMatch(card, /quantityChoices|tap the same number/);
   assert.match(page, /save_actual_machine_quantities/);
   assert.doesNotMatch(page, /quantityReadyForSubmit/);
-  assert.match(page, /mode: "review_exception"/);
+  assert.match(page, /mode: "operator_declaration"/);
+  assert.match(api, /operatorSelfReviewComplete\(payload.manualReview\)/);
+  assert.match(api, /OPERATOR_DECLARATION_REASON/);
+  assert.match(ownerQueue, /isOperatorDeclaredQuantity/);
+  assert.match(dashboard, /\.neq\("offline_reason", OPERATOR_DECLARATION_REASON\)/);
   assert.match(page, /filledItems: actualFilledLines/);
   assert.match(api, /buildOperatorRouteAccessContext/);
   assert.match(api, /xy_screenshot/);
@@ -152,4 +156,12 @@ test("operator checkpoint saves XY screenshots and never blocks a power-off mach
   assert.match(dashboard, /pendingMachineQuantityUpdateCount/);
   assert.doesNotMatch(migration, /delete\s+from|truncate\s+table|drop\s+table/i);
   assert.doesNotMatch(evidenceMigration, /delete\s+from|truncate\s+table|drop\s+table/i);
+});
+
+
+test("operator declarations are not XY verification or unresolved technical exceptions", async () => {
+ const {isOperatorDeclaredQuantity,OPERATOR_DECLARATION_REASON}=await import("../src/lib/machine-quantity-confirmation.ts");
+ assert.equal(isOperatorDeclaredQuantity("offline_pending",OPERATOR_DECLARATION_REASON),true);
+ assert.equal(isOperatorDeclaredQuantity("offline_pending","Machine has no electricity."),false);
+ assert.equal(isOperatorDeclaredQuantity("xy_api_verified",OPERATOR_DECLARATION_REASON),false);
 });

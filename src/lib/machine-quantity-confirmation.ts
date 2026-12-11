@@ -57,6 +57,14 @@ export type MachineQuantityFilledItem = {
   slotQuantities?: MachineQuantitySlotFill[] | null;
 };
 
+// Existing database status is retained for compatibility; this reserved reason
+// distinguishes a normal, unverified operator declaration from an actual exception.
+export const OPERATOR_DECLARATION_REASON = "Operator declaration — physical review confirmed; independent XY verification not performed.";
+
+export function isOperatorDeclaredQuantity(status: unknown, reason: unknown) {
+  return status === "offline_pending" && reason === OPERATOR_DECLARATION_REASON;
+}
+
 export const MACHINE_QUANTITY_READY_STATUSES = [
   "xy_api_verified",
   "xy_screenshot_saved",

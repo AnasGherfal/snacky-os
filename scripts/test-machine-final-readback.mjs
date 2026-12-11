@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import {compareFinalXyReadback,normalizeFinalXySelections,prepareFinalXyReadback,findFilledProductShortfalls,observedFinalStockPeaks} from "../src/lib/operator-xy-final-review.ts";
 import {classifyXyLane,normalizeXyLiveSelection} from "../src/lib/xy-vms-data.ts";
-import {getStopCompletionReadiness} from "../src/lib/operator-stop-readiness.ts";
+import {getStopCompletionReadiness,operatorSelfReviewComplete,OPERATOR_SELF_REVIEW_CHECKS} from "../src/lib/operator-stop-readiness.ts";
 const lane=(slotCode, vmsProductId, currentQty, priceLyd=3, capacity=20)=>({slotCode,vmsProductId,currentQty,priceLyd,capacity});
 test("machine-edited final 16 is not treated as adding 16 or writing old plan",()=>{
  const readback=[lane("021","water",16)];
@@ -25,7 +25,7 @@ test("a sale after review, omitted lane, duplicate, stale invalid or overflow st
  assert.equal(normalizeFinalXySelections([final[0],lane("21","water",16)]).problems.length,1);
  for(const invalid of [lane("021","water",null),lane("021","water",21),lane("021",null,1),lane("021","water",3,0)])assert.ok(normalizeFinalXySelections([invalid]).problems.length);
 });
-test("final machine review required for the new stop flow but existing callers remain compatible",()=>{
+test("optional legacy final machine review remains compatible with personal-only stop flow",()=>{
  const base={cleaningDone:true,savedPhoto:true,selectedPhoto:false,photoSaving:false,smartReturnRequired:0,smartReturnOutstanding:0,smartXyRequired:0,smartXyOutstanding:0,compressorInstalled:false,compressorProofReady:false,submitting:false};
  assert.equal(getStopCompletionReadiness(base).canComplete,true);
  assert.equal(getStopCompletionReadiness({...base,finalMachineReviewRequired:true}).canComplete,false);
@@ -37,9 +37,10 @@ test("readback endpoint is read-only toward XY, keeps refill accounting intact a
  assert.match(api,/strictSameOrigin\(request\)/);assert.match(api,/canAccessOperatorRoute/);
  assert.match(api,/compareFinalXyReadback/);assert.doesNotMatch(api,/setXySlotProduct\(/);
  assert.match(api,/finalMachineReadback/);assert.match(api,/confirmation_key: confirmationKey/);
- assert.match(page,/finalReviewDecision.kind==="readback"/);assert.match(page,/finalMachineReviewRequired: true/);
- assert.match(page,/if \(selections.length && finalReviewDecision.kind==="exception"\)/);
- assert.match(page,/offlineNote:finalReviewDecision.reason/);
+ assert.match(page,/mode: "operator_declaration",\s*manualReview: selfReviewChecks/);
+ assert.doesNotMatch(page,/<FinalMachineReview\b|finalMachineReviewRequired:\s*true|finalReviewDecision/);
+ assert.match(page,/if \(selections.length\)/);
+ assert.match(api,/if\(mode==="machine_readback"\)/);
 });
 
 test("a forgotten 3-to-16 update is flagged without guessing the sales history or placement",()=>{
@@ -80,7 +81,7 @@ function harness({live=current,assigned=true,stopStatus="in_progress",mismatch=f
   const q={select(){return q},eq(){return q},limit(){return q},in(){return q},gte(){return q},lte(){return q},order(){return q},maybeSingle:async()=>({data:data[table]??null,error:null}),then(resolve){return Promise.resolve({data:data[table]??[],error:null}).then(resolve)},upsert(value){assert.equal(table,"route_stop_quantity_confirmations");saved.push(value);record=value;return q},single:async()=>({data:record,error:null})};return q;
  }
  const client={from,async rpc(name,args){assert.equal(name,"snacky_xy_zero_fill_conflicts_v1");assert.equal(args.p_stop_id,stopId);rpcCalls.push(args);return {data:zeroFillConflicts,error:zeroFillError};}};
- const imports={isRouteScopeId,NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},revalidatePath:()=>{},getAuthAccessToken:async()=>"local",getCurrentProfile:async()=>({id:"operator",team_member_id:"operator"}),canAccessOperatorRoute:()=>assigned,isOwnerAdminRole:()=>false,buildOperatorRouteAccessContext:async()=>({}),getSupabaseAdminClient:()=>client,getSupabaseServerClient:()=>client,readXyMachineLayout:async id=>{calls.push(id);if(xyFails)throw Error("offline");return live;},strictSameOrigin,currentCompletionPhoto:async()=>photoState?"current-proof":null,photoAuditState:async()=>photoState,...quantity,...review,...verification};
+ const imports={isRouteScopeId,NextResponse:{json:(payload,init)=>new Response(JSON.stringify(payload),init)},revalidatePath:()=>{},getAuthAccessToken:async()=>"local",getCurrentProfile:async()=>({id:"operator",team_member_id:"operator"}),canAccessOperatorRoute:()=>assigned,isOwnerAdminRole:()=>false,buildOperatorRouteAccessContext:async()=>({}),getSupabaseAdminClient:()=>client,getSupabaseServerClient:()=>client,readXyMachineLayout:async id=>{calls.push(id);if(xyFails)throw Error("offline");return live;},strictSameOrigin,currentCompletionPhoto:async()=>photoState?"current-proof":null,photoAuditState:async()=>photoState,...quantity,...review,...verification,operatorSelfReviewComplete};
  const code=stripTypeScriptTypes(source).replace(/^import[\s\S]*?;\s*$/gm,"").replace(/\bexport /g,"");
  return {...new Function(...Object.keys(imports),code+"\nreturn {GET,POST};")(...Object.values(imports)),saved,reads,calls,rpcCalls};
 }
@@ -296,10 +297,34 @@ test("explicit exception requires explanation and preserves independent accounti
   assert.ok(response.status>=400);assert.equal(h.saved.length,0);
  }
 });
-test("the exception remains accessible even with positive shortfalls and is explicitly submitted as pending",()=>{
+test("legacy exception UI remains compatible; normal operator completion does not require it",()=>{
  const ui=fs.readFileSync("src/components/operator/FinalMachineReview.tsx","utf8");
  const page=fs.readFileSync("src/app/operator/routes/[id]/stops/[stopId]/page.tsx","utf8");
  assert.match(ui,/!busy&&!repairing\?<details/);
  assert.doesNotMatch(ui,/shortfalls\.length===0&&error\?<details/);
- assert.match(page,/mode: "review_exception",offlineNote:finalReviewDecision.reason/);
+ assert.match(ui,/onDecision\(\{kind:"exception",reason:exception.trim\(\)\}\)/);
+ assert.doesNotMatch(page,/<FinalMachineReview\b|mode: "review_exception"/);
+ assert.match(page,/mode: "operator_declaration"/);
+});
+
+
+test("operator declaration saves actual refill accounting without reading XY or claiming verification",async()=>{
+ for(const options of [{xyFails:true},{pending:true},{live:[lane("021","water",3)]},{}]){
+  const h=harness(options);
+  const r=await h.POST(request({mode:"operator_declaration",manualReview:[...OPERATOR_SELF_REVIEW_CHECKS],filledItems}),scope);
+  assert.equal(r.status,200,JSON.stringify(await r.json()));
+  assert.equal(h.calls.length,0);assert.equal(h.saved.length,1);
+  const record=h.saved[0];assert.equal(record.verification_status,"offline_pending");assert.equal(record.auto_sync_eligible,false);
+  assert.equal(record.offline_reason,quantity.OPERATOR_DECLARATION_REASON);
+  assert.equal(record.quantity_rows[0].addedQty,13);assert.equal(record.quantity_rows[0].finalMachineReadback,undefined);
+  assert.equal(h.rpcCalls.length,1);assert.equal(h.rpcCalls[0].p_live_readback,null);
+ }
+});
+test("operator declaration rejects missing checks, incorrect custody, closed routes and zero-fill conflicts",async()=>{
+ for(const [options,manualReview,items] of [[{},[],filledItems],[{},OPERATOR_SELF_REVIEW_CHECKS.slice(0,-1),filledItems],[{assigned:false},OPERATOR_SELF_REVIEW_CHECKS,filledItems],[{stopStatus:"completed"},OPERATOR_SELF_REVIEW_CHECKS,filledItems],[{zeroFillConflicts:[{product_name:"Water"}]},OPERATOR_SELF_REVIEW_CHECKS,filledItems],[{zeroFillError:{message:"unavailable"}},OPERATOR_SELF_REVIEW_CHECKS,filledItems],[{},OPERATOR_SELF_REVIEW_CHECKS,[{productId,quantity:-1}]]]){
+  const h=harness(options);const r=await h.POST(request({mode:"operator_declaration",manualReview,filledItems:items}),scope);
+  assert.ok(r.status>=400);assert.equal(h.saved.length,0);assert.equal(h.calls.length,0);
+ }
+ const h=harness();const r=await h.POST(request({mode:"review_exception",offlineNote:quantity.OPERATOR_DECLARATION_REASON,filledItems}),scope);
+ assert.ok(r.status>=400);assert.equal(h.saved.length,0);
 });

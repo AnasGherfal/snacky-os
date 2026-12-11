@@ -37,7 +37,7 @@ export function StopCompletionReadinessCard({
   return (
     <section id="stop-ready-checks" aria-labelledby="stop-ready-title"
       className="scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-emerald-950 px-4 py-4 text-white sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-emerald-950 px-4 py-2 text-white sm:px-5">
         <div>
           <h2 id="stop-ready-title" className="text-lg font-bold">
             {tr("Before completing this stop", "قبل إنهاء الموقع")}
@@ -52,7 +52,7 @@ export function StopCompletionReadinessCard({
             : tr(`${remainingCount} remaining`, `المتبقي ${remainingCount}`)}
         </span>
       </div>
-      <div className="grid gap-2 p-3 sm:grid-cols-2 sm:p-4">
+      <details className="p-3"><summary className="cursor-pointer text-sm font-semibold text-slate-700">{tr("View checklist","عرض قائمة الفحوصات")}</summary><div className="mt-2 grid gap-2 sm:grid-cols-2">
         {steps.map(step => {
           const photoSelectedButNotSaved = step.kind === "photo" && selectedPhoto && !savedPhoto;
           return <a key={step.kind} href={`#${step.anchor}`}
@@ -61,8 +61,8 @@ export function StopCompletionReadinessCard({
             <span aria-hidden="true"
               className={step.done
                 ? "flex size-7 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-sm font-bold text-emerald-800"
-                : "flex size-7 shrink-0 items-center justify-center rounded-full bg-amber-100 text-sm font-bold text-amber-900"}>
-              {step.done ? "✓" : "!"}
+                : "flex size-7 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-bold text-slate-700"}>
+              {step.done ? "✓" : "○"}
             </span>
             <span className="min-w-0">
               <span className="block text-sm font-semibold text-slate-900">{ar ? titles[step.kind].ar : titles[step.kind].en}</span>
@@ -85,10 +85,10 @@ export function StopCompletionReadinessCard({
       </div>
       <p className="border-t border-slate-100 px-4 py-3 text-xs leading-5 text-slate-600 sm:px-5">
         {tr(
-          "Actual refill quantities are saved automatically when you tap Complete Stop. XY screenshots are optional; the server will verify inventory and evidence before committing.",
-          "تُحفظ كميات التعبئة الفعلية تلقائياً عند الضغط على إنهاء الموقع. صور XY اختيارية، ويتحقق النظام من المخزون والإثبات قبل الاعتماد.",
+          "Actual refill quantities are saved on Complete Stop. Personally review the machine; no separate XY check is required. The server still checks inventory accounting.",
+          "تُحفظ كميات التعبئة الفعلية عند إنهاء الموقع. راجع الماكينة بنفسك؛ لا يلزم فحص XY منفصل. يتحقق النظام من حسابات المخزون.",
         )}
-      </p>
+      </p></details>
     </section>
   );
 }

@@ -367,7 +367,8 @@ test("unverified product stock is never displayed as an imported zero",async()=>
 test("operator cannot complete a stop with an unsaved product replacement",()=>{
  const page=read("src/app/operator/routes/[id]/stops/[stopId]/page.tsx");
  assert.match(page,/if \(Object.keys\(selectionProductIds\).length > 0 \|\| Object.values\(selectionSaveStatuses\).some/);
- assert.match(page,/finalMachineReviewReady: Boolean\(finalReviewDecision && !Object.keys\(selectionProductIds\).length/);
+ assert.match(page,/operatorSelfReviewReady: selfReviewReady && !selectionEditsPending/);
+ assert.match(page,/const selectionEditsPending = Object.keys\(selectionProductIds\).length > 0/);
  const live=read("src/app/api/operator/routes/[id]/stops/[stopId]/xy-live-layout/route.ts");
  assert.match(live,/eq\("match_status", "confirmed"\)/);
 });

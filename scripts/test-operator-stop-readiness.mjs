@@ -99,13 +99,13 @@ test("operator UI offers action links, accessible progress, and keeps quantity a
   assert.ok(stop.includes('id="cleaning-checklist"'));
   assert.ok(stop.includes('stopReadiness.next.kind === "cleaning"'));
   assert.ok(stop.includes("onClick={handleCompleteStop}"));
-  assert.ok(stop.includes('mode: "review_exception"'));
+  assert.ok(stop.includes('mode: "operator_declaration"'));
   assert.ok(stop.includes("const actualFilledLines = stopData.refillItems.map"));
   assert.ok(card.includes('aria-labelledby="stop-ready-title"'));
   assert.ok(card.includes('aria-live="polite"'));
   assert.ok(card.includes('href={`#${step.anchor}`}'));
   assert.ok(card.includes("selectedPhoto && !savedPhoto"));
-  assert.ok(card.includes("صور XY اختيارية"));
+  assert.ok(card.includes("لا يلزم فحص XY منفصل"));
   assert.ok(card.includes("onOpenCleaning"));
 });
 
@@ -141,7 +141,9 @@ test("every personal check is required; no automatic AI result or technical exce
  assert.match(page,/selfReview\?\.key===selfReviewKey/);
  assert.match(page,/manualReview: selfReviewChecks/);
  assert.match(page,/accountability:tr\(/);
- assert.match(page,/تنبيه بشأن المسؤولية والخصومات/);
+ assert.match(page, /<summary\b[^>]*>\{tr\("Accountability and deductions","المسؤولية والخصومات"\)\}<\/summary>/);
+ assert.match(page,/عدم مطابقة الأصناف أو النكهات أو الكميات أو الأسعار بعد تأكيد المراجعة/);
+ assert.match(page,/بعد مراجعة الإدارة واعتمادها/);
  assert.match(page,/الخطأ التقني في XY وحده لا يُعد سبباً للخصم/);
  assert.ok(OPERATOR_SELF_REVIEW_CHECKS.includes("accountability"));
  assert.match(api,/manualReview: payload.manualReview/);
@@ -150,4 +152,22 @@ test("every personal check is required; no automatic AI result or technical exce
 
  assert.match(actions,/operator_self_review:/);
  assert.match(actions,/source: "operator_declaration", automatic_inspection: false/);
+});
+
+
+test("normal operator completion requires personal review, not mandatory XY readback",()=>{
+ const personal={...base,cleaningDone:true,savedPhoto:true,operatorSelfReviewRequired:true,operatorSelfReviewReady:true};
+ const ready=getStopCompletionReadiness(personal);
+ assert.equal(ready.canComplete,true);
+ assert.ok(!ready.steps.some(step=>step.kind==="final-machine-review"));
+ assert.equal(getStopCompletionReadiness({...personal,operatorSelfReviewReady:false}).canComplete,false);
+ const page=readFileSync("src/app/operator/routes/[id]/stops/[stopId]/page.tsx","utf8");
+ assert.doesNotMatch(page,/<FinalMachineReview\b|finalMachineReviewRequired:\s*true|finalReviewDecision/);
+ assert.match(page,/mode: "operator_declaration",\s*manualReview: selfReviewChecks/);
+ assert.match(page,/operatorSelfReviewReady: selfReviewReady && !selectionEditsPending/);
+ assert.match(page,/if \(selections.length\)/);
+ const api=readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/quantity-confirmation/route.ts","utf8");
+ assert.match(api,/mode === "operator_declaration" && !operatorSelfReviewComplete\(payload.manualReview\)/);
+ assert.match(api,/mode==="review_exception" \|\| mode==="operator_declaration"\)\?\{auto_sync_eligible:false\}/);
+ assert.match(api,/snacky_xy_zero_fill_conflicts_v1/);
 });
