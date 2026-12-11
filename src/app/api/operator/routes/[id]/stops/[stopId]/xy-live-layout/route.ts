@@ -35,12 +35,13 @@ export async function GET(
 
   const admin = getSupabaseAdminClient();
   if (!admin) return NextResponse.json({ error: "Machine live-read service is unavailable." }, { status: 500 });
-  const [{ data: machine, error: machineError }, { data: hidden, error: hiddenError }, { data: expected, error: expectedError }] = await Promise.all([
+  const [{ data: machine, error: machineError }, { data: hidden, error: hiddenError }, { data: expected, error: expectedError }, { data: configured, error: configuredError }] = await Promise.all([
     admin.from("machines").select("id,vms_machine_id").eq("id", stop.machine_id).maybeSingle(),
     admin.from("xy_hidden_machine_selections").select("slot_code").eq("machine_id", stop.machine_id),
     admin.from("latest_vms_stock_by_slot").select("slot_code").eq("machine_id", stop.machine_id),
+    admin.from("machine_slots").select("slot_code").eq("machine_id", stop.machine_id).eq("active", true),
   ]);
-  if (machineError || hiddenError || expectedError || !machine?.vms_machine_id) {
+  if (machineError || hiddenError || expectedError || configuredError || !machine?.vms_machine_id) {
     return NextResponse.json({ error: "XY machine mapping unavailable." }, { status: 503 });
   }
 
@@ -49,7 +50,7 @@ export async function GET(
     const readAt = new Date().toISOString();
     if (!slots.length) throw new Error("XY returned no selections.");
     const hiddenCodes = new Set((hidden ?? []).map((row: any) => xyEvidenceCode(row.slot_code)).filter(Boolean));
-    const expectedCodes = (expected ?? []).map((row: any) => xyEvidenceCode(row.slot_code)).filter((code):code is string => code!==null&&!hiddenCodes.has(code));
+    const expectedCodes = [...new Set([...(expected ?? []), ...(configured ?? [])].map((row) => xyEvidenceCode(row.slot_code)).filter((code):code is string => code!==null&&!hiddenCodes.has(code)))];
     // Look up actual successful shipments, including lanes not returned by XY at all.
     // Exclude only codes positively assigned now or explicitly recorded absent.
     // Return only lane and date, never transaction or customer details.
@@ -67,7 +68,7 @@ export async function GET(
       shipmentLookup=history.error?"unavailable":(history.data?.length??0)>=1000?"limited":"complete";
       if(!history.error)shipments=(history.data??[]).map((row:any)=>({slotCode:row.lane,date:row.business_date}));
     }catch{shipmentLookup="unavailable";}
-    const finalReview = prepareFinalXyReadback(slots, (expected ?? []).map(row=>clean(row.slot_code)), (hidden ?? []).map(row=>clean(row.slot_code)), stop.machine_id);
+    const finalReview = prepareFinalXyReadback(slots, expectedCodes, (hidden ?? []).map(row=>clean(row.slot_code)), stop.machine_id);
     const ignoredFinalCodes = new Set(finalReview.ignoredCodes);
     const layoutEvidence = buildXyLayoutEvidence(slots, expectedCodes, [...hiddenCodes].filter((code): code is string => code !== null), shipments, shipmentLookup);
     const productIds = Array.from(new Set(slots.map((slot) => clean(slot.vmsProductId)).filter(Boolean)));
