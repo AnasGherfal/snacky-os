@@ -12,6 +12,7 @@ import { EmptyState, PageHeader, PrimaryButton, SecondaryButton, StatusBadge } f
 import { getAuthenticatedSupabaseServerClient, requireCurrentProfileForPath } from "@/lib/auth";
 import { isAdminRole, isOwnerAdminRole } from "@/lib/authz";
 import { isMissingRouteInventoryReviewSchema } from "@/lib/route-inventory-discrepancies";
+import { OPERATOR_DECLARATION_REASON } from "@/lib/machine-quantity-confirmation";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { lyd } from "@/lib/format";
 import {
@@ -774,7 +775,8 @@ async function getDashboardData() {
           promise: supabase
             .from("route_stop_quantity_confirmations")
             .select("id", { count: "exact", head: true })
-            .eq("verification_status", "offline_pending"),
+            .eq("verification_status", "offline_pending")
+            .neq("offline_reason", OPERATOR_DECLARATION_REASON),
           errors,
         })
       : Promise.resolve(0),
@@ -910,7 +912,7 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
   if (data.canManageMachineQuantityUpdates && data.pendingMachineQuantityUpdateCount > 0) {
     actionItems.push({
       key: "machine-quantity-updates",
-      title: localize("Update machines that had no electricity", "تحديث الأجهزة التي كانت بدون كهرباء"),
+      title: localize("Review unresolved machine quantity exceptions", "مراجعة استثناءات كميات الماكينات"),
       detail: localize(
         `${data.pendingMachineQuantityUpdateCount} machine quantity update${data.pendingMachineQuantityUpdateCount === 1 ? "" : "s"} are waiting for you.`,
         `${data.pendingMachineQuantityUpdateCount} من تحديثات كميات الأجهزة بانتظارك.`,

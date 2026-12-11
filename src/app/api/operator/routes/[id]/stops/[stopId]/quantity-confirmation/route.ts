@@ -9,6 +9,7 @@ import {
   enrichMachineQuantityPlanRows,
   machineQuantityEvidenceReady,
   machineQuantityConfirmationKey,
+  OPERATOR_DECLARATION_REASON,
   type MachineQuantityEvidenceFile,
   type MachineQuantityFilledItem,
   type MachineQuantityPlanRow,
@@ -265,10 +266,11 @@ export async function POST(
       return NextResponse.json({ success: false, code: "XY_SCREENSHOT_REQUIRED", error: "Upload one to four current XY inventory screenshots." }, { status: 400 });
     }
     const offlineNote = clean(payload.offlineNote).slice(0, 500);
+    if (mode !== "operator_declaration" && offlineNote === OPERATOR_DECLARATION_REASON) return NextResponse.json({success:false,error:"Reserved operator declaration reason."},{status:400});
     if(mode==="review_exception"&&offlineNote.length<10)return NextResponse.json({success:false,code:"XY_EXCEPTION_REASON_REQUIRED",error:"Explain why final XY verification cannot be completed (at least 10 characters)."},{status:400});
     // Reuse unverified evidence status without claiming an outage or an XY match.
     const offlineReason = mode === "operator_declaration"
-      ? "Operator declaration — physical review confirmed; independent XY verification not performed."
+      ? OPERATOR_DECLARATION_REASON
       : mode === "review_exception"
       ? offlineNote
       : mode === "machine_offline"
