@@ -141,7 +141,9 @@ test("every personal check is required; no automatic AI result or technical exce
  assert.match(page,/selfReview\?\.key===selfReviewKey/);
  assert.match(page,/manualReview: selfReviewChecks/);
  assert.match(page,/accountability:tr\(/);
- assert.match(page,/تنبيه بشأن المسؤولية والخصومات/);
+ assert.match(page, /<summary\b[^>]*>\{tr\("Accountability and deductions","المسؤولية والخصومات"\)\}<\/summary>/);
+ assert.match(page,/عدم مطابقة الأصناف أو النكهات أو الكميات أو الأسعار بعد تأكيد المراجعة/);
+ assert.match(page,/بعد مراجعة الإدارة واعتمادها/);
  assert.match(page,/الخطأ التقني في XY وحده لا يُعد سبباً للخصم/);
  assert.ok(OPERATOR_SELF_REVIEW_CHECKS.includes("accountability"));
  assert.match(api,/manualReview: payload.manualReview/);
