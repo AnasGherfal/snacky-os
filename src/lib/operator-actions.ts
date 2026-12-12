@@ -1,5 +1,5 @@
 "use server";
-import { OPERATOR_SELF_REVIEW_CHECKS, operatorSelfReviewComplete } from "@/lib/operator-stop-readiness";
+import { OPERATOR_SELF_REVIEW_CHECKS, operatorSelfReviewComplete, physicalRefillConfirmationComplete } from "@/lib/operator-stop-readiness";
 
 import { createHash } from "node:crypto";
 import { parseBanknoteTopup, readBanknoteTopup, sameBanknoteTopup, type BanknoteTopup } from "@/lib/banknote-topup";
@@ -2476,11 +2476,7 @@ export async function completeStop({
         .from("route_stop_items").select("product_id, planned_quantity, picked_quantity").eq("route_stop_id",stopId);
       if (refillPlanError) throwActionError(refillPlanError,"Could not verify the assigned refill products.");
       const requiredIds = new Set((refillPlan ?? []).filter(row=>Number(row.planned_quantity ?? 0)>0 || Number(row.picked_quantity ?? 0)>0).map(row=>String(row.product_id)));
-      const confirmations = physicalRefillConfirmations && typeof physicalRefillConfirmations === "object" && !Array.isArray(physicalRefillConfirmations)
-        ? physicalRefillConfirmations as Record<string,unknown> : {};
-      const submitted = new Map(normalizedFilledItems.map(item=>[String(item.productId),item.quantity]));
-      if (submitted.size !== normalizedFilledItems.length || [...requiredIds].some(id=>!submitted.has(id))
-        || normalizedFilledItems.some(item=>!Object.hasOwn(confirmations,item.productId) || typeof confirmations[item.productId] !== "number" || confirmations[item.productId] !== item.quantity)) {
+      if (!physicalRefillConfirmationComplete(requiredIds,normalizedFilledItems,physicalRefillConfirmations)) {
         return actionFailure("Confirm the physical refill quantity for every assigned product, including zero. Refresh the app if the refill list has changed.", {
           expectedCash:null,routeId,stopId,code:"PHYSICAL_REFILL_CONFIRMATION_REQUIRED",
         });
