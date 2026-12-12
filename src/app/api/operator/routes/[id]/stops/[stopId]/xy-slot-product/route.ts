@@ -229,6 +229,26 @@ export async function POST(
     }
   }
 
+  // A response can be lost after the durable intent is saved. For an ordinary
+  // product-only relabel, recover the exact saved request before requiring
+  // another vendor read. Never resend a command or accept a different price,
+  // product, baseline, physical swap, or explicit quantity on this path.
+  if (queueOnOffline && !smartRouteSwapRequested && !quantityEdited && !verifiedPhysicalSwap && !photoCorrection && body.expectedVmsProductId != null) {
+    const { data: replay, error: replayError } = await admin.from("xy_pending_slot_changes")
+      .select("id,route_id,route_stop_id,previous_vms_product_id,previous_stock_qty,target_product_id,target_vms_product_id,target_stock_qty,target_price_lyd,physical_change_confirmed,lane_disabled_confirmed,smart_route_swap,status")
+      .eq("machine_id", machine.id).eq("slot_code", slotCode).eq("status", "pending").maybeSingle();
+    if (replayError) return NextResponse.json({success:false,error:"Could not check the saved selection request. Retry before sending another change."},{status:503});
+    if (replay && replay.route_id === routeId && replay.route_stop_id === stopId
+      && replay.target_product_id === productId && String(replay.target_vms_product_id) === String(mapping.vms_product_id)
+      && String(replay.previous_vms_product_id) === String(body.expectedVmsProductId).trim()
+      && Number(replay.target_stock_qty) === Number(replay.previous_stock_qty)
+      && replay.previous_stock_qty != null && replay.target_stock_qty != null
+      && !replay.physical_change_confirmed && !replay.lane_disabled_confirmed && !replay.smart_route_swap
+      && (requestedPrice === null || Number(replay.target_price_lyd) === requestedPrice)) {
+      return NextResponse.json({success:true,verified:false,queued:true,queueId:replay.id,targetStockQty:Number(replay.target_stock_qty),code:"XY_ACCEPTED_PENDING_VERIFICATION",message:"Already saved in Snacky. XY verification is still pending."},{status:202});
+    }
+  }
+
   const beforeLayout = await readXyMachineLayout(String(machine.vms_machine_id));
   const matchingBeforeSlots = beforeLayout.filter((slot) => Number(slot.slotCode) === Number(slotCode));
   const beforeSlot = matchingBeforeSlots.length === 1 && matchingBeforeSlots[0].slotCode === slotCode ? matchingBeforeSlots[0] : null;
