@@ -1507,9 +1507,9 @@ export default function MachineStopPage() {
     const slot = (stopData.machineLayout ?? []).find((row) => row.slotCode === slotCode);
     if (!slot) return;
     const hasStock = Object.hasOwn(selectionFinalQtys, slotCode);
-    const hasPrice = Object.hasOwn(selectionPrices, slotCode) && selectionPrices[slotCode] !== slot.priceLyd;
     const chosenProductId = selectionProductIds[slotCode] ?? "";
     const productChanged = Boolean(chosenProductId && chosenProductId !== slot.productId);
+    const hasPrice = Object.hasOwn(selectionPrices, slotCode) && (productChanged || selectionPrices[slotCode] !== slot.priceLyd);
     if (!hasStock && !hasPrice && !productChanged) {
       setSelectionProductIds((current) => { const next = { ...current }; delete next[slotCode]; return next; });
       setSelectionPrices((current) => { const next = { ...current }; delete next[slotCode]; return next; });
