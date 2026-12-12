@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { getStopCompletionReadiness, OPERATOR_SELF_REVIEW_CHECKS, operatorSelfReviewComplete } from "../src/lib/operator-stop-readiness.ts";
+import { getStopCompletionReadiness, OPERATOR_SELF_REVIEW_CHECKS, operatorSelfReviewComplete, physicalRefillConfirmationComplete } from "../src/lib/operator-stop-readiness.ts";
 
 const base = {
   cleaningDone: false,
@@ -186,4 +186,33 @@ test("failed local XY replacements can be recovered without blocking unrelated r
  assert.ok(editor.includes('actualReplacementCodes.has(slot.slotCode)'));
  assert.ok(editor.includes('onClick={() => onDiscardSelection(slot.slotCode)}'));
  assert.ok(editor.includes('grid-cols-1 items-start'));
+});
+
+
+test("14 picked units cannot become a physical refill without an explicit matching declaration",()=>{
+ const required=["nacho","water"]; const filled=[{productId:"nacho",quantity:14},{productId:"water",quantity:0}];
+ for(const invalid of [undefined,{}, {nacho:14},{nacho:7,water:0},{nacho:"14",water:0},{nacho:14,water:false}]) assert.equal(physicalRefillConfirmationComplete(required,filled,invalid),false);
+ assert.equal(physicalRefillConfirmationComplete(required,filled,{nacho:14,water:0}),true);
+ assert.equal(physicalRefillConfirmationComplete(required,[{productId:"nacho",quantity:0},{productId:"water",quantity:0}],{nacho:0,water:0}),true);
+ assert.equal(physicalRefillConfirmationComplete(required,[filled[1]],{water:0}),false);
+ assert.equal(physicalRefillConfirmationComplete(required,[...filled,filled[0]],{nacho:14,water:0}),false);
+ assert.equal(physicalRefillConfirmationComplete([],[],undefined),true);
+ const ready={...base,cleaningDone:true,savedPhoto:true,refillConfirmationRequired:true};
+ assert.equal(getStopCompletionReadiness(ready).next.kind,"refill-confirmation");
+ assert.equal(getStopCompletionReadiness(ready).canComplete,false);
+ assert.equal(getStopCompletionReadiness({...ready,refillConfirmationReady:true}).canComplete,true);
+});
+test("physical refill declarations survive drafts, invalidate on edits and are checked on the server",()=>{
+ const page=readFileSync("src/app/operator/routes/[id]/stops/[stopId]/page.tsx","utf8");
+ const api=readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/route.ts","utf8");
+ const actions=readFileSync("src/lib/operator-actions.ts","utf8");
+ assert.ok(page.includes("draft.confirmedRefillProducts ?? {}"));
+ assert.ok(page.includes("invalidateRefillConfirmation(item.productId)"));
+ assert.ok(page.includes("if (!refillConfirmationsReady)"));
+ assert.ok(page.includes("physicalRefillConfirmations: confirmedRefillProducts"));
+ assert.ok(page.includes("Did not fill (0)"));
+ assert.ok(page.includes('actualQty>xyProductCapacity'));
+ assert.ok(api.includes("item.assignedQty > 0 || Number(item.pickedForStopQty ?? 0) > 0"));
+ assert.ok(actions.includes("physicalRefillConfirmationComplete(requiredIds,normalizedFilledItems,physicalRefillConfirmations)"));
+ assert.ok(actions.indexOf('code:"PHYSICAL_REFILL_CONFIRMATION_REQUIRED"')<actions.indexOf('"snacky_commit_route_stop_inventory_v1"',actions.indexOf("export async function completeStop")));
 });
