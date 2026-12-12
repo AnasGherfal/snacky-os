@@ -89,6 +89,8 @@ export function MachineStockQuickEditor({
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
   const [activeSlot, setActiveSlot] = useState<string | null>(null);
+  const [laneQuery, setLaneQuery] = useState("");
+  const [attentionOnly, setAttentionOnly] = useState(false);
   const [priceEditorSlot, setPriceEditorSlot] = useState<string | null>(null);
   const [openProductSearchSlot, setOpenProductSearchSlot] = useState<string | null>(null);
   const [productSearchTerms, setProductSearchTerms] = useState<Record<string, string>>({});
@@ -98,6 +100,7 @@ export function MachineStockQuickEditor({
     const row = rows.find(r => r.slots.some(slot => slot.slotCode === focusRequest.code));
     if (!row) return;
     handledFocus.current = focusRequest.request;
+    setLaneQuery(""); setAttentionOnly(false);
     setActiveSlot(focusRequest.code); setPriceEditorSlot(null); setOpenProductSearchSlot(null);
     setExpanded(previous => ({...previous, [row.rowIndex]:true}));
     const timer = window.setTimeout(() => document.getElementById(`machine-selection-${focusRequest.code}`)?.scrollIntoView({block:"center",behavior:"smooth"}),100);
@@ -192,6 +195,14 @@ export function MachineStockQuickEditor({
     const row = rows.find(r => r.slots.some(slot => slot.slotCode === code));
     if (row) setExpanded(previous => ({...previous, [row.rowIndex]: true}));
   };
+  const searchTerm = laneQuery.trim().toLocaleLowerCase();
+  const laneMatches = (slot: QuickMachineSlot) => {
+    const replacement = productOptions.find(product => product.id === productSelections[slot.slotCode]);
+    const requested = saveStatuses[slot.slotCode]?.requested?.productName;
+    return (!attentionOnly || editedCodes.has(slot.slotCode) || errorCodes.includes(slot.slotCode) || pendingCodes.includes(slot.slotCode)) && (!searchTerm || [slot.slotCode,selectionDisplayCode(slot.slotCode),String(Number(slot.slotCode)),slot.productName,replacement?.name,requested].some(value => String(value ?? "").toLocaleLowerCase().includes(searchTerm)));
+  };
+  const filteredCount = displayRows.flatMap(row=>row.slots).filter(laneMatches).length;
+  const filtering = Boolean(searchTerm || attentionOnly);
   return (
     <section id="machine-selections" className="min-w-0 scroll-mt-24 rounded-2xl border border-emerald-200 bg-white p-3 shadow-sm sm:p-5" aria-label={tr("Machine lane inventory", "مخزون خانات الجهاز")}>
       <div className="mb-3">
@@ -201,15 +212,19 @@ export function MachineStockQuickEditor({
           "سجّل العدد النهائي الموجود فعلياً داخل كل خانة. يمكنك ضبط صف كامل برقم واحد ثم تعديل أي خانة وحدها. هذه أرقام XY ولا تمثل الكمية المسحوبة من المخزن.",
         )}</p>
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium text-slate-600"><span>{changedCount} {tr("unsaved","غير محفوظة")}</span><span>{pendingCodes.length} {tr("sync pending","بانتظار المزامنة")}</span>{errorCodes.length ? <span className="text-rose-700">{errorCodes.length} {tr("need attention","تحتاج مراجعة")}</span> : null}</div>
-        {errorCodes.length ? <div className="mt-3 flex flex-wrap gap-2">{errorCodes.map(code => <button key={code} type="button" onClick={() => { focusLane(code); requestAnimationFrame(() => document.getElementById(`machine-selection-${code}`)?.scrollIntoView({block:"center",behavior:"smooth"})); }} className="min-h-11 rounded-lg border border-rose-300 px-3 text-sm font-semibold text-rose-800">{tr("Fix lane","راجع الخانة")} {selectionDisplayCode(code)}</button>)}</div> : null}
+        <div className="mt-3 flex flex-wrap gap-2"><input type="search" value={laneQuery} onChange={event=>setLaneQuery(event.target.value)} placeholder={tr("Find lane number or product","ابحث برقم الخانة أو المنتج")} aria-label={tr("Find machine selection","ابحث عن خانة")} className="min-h-12 min-w-0 flex-1 rounded-lg border border-slate-300 px-3 text-base"/><button type="button" aria-pressed={attentionOnly} onClick={()=>setAttentionOnly(previous=>!previous)} className={`min-h-12 rounded-lg border px-3 text-sm font-semibold ${attentionOnly?"border-emerald-700 bg-emerald-50 text-emerald-900":"border-slate-300 text-slate-700"}`}>{tr("Edited / pending","المعدلة والمعلقة")}</button></div>
+        {filtering ? <p aria-live="polite" className="mt-2 text-xs text-slate-600">{filteredCount} {tr("matching lanes","خانة مطابقة")} <button type="button" className="ms-2 min-h-8 font-semibold text-emerald-800 underline" onClick={()=>{setLaneQuery("");setAttentionOnly(false);}}>{tr("Clear filters","مسح الفلاتر")}</button></p> : null}
+        {errorCodes.length ? <div className="mt-3 flex flex-wrap gap-2">{errorCodes.map(code => <button key={code} type="button" onClick={() => { setLaneQuery(""); setAttentionOnly(false); focusLane(code); requestAnimationFrame(() => document.getElementById(`machine-selection-${code}`)?.scrollIntoView({block:"center",behavior:"smooth"})); }} className="min-h-11 rounded-lg border border-rose-300 px-3 text-sm font-semibold text-rose-800">{tr("Fix lane","راجع الخانة")} {selectionDisplayCode(code)}</button>)}</div> : null}
       </div>
 
       {feedback ? <p role="status" aria-live="polite" className="mb-2 text-xs text-slate-600">✓ {feedback}</p> : null}
       <div className="space-y-2">
         {displayRows.map((row) => {
           const usable = row.slots.filter((s) => hasXyAssignedProduct(s.vmsProductId) && s.capacity > 0 && s.sourceState !== "unverified");
+          const visibleUsable = filtering ? usable.filter(laneMatches) : usable;
           const unusable = row.slots.filter(slot => !usable.includes(slot));
           const reviewCards = [...row.reviews, ...unusable.map(slot => ({slotCode: selectionDisplayCode(slot.slotCode), state: "unassigned" as const, currentQty: null, capacity: null, previouslyConfigured: false, lastShipmentDate: null}))];
+          if (filtering && !visibleUsable.length) return null;
           if (!usable.length && !reviewCards.length && !row.unreportedCodes.length) return (
             <div key={row.rowIndex} className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
               <div className="font-bold text-slate-800">{tr(`Row ${row.rowIndex}`, `الصف ${row.rowIndex}`)}</div>
@@ -222,7 +237,7 @@ export function MachineStockQuickEditor({
           const visibleCodes = [...new Set([...usable.map(s => selectionDisplayCode(s.slotCode)), ...reviewCards.map(s => s.slotCode)])].sort((a,b) => Number(a)-Number(b));
           const rowName = visibleCodes.length ? `${visibleCodes[0]}–${visibleCodes[visibleCodes.length - 1]}` : "";
           const setCount = usable.filter((s) => Object.hasOwn(values, s.slotCode)).length;
-          const open = expanded[row.rowIndex] ?? row.slots.some(slot => editedCodes.has(slot.slotCode) || errorCodes.includes(slot.slotCode));
+          const open = filtering || (expanded[row.rowIndex] ?? row.slots.some(slot => editedCodes.has(slot.slotCode) || errorCodes.includes(slot.slotCode)));
           return (
             <div key={row.rowIndex} className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
               <div className="flex flex-wrap items-center gap-2 p-3">
@@ -250,7 +265,7 @@ export function MachineStockQuickEditor({
                     })}
                   </div>
                 </button>
-                <input type="number" inputMode="numeric" min={0} step={1} placeholder={tr("Qty", "العدد")}
+                {!filtering ? <><input type="number" inputMode="numeric" min={0} step={1} placeholder={tr("Qty", "العدد")}
                   value={rowInputs[row.rowIndex] ?? ""}
                   onChange={(e) => setRowInputs((prev) => ({ ...prev, [row.rowIndex]: e.target.value }))}
                   aria-label={tr(`Row ${row.rowIndex} final quantity`, `الكمية النهائية للصف ${row.rowIndex}`)}
@@ -258,11 +273,11 @@ export function MachineStockQuickEditor({
                 <button type="button" disabled={!usable.length} onClick={() => setWholeRow(row)}
                   className="min-h-11 rounded-lg bg-emerald-700 px-3 text-sm font-bold text-white">
                   {tr("Set row", "ضبط الصف")}
-                </button>
+                </button></> : null}
               </div>
               {open ? (
                 <div className="grid min-w-0 grid-cols-1 items-start gap-2 border-t border-slate-200 bg-white p-2 sm:grid-cols-2 xl:grid-cols-4">
-                  {[...usable.map(slot => ({kind: "editable" as const, slot, code: selectionDisplayCode(slot.slotCode)})), ...reviewCards.map(review => ({kind: "review" as const, review, code: review.slotCode}))].sort((a,b) => Number(a.code) - Number(b.code)).map(entry => {
+                  {[...visibleUsable.map(slot => ({kind: "editable" as const, slot, code: selectionDisplayCode(slot.slotCode)})), ...(filtering ? [] : reviewCards).map(review => ({kind: "review" as const, review, code: review.slotCode}))].sort((a,b) => Number(a.code) - Number(b.code)).map(entry => {
                     if (entry.kind === "review") {
                       const review = entry.review;
                       return <div key={entry.code} className={`min-w-0 self-start rounded-lg border p-2 ${review.state === "unassigned" ? "border-slate-200 bg-slate-50" : "border-amber-200 bg-amber-50"}`}>
@@ -463,6 +478,7 @@ export function MachineStockQuickEditor({
           );
         })}
       </div>
+      {filtering && filteredCount === 0 ? <p className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">{tr("No matching lanes. Clear filters to see the full machine.","لا توجد خانات مطابقة. امسح الفلاتر لعرض الماكينة كاملة.")}</p> : null}
       {unmappedSelections.length ? (
         <div role="status" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
           {tr(
