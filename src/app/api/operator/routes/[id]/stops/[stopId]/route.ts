@@ -842,7 +842,7 @@ export async function GET(
       availableByProduct.set(productId, Math.max(0, (bagBalanceByProduct.get(productId) ?? 0) + (currentStopFilledByProduct.get(productId) ?? 0)));
     });
 
-    const activeLineItems = lineItems.filter((item) => item.assignedQty > 0);
+    const activeLineItems = lineItems.filter((item) => item.assignedQty > 0 || Number(item.pickedForStopQty ?? 0) > 0);
     const latestMachineStockRows = latestStockResult.error ? [] : (latestStockResult.data ?? []) as MachineProductSignalRow[];
     const activeImportBatchId = latestMachineStockRows
       .map((row) => String(row.import_batch_id ?? "").trim())
@@ -1414,6 +1414,7 @@ export async function POST(
       routeId,
       machineId,
       filledItems,
+      physicalRefillConfirmations: payload.physicalRefillConfirmations,
       extraItems,
       missingProducts,
       // The cash-step API has already persisted the bag or exception, and
