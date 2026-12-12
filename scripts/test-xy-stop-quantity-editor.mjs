@@ -366,9 +366,10 @@ test("unverified product stock is never displayed as an imported zero",async()=>
 });
 test("operator cannot complete a stop with an unsaved product replacement",()=>{
  const page=read("src/app/operator/routes/[id]/stops/[stopId]/page.tsx");
- assert.match(page,/if \(Object.keys\(selectionProductIds\).length > 0 \|\| Object.values\(selectionSaveStatuses\).some/);
+ assert.match(page,/if \(selectionEditsPending\)/);
  assert.match(page,/operatorSelfReviewReady: selfReviewReady && !selectionEditsPending/);
- assert.match(page,/const selectionEditsPending = Object.keys\(selectionProductIds\).length > 0/);
+ assert.match(page,/const selectionEditsPending = pendingReplacementCodes.length > 0/);
+ assert.match(page,/selectionProductIds\[code\] !== slot.productId/);
  const live=read("src/app/api/operator/routes/[id]/stops/[stopId]/xy-live-layout/route.ts");
  assert.match(live,/eq\("match_status", "confirmed"\)/);
 });
@@ -409,4 +410,21 @@ test("product changes and quantity updates validate displayed identity and rejec
  assert.match(page,/expectedVmsProductId: slot.vmsProductId/);
  assert.match(control,/matching.length === 1/);
  assert.match(control,/lastState.currentQty > lastState.capacity/);
+});
+
+
+test("operator edits a single focused lane and price controls are progressive",()=>{
+ const editor=read("src/components/operator/MachineStockQuickEditor.tsx");
+ assert.match(editor,/const isActive = activeSlot === slot.slotCode/);
+ assert.ok(editor.includes('aria-expanded={isActive}'));
+ assert.ok(editor.includes('{isActive ? <div'));
+ assert.ok(editor.includes('priceEditorSlot === slot.slotCode'));
+ assert.ok(editor.includes('Decrease final quantity'));
+ assert.ok(editor.includes('Increase final quantity'));
+ assert.ok(editor.includes('setActiveSlot(code)'));
+ assert.ok(editor.includes('Fix lane'));
+ const page=read("src/app/operator/routes/[id]/stops/[stopId]/page.tsx");
+ assert.ok(page.includes('xyReadInFlight.current'));
+ assert.ok(page.includes('latestCatalogRef.current'));
+ assert.ok(page.includes('Resolve selection edits'));
 });
