@@ -201,7 +201,7 @@ export function MachineStockQuickEditor({
     const requested = saveStatuses[slot.slotCode]?.requested?.productName;
     return (!attentionOnly || editedCodes.has(slot.slotCode) || errorCodes.includes(slot.slotCode) || pendingCodes.includes(slot.slotCode)) && (!searchTerm || [slot.slotCode,selectionDisplayCode(slot.slotCode),String(Number(slot.slotCode)),slot.productName,replacement?.name,requested].some(value => String(value ?? "").toLocaleLowerCase().includes(searchTerm)));
   };
-  const filteredCount = displayRows.flatMap(row=>row.slots).filter(laneMatches).length;
+  const filteredCount = displayRows.flatMap(row=>row.slots).filter(slot => hasXyAssignedProduct(slot.vmsProductId) && slot.capacity > 0 && slot.sourceState !== "unverified" && laneMatches(slot)).length;
   const filtering = Boolean(searchTerm || attentionOnly);
   return (
     <section id="machine-selections" className="min-w-0 scroll-mt-24 rounded-2xl border border-emerald-200 bg-white p-3 shadow-sm sm:p-5" aria-label={tr("Machine lane inventory", "مخزون خانات الجهاز")}>
@@ -234,21 +234,21 @@ export function MachineStockQuickEditor({
               )}</p>
             </div>
           );
-          const visibleCodes = [...new Set([...usable.map(s => selectionDisplayCode(s.slotCode)), ...reviewCards.map(s => s.slotCode)])].sort((a,b) => Number(a)-Number(b));
+          const visibleCodes = [...new Set([...visibleUsable.map(s => selectionDisplayCode(s.slotCode)), ...(filtering ? [] : reviewCards).map(s => s.slotCode)])].sort((a,b) => Number(a)-Number(b));
           const rowName = visibleCodes.length ? `${visibleCodes[0]}–${visibleCodes[visibleCodes.length - 1]}` : "";
           const setCount = usable.filter((s) => Object.hasOwn(values, s.slotCode)).length;
           const open = filtering || (expanded[row.rowIndex] ?? row.slots.some(slot => editedCodes.has(slot.slotCode) || errorCodes.includes(slot.slotCode)));
           return (
             <div key={row.rowIndex} className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
               <div className="flex flex-wrap items-center gap-2 p-3">
-                <button type="button" onClick={() => setExpanded((prev) => ({ ...prev, [row.rowIndex]: !open }))}
+                <button type="button" onClick={() => setExpanded((prev) => ({ ...prev, [row.rowIndex]: !open }))} disabled={filtering}
                   className="min-h-11 min-w-0 flex-1 text-start" aria-expanded={open}>
                   <div className="font-bold text-slate-950">{tr(`Row ${row.rowIndex}`, `الصف ${row.rowIndex}`)} <bdi dir="ltr" className="font-mono text-sm text-slate-500">{rowName}</bdi></div>
-                  <div className="text-xs text-slate-500">{tr(`${setCount}/${usable.length} selected · Tap to edit lanes`, `تم ضبط ${setCount} من ${usable.length} · اضغط لتعديل الخانات`)}</div>
+                  <div className="text-xs text-slate-500">{filtering ? tr(`${visibleUsable.length} matching lanes`, `${visibleUsable.length} خانة مطابقة`) : tr(`${setCount}/${usable.length} selected · Tap to edit lanes`, `تم ضبط ${setCount} من ${usable.length} · اضغط لتعديل الخانات`)}</div>
                   <div dir="ltr" className="mt-2 flex flex-wrap gap-1.5">{visibleCodes.map(code => <bdi key={code} className={`rounded px-1.5 py-0.5 text-xs font-bold ${reviewCards.some(item => item.slotCode === code) ? "bg-slate-200 text-slate-600" : "bg-slate-900 text-white"}`}>{code}</bdi>)}</div>
                   {row.unreportedCodes.length ? <div className="mt-2 text-xs text-amber-900">{tr("Numbers not returned by XY (physical presence unverified)", "أرقام لم ترجع من XY (وجودها الفعلي غير مؤكد)")}: <bdi dir="ltr">{row.unreportedCodes.join(", ")}</bdi></div> : null}
                   <div className="mt-2 flex max-w-full gap-1.5 overflow-x-auto pb-1" dir="ltr" aria-hidden="true">
-                    {usable.map((slot) => {
+                    {visibleUsable.map((slot) => {
                       const pendingId = actualReplacementCodes.has(slot.slotCode) ? productSelections[slot.slotCode] : undefined;
                       const pendingProduct = pendingId ? productOptions.find((item) => item.id === pendingId) : null;
                       const visibleName = pendingId ? pendingProduct?.name ?? slot.productName : slot.productName;
