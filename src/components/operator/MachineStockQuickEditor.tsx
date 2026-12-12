@@ -46,6 +46,8 @@ export function MachineStockQuickEditor({
   productSelections = {},
   onSelectProduct,
   onSaveSelection,
+  onDiscardSelection,
+  onRefreshXy,
   saveStatuses = {},
   onLoadAllProducts,
   productCatalogLoading = false,
@@ -68,6 +70,8 @@ export function MachineStockQuickEditor({
   productSelections?: Record<string, string>;
   onSelectProduct?: (slotCode: string, productId: string) => void;
   onSaveSelection?: (slotCode: string) => void;
+  onDiscardSelection?: (slotCode: string) => void;
+  onRefreshXy?: () => void;
   saveStatuses?: Record<string, { status: "saving" | "pending" | "verified" | "error"; message?: string }>;
   onLoadAllProducts?: () => void;
   productCatalogLoading?: boolean;
@@ -150,7 +154,8 @@ export function MachineStockQuickEditor({
       setError(tr("Price must be positive with up to two decimal places.", "السعر يجب أن يكون موجباً وبحد أقصى خانتين عشريتين."));
       return;
     }
-    next[slot.slotCode] = value;
+    if (value === slot.priceLyd && (!productSelections[slot.slotCode] || productSelections[slot.slotCode] === slot.productId)) delete next[slot.slotCode];
+    else next[slot.slotCode] = value;
     onPriceChange(next);
     setError("");
     setFeedback(tr(`Selection ${slot.slotCode}: price ${value.toFixed(2)} LYD staged until Complete Stop.`,
@@ -158,7 +163,8 @@ export function MachineStockQuickEditor({
   };
 
   const displayRows = machineSelectionVisibility(rows, layoutEvidence?.review ?? [], hiddenSelections.map(row => row.slot_code));
-  const changedCount = new Set([...Object.keys(values), ...Object.keys(prices), ...Object.keys(productSelections)]).size;
+  const actualReplacementCodes = new Set(Object.keys(productSelections).filter(code => { const slot = rows.flatMap(row => row.slots).find(s => s.slotCode === code); return !slot || productSelections[code] !== slot.productId; }));
+  const changedCount = new Set([...Object.keys(values), ...Object.keys(prices), ...actualReplacementCodes]).size;
   return (
     <section className="rounded-2xl border border-emerald-200 bg-white p-3 shadow-sm sm:p-5" aria-label={tr("Machine lane inventory", "مخزون خانات الجهاز")}>
       <div className="mb-3">
@@ -191,7 +197,7 @@ export function MachineStockQuickEditor({
           const visibleCodes = [...new Set([...usable.map(s => selectionDisplayCode(s.slotCode)), ...reviewCards.map(s => s.slotCode)])].sort((a,b) => Number(a)-Number(b));
           const rowName = visibleCodes.length ? `${visibleCodes[0]}–${visibleCodes[visibleCodes.length - 1]}` : "";
           const setCount = usable.filter((s) => Object.hasOwn(values, s.slotCode)).length;
-          const open = Boolean(expanded[row.rowIndex]);
+          const open = expanded[row.rowIndex] ?? row.slots.some(slot => actualReplacementCodes.has(slot.slotCode));
           return (
             <div key={row.rowIndex} className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
               <div className="flex flex-wrap items-center gap-2 p-3">
@@ -203,7 +209,7 @@ export function MachineStockQuickEditor({
                   {row.unreportedCodes.length ? <div className="mt-2 text-xs text-amber-900">{tr("Numbers not returned by XY (physical presence unverified)", "أرقام لم ترجع من XY (وجودها الفعلي غير مؤكد)")}: <bdi dir="ltr">{row.unreportedCodes.join(", ")}</bdi></div> : null}
                   <div className="mt-2 flex max-w-full gap-1.5 overflow-x-auto pb-1" dir="ltr" aria-hidden="true">
                     {usable.map((slot) => {
-                      const pendingId = productSelections[slot.slotCode];
+                      const pendingId = actualReplacementCodes.has(slot.slotCode) ? productSelections[slot.slotCode] : undefined;
                       const pendingProduct = pendingId ? productOptions.find((item) => item.id === pendingId) : null;
                       const visibleName = pendingId ? pendingProduct?.name ?? slot.productName : slot.productName;
                       const visibleImage = pendingId ? pendingProduct?.imageUrl ?? null : slot.imageUrl;
@@ -230,7 +236,7 @@ export function MachineStockQuickEditor({
                 </button>
               </div>
               {open ? (
-                <div className="grid grid-cols-2 items-start gap-2 border-t border-slate-200 bg-white p-2 sm:grid-cols-3 lg:grid-cols-5">
+                <div className="grid min-w-0 grid-cols-1 items-start gap-2 border-t border-slate-200 bg-white p-2 sm:grid-cols-2 xl:grid-cols-4">
                   {[...usable.map(slot => ({kind: "editable" as const, slot, code: selectionDisplayCode(slot.slotCode)})), ...reviewCards.map(review => ({kind: "review" as const, review, code: review.slotCode}))].sort((a,b) => Number(a.code) - Number(b.code)).map(entry => {
                     if (entry.kind === "review") {
                       const review = entry.review;
@@ -243,14 +249,14 @@ export function MachineStockQuickEditor({
                     }
                     const slot = entry.slot;
                     const changed = Object.hasOwn(values, slot.slotCode) || Object.hasOwn(prices, slot.slotCode)
-                      || Object.hasOwn(productSelections, slot.slotCode);
+                      || actualReplacementCodes.has(slot.slotCode);
                     const actionStatus = saveStatuses[slot.slotCode];
                     const selectedProductId = productSelections[slot.slotCode] ?? slot.productId ?? "";
                     const selectedProduct = productOptions.find((p) => p.id === selectedProductId);
                     const selectedName = selectedProduct?.name ?? slot.productName;
-                    const replacementSelected = Object.hasOwn(productSelections, slot.slotCode);
+                    const replacementSelected = actualReplacementCodes.has(slot.slotCode);
                     const catalogPrice = Number(selectedProduct?.currentSellingPriceLyd ?? 0);
-                    const priceDiffers = !replacementSelected && catalogPrice > 0 && slot.priceLyd != null && Math.abs(catalogPrice - slot.priceLyd) > 0.001;
+                    const priceDiffers = Object.hasOwn(prices, slot.slotCode) && !replacementSelected && catalogPrice > 0 && slot.priceLyd != null && Math.abs(catalogPrice - slot.priceLyd) > 0.001;
                     const selectedImageUrl = replacementSelected
                       ? selectedProduct?.imageUrl ?? null
                       : slot.imageUrl ?? selectedProduct?.imageUrl ?? null;
@@ -262,7 +268,7 @@ export function MachineStockQuickEditor({
                     ).slice(0, 10);
                     const isSearching = openProductSearchSlot === slot.slotCode;
                     return (
-                      <div key={slot.slotCode} className={`rounded-lg border p-2 ${changed ? "border-emerald-400 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+                      <div id={`machine-selection-${slot.slotCode}`} key={slot.slotCode} className={`min-w-0 scroll-mt-24 rounded-lg border p-3 ${changed ? "border-emerald-400 bg-emerald-50" : "border-slate-200 bg-white"}`}>
                         <div className="flex items-start gap-2.5">
                           <ProductThumbnail imageUrl={selectedImageUrl} name={selectedName} size="md" />
                           <div className="min-w-0 flex-1">
@@ -293,6 +299,7 @@ export function MachineStockQuickEditor({
                             <span className="block text-xs font-semibold text-slate-700">{tr("Product", "المنتج")}</span>
                             <button
                               type="button"
+                              disabled={actionStatus?.status === "saving"}
                               aria-expanded={isSearching}
                               aria-label={tr(`Search replacement product for selection ${slot.slotCode}`, `البحث عن منتج بديل للخانة ${slot.slotCode}`)}
                               onClick={() => {
@@ -372,7 +379,9 @@ export function MachineStockQuickEditor({
                             ) : null}
                           </div>
                         ) : null}
+                        <label className="mt-2 block text-xs font-semibold text-slate-700">{tr("Final quantity in lane","الكمية النهائية بالخانة")}</label>
                         <input type="number" inputMode="numeric" min={0} max={slot.capacity} step={1}
+                          disabled={actionStatus?.status === "saving"}
                           value={Object.hasOwn(values, slot.slotCode) ? values[slot.slotCode] : ""}
                           onChange={(e) => updateOne(slot, e.target.value)}
                           placeholder="—"
@@ -383,6 +392,7 @@ export function MachineStockQuickEditor({
                             {tr("Price (LYD)", "السعر (د.ل)")}
                             <input type="number" inputMode="decimal" min={0.01} max={1000} step={0.01}
                               aria-label={tr(`Selection ${slot.slotCode} price`, `سعر الخانة ${slot.slotCode}`)}
+                              disabled={actionStatus?.status === "saving"}
                               value={Object.hasOwn(prices, slot.slotCode) ? prices[slot.slotCode] : ""}
                               placeholder={slot.priceLyd ? Number(slot.priceLyd).toFixed(2) : "—"}
                               onChange={(e) => updatePrice(slot, e.target.value)}
@@ -396,6 +406,8 @@ export function MachineStockQuickEditor({
                             {actionStatus?.status === "saving" ? tr("Saving…", "جارٍ الحفظ…") : tr("Save selection", "حفظ الخانة")}
                           </button>
                         ) : null}
+                        {(changed || actionStatus?.status === "error") && actionStatus?.status !== "saving" && onDiscardSelection ? <button type="button" onClick={() => onDiscardSelection(slot.slotCode)} className="mt-2 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-2 text-sm font-semibold text-slate-700">{tr("Discard local edit","إلغاء التعديل المحلي")}</button> : null}
+                        {actionStatus?.status === "error" && onRefreshXy ? <button type="button" onClick={onRefreshXy} className="mt-2 min-h-11 w-full rounded-lg border border-emerald-300 bg-white text-sm font-bold text-emerald-800">{tr("Refresh XY","تحديث XY")}</button> : null}
                         {actionStatus ? (
                           <p role="status" className={`mt-1 text-xs font-semibold ${actionStatus.status === "error" ? "text-rose-700" : "text-emerald-700"}`}>
                             {actionStatus.message ?? (actionStatus.status === "pending"
