@@ -297,6 +297,7 @@ interface MissingProductReport {
 
 type StopDraft = {
   filledQtys: Record<string, number>;
+  confirmedRefillProducts?: Record<string, number>;
   laneFilledQtys: Record<string, number>;
   selectionFinalQtys: Record<string, number>;
   selectionPrices: Record<string, number>;
@@ -695,6 +696,7 @@ export default function MachineStopPage() {
   const [issuePriority, setIssuePriority] = useState<"critical" | "high" | "normal" | "low">("normal");
   const [issueDescription, setIssueDescription] = useState("");
   const [filledQtys, setFilledQtys] = useState<Record<string, number>>({});
+  const [confirmedRefillProducts, setConfirmedRefillProducts] = useState<Record<string, number>>({});
   const [laneFilledQtys, setLaneFilledQtys] = useState<Record<string, number>>({});
   // Only touched physical XY selections. Never infer actual lane stock from a product total.
   const [selectionFinalQtys, setSelectionFinalQtys] = useState<Record<string, number>>({});
@@ -778,6 +780,7 @@ export default function MachineStopPage() {
   const draftKey = useDraftKey("route-stop", [routeId || "missing-route", stopId || "missing-stop"]);
   const stopDraft = useMemo<StopDraft>(() => ({
     filledQtys,
+    confirmedRefillProducts,
     laneFilledQtys,
     selectionFinalQtys,
     selectionPrices,
@@ -802,6 +805,7 @@ export default function MachineStopPage() {
     cleaningDone,
     extraProducts,
     filledQtys,
+    confirmedRefillProducts,
     laneFilledQtys,
     selectionFinalQtys,
     selectionPrices,
@@ -826,6 +830,8 @@ export default function MachineStopPage() {
     shouldSave: shouldSaveStopDraft,
     onRestore: (draft) => {
       setFilledQtys(draft.filledQtys ?? {});
+      // A pre-upgrade draft has no physical declarations. Never infer them from a quantity.
+      setConfirmedRefillProducts(draft.confirmedRefillProducts ?? {});
       setLaneFilledQtys(draft.laneFilledQtys ?? {});
       setSelectionFinalQtys(draft.selectionFinalQtys ?? {});
       setSelectionPrices(draft.selectionPrices ?? {});
@@ -1332,6 +1338,7 @@ export default function MachineStopPage() {
           }).catch((err) => console.warn("[operator:stop] Could not mark stop in progress", err));
         }
         const initialQtys: Record<string, number> = {};
+        const initialConfirmed: Record<string, number> = {};
         const initialLaneQtys: Record<string, number> = {};
         const initialNotes: Record<string, string> = {};
         const initialUnavailable: Record<string, boolean> = {};
@@ -1342,11 +1349,13 @@ export default function MachineStopPage() {
           // Extra units still require an explicit actual physical count per lane.
           const initialTotal = hasSavedQty ? Number(item.filledQty ?? 0) : Math.min(assignedQty, item.pickedForStopQty ?? assignedQty, item.availableQty ?? assignedQty);
           initialQtys[item.productId] = initialTotal;
+          if (hasSavedQty) initialConfirmed[item.productId] = initialTotal;
           Object.assign(initialLaneQtys, distributeProductFillToLanes(item, initialTotal));
           if (item.notes) initialNotes[item.productId] = item.notes;
           if (hasSavedQty && Number(item.filledQty ?? 0) === 0 && assignedQty > 0) initialUnavailable[item.productId] = true;
         });
         setFilledQtys(initialQtys);
+        setConfirmedRefillProducts(initialConfirmed);
         setLaneFilledQtys(initialLaneQtys);
         setSelectionFinalQtys({});
         setSelectionPrices({});
@@ -1359,6 +1368,7 @@ export default function MachineStopPage() {
         setFinalPhotoName(initialFinalPhotoName);
         initialStopDraftRef.current = comparableStopDraft({
           filledQtys: initialQtys,
+          confirmedRefillProducts: initialConfirmed,
           laneFilledQtys: initialLaneQtys,
           selectionFinalQtys: {},
           selectionPrices: {},
@@ -1406,7 +1416,9 @@ export default function MachineStopPage() {
   const mergeManualSale = (sales: NormalizedRouteManualSale[] | undefined, sale: NormalizedRouteManualSale) => [sale, ...(sales ?? []).filter((existing) => existing.id !== sale.id)]
     .sort((left, right) => new Date(right.saleTime ?? right.id).getTime() - new Date(left.saleTime ?? left.id).getTime());
 
+  const invalidateRefillConfirmation = (productId: string) => setConfirmedRefillProducts(previous => { const next = {...previous}; delete next[productId]; return next; });
   const setAssignedQty = (item: StopRefillItem, quantity: number) => {
+    invalidateRefillConfirmation(item.productId);
     const current = filledQtys[item.productId] ?? 0;
     const max = remainingBagQty(item.productId, current);
     const nextQuantity = Math.max(0, Math.min(max, quantity));
@@ -1448,6 +1460,7 @@ export default function MachineStopPage() {
     const laneMaximum=laneActualMaximum(item,allocation);
     const nextLaneQty = Math.max(0, Math.min(laneMaximum, Math.floor(Number(quantity) || 0)));
     const nextTotal = otherLaneTotal + nextLaneQty;
+    invalidateRefillConfirmation(item.productId);
     setLaneFilledQtys((prev) => ({ ...prev, [key]: nextLaneQty }));
     setFilledQtys((prev) => ({ ...prev, [item.productId]: nextTotal }));
     if (quantity > laneMaximum) {
@@ -1628,7 +1641,14 @@ export default function MachineStopPage() {
     }
   };
 
-  const selfReviewKey = JSON.stringify([routeId,stopId,filledQtys,laneFilledQtys,extraProducts,unavailableProducts,selectionFinalQtys,selectionPrices,selectionProductIds,stopData?.adjustments,stopData?.manualSales,selectionSaveStatuses,proofRevision,missingReports,cleaningDone]);
+  const unconfirmedRefillItems = (stopData?.refillItems ?? []).filter(item => confirmedRefillProducts[item.productId] !== Number(filledQtys[item.productId] ?? 0));
+  const refillConfirmationsReady = unconfirmedRefillItems.length === 0;
+  const confirmNoFill = (item: StopRefillItem) => {
+    setFilledQtys(previous => ({...previous, [item.productId]:0}));
+    setLaneFilledQtys(previous => ({...previous, ...distributeProductFillToLanes(item,0)}));
+    setConfirmedRefillProducts(previous => ({...previous, [item.productId]:0}));
+  };
+  const selfReviewKey = JSON.stringify([routeId,stopId,filledQtys,confirmedRefillProducts,laneFilledQtys,extraProducts,unavailableProducts,selectionFinalQtys,selectionPrices,selectionProductIds,stopData?.adjustments,stopData?.manualSales,selectionSaveStatuses,proofRevision,missingReports,cleaningDone]);
   const selfReviewChecks = selfReview?.key===selfReviewKey?selfReview.checks:[];
   const selfReviewReady = operatorSelfReviewComplete(selfReviewChecks);
   const pendingReplacementCodes = Object.keys(selectionProductIds).filter(code => {
@@ -1646,6 +1666,11 @@ export default function MachineStopPage() {
   };
   const handleCompleteStop = async () => {
     if (!stopData) return;
+    if (!refillConfirmationsReady) {
+      setError(tr("Confirm the physical refill amount for each product, including zero.", "أكد كمية التعبئة الفعلية لكل منتج، حتى لو صفر."));
+      document.getElementById(`refill-product-${unconfirmedRefillItems[0].productId}`)?.scrollIntoView({behavior:"smooth",block:"center"});
+      return;
+    }
     const hasPersistedMachineProof = persistedMachinePhotoReady || Boolean(stopData.hasCompletionPhoto);
     const canReuseCompletedProof = hasPersistedMachineProof;
     if (!cleaningDone && stopData.stopStatus !== ROUTE_STOP_COMPLETED_STATUS) {
@@ -1799,6 +1824,7 @@ export default function MachineStopPage() {
         routeId,
         machineId: stopData.machineId,
         filledItems: actualFilledLines,
+        physicalRefillConfirmations: confirmedRefillProducts,
         extraItems: extraProducts
           .filter((item) => item.productId && item.quantity > 0)
           .map((item) => ({ productId: item.productId, quantity: item.quantity, reason: item.reason, notes: item.notes || undefined })),
@@ -1950,6 +1976,8 @@ export default function MachineStopPage() {
   }
 
   const stopReadiness = getStopCompletionReadiness({
+    refillConfirmationRequired: stopData.refillItems.length > 0,
+    refillConfirmationReady: refillConfirmationsReady,
     cleaningDone,
     savedPhoto: persistedMachinePhotoReady || Boolean(stopData.hasCompletionPhoto),
     selectedPhoto: Boolean(finalPhotoFile),
@@ -2695,7 +2723,8 @@ export default function MachineStopPage() {
         <section id="actual-refill" className="scroll-mt-24 overflow-hidden rounded-lg border border-slate-200 bg-white">
           <div className="border-b border-slate-200 bg-slate-50 p-4 md:p-6">
             <h2 className="text-lg font-semibold">{t("Assigned products")}</h2>
-            <p className="mt-1 text-sm text-slate-500">{t("Record actual quantities. Differences from the plan are tracked for review.")}</p>
+            <p className="mt-1 text-sm text-slate-500">{tr("Confirm what you physically filled for each product. Suggested amounts are not confirmed until you tap the button.","أكد ما عبأته فعلياً لكل منتج. الكميات المقترحة لا تعتمد إلا بعد الضغط على زر التأكيد.")}</p>
+            <div className="mt-3 flex items-center justify-between gap-3" aria-live="polite"><strong className="text-sm">{stopData.refillItems.length-unconfirmedRefillItems.length}/{stopData.refillItems.length} {tr("products confirmed","منتجات مؤكدة")}</strong>{unconfirmedRefillItems.length ? <button type="button" onClick={()=>document.getElementById(`refill-product-${unconfirmedRefillItems[0].productId}`)?.scrollIntoView({behavior:"smooth",block:"center"})} className="min-h-11 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-emerald-800">{tr("Next unconfirmed","المنتج التالي غير المؤكد")}</button> : null}</div>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <Metric label={t("Unavailable lines")} value={stopExecutionSummary.unavailableCount} tone={stopExecutionSummary.unavailableCount > 0 ? "warn" : "neutral"} />
               <Metric label={t("Missing product reports")} value={stopExecutionSummary.missingReportCount} tone={stopExecutionSummary.missingReportCount > 0 ? "warn" : "neutral"} />
@@ -2718,13 +2747,14 @@ export default function MachineStopPage() {
                 const displayedSalePrice = machineSalePrice ?? (distinctSlotPrices.length === 0 ? productLevelXyPrice : null);
                 const assignedQty = Number(item.assignedQty ?? item.parQty ?? 0);
                 const actualQty = filledQtys[item.productId] ?? 0;
+                const physicallyConfirmed = confirmedRefillProducts[item.productId] === actualQty;
                 const difference = actualQty - assignedQty;
                 const maxQty = remainingBagQty(item.productId, actualQty);
                 const laneAllocations = item.hasExactLanePlan === false
                   ? []
                   : Array.isArray(item.slotAllocations) ? item.slotAllocations : [];
                 return (
-                  <div key={`${item.refillOrderLineId ?? item.productId}-${item.slotCode}`} className="space-y-4 p-4 md:p-6">
+                  <div id={`refill-product-${item.productId}`} key={`${item.refillOrderLineId ?? item.productId}-${item.slotCode}`} className="scroll-mt-24 space-y-4 p-4 md:p-6">
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                       <div className="flex min-w-0 items-start gap-3 sm:col-span-2 lg:col-span-2">
                         <ProductThumbnail imageUrl={product?.imageUrl} name={item.productName} size="md" />
@@ -2769,7 +2799,7 @@ export default function MachineStopPage() {
                       </div>
                       <Metric label={tr("Night plan", "خطة الليل")} value={assignedQty} />
                       <Metric label={tr("Bag available", "المتاح في الحقيبة")} value={item.availableQty ?? 0} />
-                      <Metric label={tr("Difference", "الفرق")} value={difference > 0 ? `+${difference}` : difference} tone={difference === 0 ? "neutral" : "warn"} />
+                      <Metric label={tr("Difference", "الفرق")} value={physicallyConfirmed ? (difference > 0 ? `+${difference}` : difference) : "—"} tone={physicallyConfirmed && difference !== 0 ? "warn" : "neutral"} />
                     </div>
                     {item.pickedForStopQty!==null&&item.pickedForStopQty!==undefined?<div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-950">
                       <strong>{tr("Recorded pickup for this machine","الاستلام المسجل لهذه الماكينة")}: {item.pickedForStopQty}</strong>
@@ -2791,7 +2821,7 @@ export default function MachineStopPage() {
                             <div className="text-xs text-slate-500">{tr("Record what you physically put into each lane. Snacky totals these automatically.", "سجّل ما وضعته فعلياً في كل خانة. سناكي يجمع الإجمالي تلقائياً.")}</div>
                           </div>
                           <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-900">
-                            {tr("Total filled", "إجمالي التعبئة")}: {actualQty}
+                            {physicallyConfirmed ? tr("Confirmed filled", "التعبئة المؤكدة") : tr("Proposed total", "الإجمالي المقترح")}: {actualQty}
                           </div>
                         </div>
                         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -2821,7 +2851,7 @@ export default function MachineStopPage() {
                       </div>
                     ) : (
                       <label className="block max-w-[220px]">
-                        <span className="mb-1 block text-sm font-medium text-slate-800">{t("Filled quantity")}</span>
+                        <span className="mb-1 block text-sm font-medium text-slate-800">{physicallyConfirmed ? tr("Confirmed filled","التعبئة المؤكدة") : tr("Quantity to confirm","الكمية المطلوب تأكيدها")}</span>
                         <QuantityStepper
                           value={actualQty}
                           max={maxQty}
@@ -2846,6 +2876,7 @@ export default function MachineStopPage() {
                         checked={Boolean(unavailableProducts[item.productId])}
                         onChange={(event) => {
                           const checked = event.target.checked;
+                          invalidateRefillConfirmation(item.productId);
                           setUnavailableProducts((prev) => ({ ...prev, [item.productId]: checked }));
                           if (checked) {
                             setFilledQtys((prev) => ({ ...prev, [item.productId]: 0 }));
@@ -2861,6 +2892,10 @@ export default function MachineStopPage() {
                       />
                       {t("Mark assigned product as unavailable")}
                     </label>
+                    <div className={`rounded-xl border p-3 ${physicallyConfirmed ? "border-emerald-300 bg-emerald-50" : "border-slate-300 bg-white"}`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><strong>{physicallyConfirmed ? tr("Confirmed physical refill","تم تأكيد التعبئة الفعلية") : tr("Awaiting physical confirmation","بانتظار تأكيد التعبئة الفعلية")}</strong><span>{physicallyConfirmed ? tr("Filled","تمت تعبئة")+` ${actualQty}` : tr("Not yet confirmed","غير مؤكد")}</span></div>
+                      {physicallyConfirmed ? <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-sm"><span>{tr("Unfilled from this pickup","المتبقي من استلام هذا الموقع")}: {Math.max(0,(item.pickedForStopQty ?? assignedQty)-actualQty)}</span><button type="button" onClick={()=>invalidateRefillConfirmation(item.productId)} className="min-h-11 font-semibold text-emerald-800 underline">{tr("Change confirmation","تعديل التأكيد")}</button></div> : <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2"><button type="button" disabled={actualQty>maxQty || (Boolean(unavailableProducts[item.productId]) && actualQty!==0)} onClick={()=>setConfirmedRefillProducts(previous=>({...previous,[item.productId]:actualQty}))} className="min-h-12 rounded-lg bg-emerald-700 px-3 text-sm font-bold text-white disabled:opacity-50">{tr(`Confirm ${actualQty} filled`,`تأكيد تعبئة ${actualQty}`)}</button><button type="button" onClick={()=>confirmNoFill(item)} className="min-h-12 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800">{tr("Did not fill (0)","لم أعبئ (0)")}</button></div>}
+                    </div>
                   </div>
                 );
               })}
@@ -3222,7 +3257,7 @@ export default function MachineStopPage() {
             <a href={"#" + stopReadiness.next.anchor}
               onClick={stopReadiness.next.kind === "cleaning" ? () => setShowCleaningChecklist(true) : undefined}
               className="flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-lg bg-emerald-700 px-3 text-center text-sm font-semibold text-white">
-              {stopReadiness.next.kind === "operator-self-review" ? selectionEditsPending ? tr("Resolve selection edits","راجع تعديلات الخانات") : tr("Finish personal review","أكمل المراجعة الشخصية") : stopReadiness.next.kind === "photo" ? tr("Save final photo","احفظ الصورة النهائية") : stopReadiness.next.kind === "cleaning" ? tr("Finish cleaning check","أكمل فحص التنظيف") : tr("Go to next unfinished check", "الانتقال للفحص الناقص التالي")}
+              {stopReadiness.next.kind === "refill-confirmation" ? tr("Confirm refill products","أكد المنتجات المعبأة") : stopReadiness.next.kind === "operator-self-review" ? selectionEditsPending ? tr("Resolve selection edits","راجع تعديلات الخانات") : tr("Finish personal review","أكمل المراجعة الشخصية") : stopReadiness.next.kind === "photo" ? tr("Save final photo","احفظ الصورة النهائية") : stopReadiness.next.kind === "cleaning" ? tr("Finish cleaning check","أكمل فحص التنظيف") : tr("Go to next unfinished check", "الانتقال للفحص الناقص التالي")}
             </a>
           ) : null}
           <button type="button" onClick={handleCompleteStop} disabled={!canSubmitStop} className={`btn-primary min-h-12 min-w-0 flex-1 disabled:cursor-not-allowed disabled:opacity-50 ${!canSubmitStop && !submitting ? "hidden" : ""}`}>
