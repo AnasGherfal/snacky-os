@@ -298,7 +298,7 @@ export async function POST(
   // An existing pending operation wins. Never allow two remote writers to race
   // over the same physical lane when the machine reconnects.
   const { data: pendingLane, error: pendingLaneError } = await admin.from("xy_pending_slot_changes")
-    .select("id,route_id,route_stop_id,target_product_id,target_stock_qty,status")
+    .select("id,route_id,route_stop_id,target_product_id,target_stock_qty,target_price_lyd,status")
     .eq("machine_id", machine.id).eq("slot_code", slotCode).eq("status", "pending")
     .maybeSingle();
   if (pendingLaneError) {
@@ -307,6 +307,9 @@ export async function POST(
   if (pendingLane) {
     if(photoCorrection)return NextResponse.json({success:false,error:"A pending XY change already exists. No photo correction sent."},{status:409});
     if (pendingLane.route_id === routeId && pendingLane.route_stop_id === stopId && pendingLane.target_product_id === productId) {
+      if (requestedPrice !== null && Number(pendingLane.target_price_lyd) !== requestedPrice) {
+        return NextResponse.json({success:false,code:"XY_QUEUED_PRICE_DIFFERS",error:"This lane already has a saved request with a different price. Wait for verification or ask management to resolve it."},{status:409});
+      }
       if (queueOnOffline && verifiedPhysicalSwap && Number(pendingLane.target_stock_qty ?? -1) !== targetStockQty) {
         const { error: correctionError } = await admin.from("xy_pending_slot_changes")
           .update({ target_stock_qty: targetStockQty, updated_at: new Date().toISOString() })
