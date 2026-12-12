@@ -1343,7 +1343,7 @@ export default function MachineStopPage() {
         const initialNotes: Record<string, string> = {};
         const initialUnavailable: Record<string, boolean> = {};
         stopPayload.refillItems?.forEach((item: StopRefillItem) => {
-          const assignedQty = Number(item.assignedQty ?? item.parQty ?? 0);
+          const assignedQty = Math.max(Number(item.assignedQty ?? item.parQty ?? 0), Number(item.pickedForStopQty ?? 0));
           const hasSavedQty = item.filledQty !== null && item.filledQty !== undefined;
           // A smaller confirmed pickup must not become an assumed full nightly refill.
           // Extra units still require an explicit actual physical count per lane.
@@ -2748,6 +2748,9 @@ export default function MachineStopPage() {
                 const assignedQty = Number(item.assignedQty ?? item.parQty ?? 0);
                 const actualQty = filledQtys[item.productId] ?? 0;
                 const physicallyConfirmed = confirmedRefillProducts[item.productId] === actualQty;
+                const xyProductLanes = (stopData.machineLayout ?? []).filter(slot=>slot.productId===item.productId && slot.capacity>0);
+                const xyProductCapacity = xyProductLanes.reduce((sum,slot)=>sum+slot.capacity,0);
+                const capacityWarning = xyLiveState.state==="live" && xyProductLanes.length>0 && actualQty>xyProductCapacity;
                 const difference = actualQty - assignedQty;
                 const maxQty = remainingBagQty(item.productId, actualQty);
                 const laneAllocations = item.hasExactLanePlan === false
@@ -2892,6 +2895,7 @@ export default function MachineStopPage() {
                       />
                       {t("Mark assigned product as unavailable")}
                     </label>
+                    {capacityWarning ? <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{tr(`XY currently shows capacity for ${xyProductCapacity} units of this product, but the refill entry is ${actualQty}. Check the physical lanes and any product changes before confirming.`,`السعة الحالية في XY لهذا المنتج ${xyProductCapacity} والكمية المدخلة ${actualQty}. راجع الخانات الفعلية وأي تغيير للمنتج قبل التأكيد.`)}</p> : null}
                     <div className={`rounded-xl border p-3 ${physicallyConfirmed ? "border-emerald-300 bg-emerald-50" : "border-slate-300 bg-white"}`}>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><strong>{physicallyConfirmed ? tr("Confirmed physical refill","تم تأكيد التعبئة الفعلية") : tr("Awaiting physical confirmation","بانتظار تأكيد التعبئة الفعلية")}</strong><span>{physicallyConfirmed ? tr("Filled","تمت تعبئة")+` ${actualQty}` : tr("Not yet confirmed","غير مؤكد")}</span></div>
                       {physicallyConfirmed ? <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-sm"><span>{tr("Unfilled from this pickup","المتبقي من استلام هذا الموقع")}: {Math.max(0,(item.pickedForStopQty ?? assignedQty)-actualQty)}</span><button type="button" onClick={()=>invalidateRefillConfirmation(item.productId)} className="min-h-11 font-semibold text-emerald-800 underline">{tr("Change confirmation","تعديل التأكيد")}</button></div> : <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2"><button type="button" disabled={actualQty>maxQty || (Boolean(unavailableProducts[item.productId]) && actualQty!==0)} onClick={()=>setConfirmedRefillProducts(previous=>({...previous,[item.productId]:actualQty}))} className="min-h-12 rounded-lg bg-emerald-700 px-3 text-sm font-bold text-white disabled:opacity-50">{tr(`Confirm ${actualQty} filled`,`تأكيد تعبئة ${actualQty}`)}</button><button type="button" onClick={()=>confirmNoFill(item)} className="min-h-12 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-800">{tr("Did not fill (0)","لم أعبئ (0)")}</button></div>}
