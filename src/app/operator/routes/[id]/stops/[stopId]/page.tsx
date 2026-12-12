@@ -848,6 +848,9 @@ export default function MachineStopPage() {
 
   const productById = useMemo(() => new Map((fullProductCatalog ?? stopData?.productOptions ?? []).map((product) => [product.id, product])), [fullProductCatalog, stopData]);
   const latestStopDataRef = useRef<StopData | null>(null);
+  const latestCatalogRef = useRef(fullProductCatalog);
+  useEffect(() => { latestCatalogRef.current = fullProductCatalog; }, [fullProductCatalog]);
+  const xyReadInFlight = useRef(false);
   useEffect(() => { latestStopDataRef.current = stopData; }, [stopData]);
 
   const machineLayoutRows = useMemo(
@@ -859,7 +862,8 @@ export default function MachineStopPage() {
     [stopData?.machineLayout, stopData?.machineCode],
   );
   const refreshLiveXy = useCallback(async () => {
-    if (!routeId || !stopId) return;
+    if (!routeId || !stopId || xyReadInFlight.current) return;
+    xyReadInFlight.current = true;
     // Keep evidence from the same stop visible during a refresh or temporary XY failure.
     setXyLiveState((previous) => ({ ...previous, state: "loading", error: null }));
     try {
@@ -886,14 +890,14 @@ export default function MachineStopPage() {
       const retainConfigured = (slot: MachineLayoutSlot) => hasXyAssignedProduct(slot.vmsProductId) && !excludedCodes.has(xyEvidenceCode(slot.slotCode) ?? "");
       const priorCodes = new Set((latestStopDataRef.current?.machineLayout ?? []).filter(retainConfigured).map(slot=>xyEvidenceCode(slot.slotCode)));
       const configuredRead = data.slots.filter(slot=>hasXyAssignedProduct(slot.vmsProductId)||priorCodes.has(xyEvidenceCode(slot.slotCode)));
-      const catalog = fullProductCatalog ?? latestStopDataRef.current?.productOptions ?? [];
+      const catalog = latestCatalogRef.current ?? latestStopDataRef.current?.productOptions ?? [];
       const initialMerge = mergeOperatorXyLiveLayout(
         (latestStopDataRef.current?.machineLayout ?? []).filter(retainConfigured), configuredRead, catalog, fetchedAt,
       );
       setStopData((current) => {
         if (!current) return current;
         const merged = mergeOperatorXyLiveLayout(
-          (current.machineLayout ?? []).filter(retainConfigured), configuredRead, fullProductCatalog ?? current.productOptions, fetchedAt,
+          (current.machineLayout ?? []).filter(retainConfigured), configuredRead, latestCatalogRef.current ?? current.productOptions, fetchedAt,
         );
         return { ...current, machineLayout: merged.slots };
       });
@@ -908,13 +912,15 @@ export default function MachineStopPage() {
             )
           : null,
       });
-    } catch (cause) {
+    } catch {
       setXyLiveState({
         state: "cached", at: null,
-        error: cause instanceof Error ? cause.message : "XY offline; showing last imported snapshot.",
+        error: tr("Live XY unavailable. Last verified data is still available; retry when connected.", "تعذرت قراءة XY المباشرة. آخر بيانات مؤكدة متاحة؛ أعد المحاولة عند الاتصال."),
       });
+    } finally {
+      xyReadInFlight.current = false;
     }
-  }, [routeId, stopId, fullProductCatalog]);
+  }, [routeId, stopId]);
 
   useEffect(() => {
     if (!loading && stopData?.machineId) void refreshLiveXy();
@@ -3187,35 +3193,37 @@ export default function MachineStopPage() {
         <section id="operator-self-review" className="scroll-mt-24 space-y-3 rounded-2xl border-2 border-slate-300 bg-white p-4" dir={locale==="ar"?"rtl":"ltr"}>
           <div><h2 className="text-lg font-bold">{tr("Review your work before submission (required)","راجع عملك قبل الإرسال (إلزامي)")}</h2><p className="mt-1 text-sm leading-6 text-slate-600">{tr("Inspect the actual machine yourself. Correct any mistakes before checking these items. Your confirmation is saved under your account. No separate XY read is required.","افحص الماكينة بنفسك وصحّح أي خطأ قبل التأكيد. تُحفظ مراجعتك باسمك وتتحمل مسؤولية دقة عملك. لا يلزم إجراء قراءة منفصلة من XY.")}</p></div>
           {selectionEditsPending ? <div className="rounded-lg bg-amber-50 p-3 text-sm text-slate-800"><p>{tr("Resolve these unsaved replacements before completing the stop. Save the correct product, or discard the local edit only if the physical lane and XY already agree.","راجع تغييرات المنتجات غير المحفوظة قبل إنهاء الموقع. احفظ المنتج الصحيح أو ألغِ التعديل المحلي فقط إذا كانت الخانة الفعلية وXY متطابقين.")}</p>{pendingReplacementCodes.map(code => <div key={code} className="mt-2 flex flex-wrap items-center gap-2"><a href={`#machine-selection-${code}`} className="font-bold underline">{tr("Selection","الخانة")} {code}</a><button type="button" disabled={selectionSaveStatuses[code]?.status==="saving"} onClick={()=>discardSelectionDraft(code)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 disabled:opacity-50">{tr("Discard local edit","إلغاء التعديل المحلي")}</button></div>)}</div> : null}
-          {(finalPhotoSaving||!persistedMachinePhotoReady&&!stopData.hasCompletionPhoto)?<p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700">{tr("Save the final photo before confirming your review.","احفظ الصورة النهائية قبل تأكيد المراجعة.")}</p>:null}
+          {(finalPhotoSaving||!persistedMachinePhotoReady&&!stopData.hasCompletionPhoto)?<a href="#refill-proof" className="block rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm font-semibold text-emerald-800">{tr("Save the final photo to unlock the photo check →","احفظ الصورة النهائية لتأكيد فحص الصورة")}</a>:null}
           <details className="rounded-lg border border-slate-200 p-3 text-xs leading-5 text-slate-700"><summary className="cursor-pointer font-semibold">{tr("Accountability and deductions","المسؤولية والخصومات")}</summary><p className="mt-2">{tr("Incorrect products, flavours, quantities or prices after confirming the review constitute an operational violation when caused by negligence or failure to review, and may result in a financial deduction under the approved violations policy, following management review and approval. A technical XY error alone is not grounds for a deduction.","عدم مطابقة الأصناف أو النكهات أو الكميات أو الأسعار بعد تأكيد المراجعة يُعد مخالفة تشغيلية إذا كان ناتجاً عن الإهمال أو عدم المراجعة، ويترتب عليه خصم مالي وفق لائحة المخالفات المعتمدة بعد مراجعة الإدارة واعتمادها. الخطأ التقني في XY وحده لا يُعد سبباً للخصم.")}</p></details>
-          {OPERATOR_SELF_REVIEW_CHECKS.map(check=>{const labels:Record<OperatorSelfReviewCheck,string>={products:tr("I checked every physical selection: correct product and flavour, no mixed, expired or damaged items.","راجعت كل خانة فعلياً: الصنف والنكهة صحيحان ولا توجد منتجات مختلطة أو تالفة أو منتهية."),quantities:tr("I counted the actual refill and recorded the quantities and returns accurately in Snacky OS.","راجعت كميات التعبئة الفعلية والمرتجعات وسجلتها بدقة في سناكي."),machine_screen:tr("I checked product assignments, quantities and selling prices on the machine screen wherever available, corrected errors and documented any technical problem.","راجعت الأصناف والكميات والأسعار على شاشة الماكينة متى كانت متاحة وصححت الأخطاء ووثقت أي مشكلة تقنية."),proof_photo:tr("I reviewed the final photo; it clearly shows the actual machine after refill and cleaning.","راجعت الصورة النهائية وهي تُظهر حالة الماكينة الفعلية بعد التعبئة والتنظيف."),accountability:tr("I acknowledge that I have reviewed my work in full and accept responsibility for mistakes caused by negligence or failure to review, including deductions approved by management under the violations policy.","أقرّ بأنني راجعت عملي بالكامل، وأتحمل مسؤولية الأخطاء الناتجة عن الإهمال أو عدم المراجعة، وما يترتب عليها من خصومات تعتمدها الإدارة وفق لائحة المخالفات.")};return <label key={check} className="flex min-h-14 items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-medium"><input type="checkbox" className="mt-1 size-5 shrink-0" disabled={submitting||(check==="proof_photo"&&(finalPhotoSaving||(!persistedMachinePhotoReady&&!stopData.hasCompletionPhoto)))} checked={selfReviewChecks.includes(check)} onChange={event=>setSelfReview({key:selfReviewKey,checks:event.target.checked?[...selfReviewChecks.filter(value=>value!==check),check]:selfReviewChecks.filter(value=>value!==check)})}/><span>{labels[check]}</span></label>;})}
+          {OPERATOR_SELF_REVIEW_CHECKS.map(check=>{const labels:Record<OperatorSelfReviewCheck,string>={products:tr("I checked every physical selection: correct product and flavour, no mixed, expired or damaged items.","راجعت كل خانة فعلياً: الصنف والنكهة صحيحان ولا توجد منتجات مختلطة أو تالفة أو منتهية."),quantities:tr("I counted the actual refill and recorded the quantities and returns accurately in Snacky OS.","راجعت كميات التعبئة الفعلية والمرتجعات وسجلتها بدقة في سناكي."),machine_screen:tr("I checked product assignments, quantities and selling prices on the machine screen wherever available, corrected errors and documented any technical problem.","راجعت الأصناف والكميات والأسعار على شاشة الماكينة متى كانت متاحة وصححت الأخطاء ووثقت أي مشكلة تقنية."),proof_photo:tr("I reviewed the final photo; it clearly shows the actual machine after refill and cleaning.","راجعت الصورة النهائية وهي تُظهر حالة الماكينة الفعلية بعد التعبئة والتنظيف."),accountability:tr("I acknowledge that I have reviewed my work in full and accept responsibility for mistakes caused by negligence or failure to review, including deductions approved by management under the violations policy.","أقرّ بأنني راجعت عملي بالكامل، وأتحمل مسؤولية الأخطاء الناتجة عن الإهمال أو عدم المراجعة، وما يترتب عليها من خصومات تعتمدها الإدارة وفق لائحة المخالفات.")};return <label key={check} className={`flex min-h-14 cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm font-medium ${selfReviewChecks.includes(check)?"border-emerald-300 bg-emerald-50":"border-slate-200 bg-white"}`}><input type="checkbox" className="mt-1 size-6 shrink-0 accent-emerald-700" disabled={submitting||(check==="proof_photo"&&(finalPhotoSaving||(!persistedMachinePhotoReady&&!stopData.hasCompletionPhoto)))} checked={selfReviewChecks.includes(check)} onChange={event=>setSelfReview({key:selfReviewKey,checks:event.target.checked?[...selfReviewChecks.filter(value=>value!==check),check]:selfReviewChecks.filter(value=>value!==check)})}/><span>{labels[check]}</span></label>;})}
           <p role="status" className={selfReviewReady?"text-sm font-semibold text-emerald-700":"text-sm font-semibold text-amber-800"}>{selfReviewReady?tr("Personal review confirmed. You are responsible for the accuracy of the submitted work.","تم تأكيد المراجعة الشخصية. أنت مسؤول عن دقة العمل المرسل."):tr(`${selfReviewChecks.length}/${OPERATOR_SELF_REVIEW_CHECKS.length} checks confirmed`,`تم تأكيد ${selfReviewChecks.length}/${OPERATOR_SELF_REVIEW_CHECKS.length} من البنود`)}</p>
         </section>
-        <div className="sticky bottom-0 z-20 -mx-3 flex flex-col gap-1.5 border-t border-slate-200 bg-white px-3 py-2 shadow-lg sm:mx-0 sm:rounded-xl sm:border sm:px-4">
+        <div className="sticky bottom-0 z-20 min-w-0 rounded-t-xl border border-slate-200 bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg">
           <p aria-live="polite" className={stopReadiness.remainingCount > 0 ? "text-sm font-semibold text-amber-900" : "text-sm font-semibold text-emerald-800"}>
             {submitting ? tr("Saving actual stock and completing stop…", "جارٍ حفظ المخزون الفعلي وإنهاء الموقع…")
               : finalPhotoSaving ? tr("Saving machine photo…", "جارٍ حفظ صورة الجهاز…")
               : stopReadiness.remainingCount > 0
-                ? tr(String(stopReadiness.remainingCount) + " check(s) remaining.", "متبقي " + stopReadiness.remainingCount + " من الفحوصات.")
+                ? tr(`${stopReadiness.completedCount}/${stopReadiness.steps.length} steps complete`, `تم ${stopReadiness.completedCount} من ${stopReadiness.steps.length} خطوات`)
                 : tr("Ready. Actual quantities save on Complete Stop.", "جاهز. تُحفظ الكميات الفعلية عند إنهاء الموقع.")}
           </p>
-          {(!banknoteTopup || stopData.banknoteTopupUnavailable) && !submitting && !finalPhotoSaving ? (
-            <a href="#banknote-topup" className="flex min-h-10 items-center justify-center rounded-lg border border-slate-300 px-3 py-1 text-center text-sm font-semibold text-slate-800">
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+          {stopReadiness.next?.kind === "banknote-topup" && !submitting && !finalPhotoSaving ? (
+            <a href="#banknote-topup" className="flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-lg bg-emerald-700 px-3 py-1 text-center text-sm font-semibold text-white">
               {tr("Required: record the 1 LYD change notes (even 0)", "إلزامي: سجّل أوراق الفكة حتى لو صفر")}
             </a>
           ) : null}
           {stopReadiness.next && stopReadiness.next.kind !== "banknote-topup" && !submitting && !finalPhotoSaving ? (
             <a href={"#" + stopReadiness.next.anchor}
               onClick={stopReadiness.next.kind === "cleaning" ? () => setShowCleaningChecklist(true) : undefined}
-              className="btn-secondary flex min-h-11 items-center justify-center text-center">
-              {tr("Go to next unfinished check", "الانتقال للفحص الناقص التالي")}
+              className="flex min-h-11 min-w-0 flex-1 items-center justify-center rounded-lg bg-emerald-700 px-3 text-center text-sm font-semibold text-white">
+              {stopReadiness.next.kind === "operator-self-review" ? selectionEditsPending ? tr("Resolve selection edits","راجع تعديلات الخانات") : tr("Finish personal review","أكمل المراجعة الشخصية") : stopReadiness.next.kind === "photo" ? tr("Save final photo","احفظ الصورة النهائية") : stopReadiness.next.kind === "cleaning" ? tr("Finish cleaning check","أكمل فحص التنظيف") : tr("Go to next unfinished check", "الانتقال للفحص الناقص التالي")}
             </a>
           ) : null}
-          <button type="button" onClick={handleCompleteStop} disabled={!canSubmitStop} className="btn-primary min-h-12 w-full disabled:cursor-not-allowed disabled:opacity-50">
+          <button type="button" onClick={handleCompleteStop} disabled={!canSubmitStop} className={`btn-primary min-h-12 min-w-0 flex-1 disabled:cursor-not-allowed disabled:opacity-50 ${!canSubmitStop && !submitting ? "hidden" : ""}`}>
             {submitting ? `${t("Saving")}...` : t("Complete Stop")}
           </button>
-          <Link href={routeHref} className="py-1 text-center text-sm text-slate-600 underline">{tr("Back to route", "العودة للجولة")}</Link>
+          <Link href={routeHref} className="shrink-0 px-1 py-2 text-sm text-slate-600 underline">{tr("Back to route", "العودة للجولة")}</Link>
+          </div>
         </div>
 
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
