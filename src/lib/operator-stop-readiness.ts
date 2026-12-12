@@ -93,3 +93,11 @@ export type OperatorSelfReviewCheck = typeof OPERATOR_SELF_REVIEW_CHECKS[number]
 export function operatorSelfReviewComplete(value:unknown):boolean{
  return Array.isArray(value)&&value.length===OPERATOR_SELF_REVIEW_CHECKS.length&&OPERATOR_SELF_REVIEW_CHECKS.every(check=>value.includes(check));
 }
+
+/** A physical declaration must match each submitted total and cover all planned/picked products. */
+export function physicalRefillConfirmationComplete(requiredIds: Iterable<string>, filledItems: readonly {productId:string;quantity:number}[], value: unknown): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return filledItems.length===0 && [...requiredIds].length===0;
+  const confirmations = value as Record<string,unknown>;
+  const submitted = new Map(filledItems.map(item=>[String(item.productId),item.quantity]));
+  return submitted.size===filledItems.length && [...requiredIds].every(id=>submitted.has(id)) && filledItems.every(item=>Number.isSafeInteger(item.quantity) && item.quantity>=0 && Object.hasOwn(confirmations,item.productId) && confirmations[item.productId]===item.quantity);
+}
