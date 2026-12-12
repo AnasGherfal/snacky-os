@@ -2,7 +2,7 @@
  * Stock, proof and cash commit remain authoritative on the server.
  * No additional XY screenshot or manual quantity-save step is introduced.
  */
-export type StopReadinessKind = "cleaning" | "photo" | "smart-return" | "smart-xy" | "compressor" | "cash" | "final-machine-review" | "photo-inspection" | "operator-self-review" | "banknote-topup";
+export type StopReadinessKind = "refill-confirmation" | "cleaning" | "photo" | "smart-return" | "smart-xy" | "compressor" | "cash" | "final-machine-review" | "photo-inspection" | "operator-self-review" | "banknote-topup";
 export type StopReadinessStep = {
   kind: StopReadinessKind;
   anchor: string;
@@ -10,6 +10,8 @@ export type StopReadinessStep = {
 };
 
 export type StopReadinessInput = {
+  refillConfirmationRequired?: boolean;
+  refillConfirmationReady?: boolean;
   cleaningDone: boolean;
   savedPhoto: boolean;
   selectedPhoto: boolean;
@@ -36,6 +38,7 @@ export type StopReadinessInput = {
 
 export function getStopCompletionReadiness(input: StopReadinessInput) {
   const steps: StopReadinessStep[] = [
+    ...(input.refillConfirmationRequired ? [{kind: "refill-confirmation" as const, anchor: "actual-refill", done: input.refillConfirmationReady === true}] : []),
     {kind: "cleaning", anchor: "cleaning-checklist", done: input.cleaningDone},
     {
       kind: "photo", anchor: "refill-proof",
