@@ -428,3 +428,26 @@ test("operator edits a single focused lane and price controls are progressive",(
  assert.ok(page.includes('latestCatalogRef.current'));
  assert.ok(page.includes('Resolve selection edits'));
 });
+
+
+test("selection search opens matching rows and cannot accidentally bulk edit a filtered shelf",()=>{
+ const editor=read("src/components/operator/MachineStockQuickEditor.tsx");
+ assert.ok(editor.includes('Find lane number or product'));
+ assert.ok(editor.includes('String(Number(slot.slotCode))'));
+ assert.ok(editor.includes('const open = filtering ||'));
+ assert.ok(editor.includes('filtering ? usable.filter(laneMatches) : usable'));
+ assert.ok(editor.includes('{!filtering ? <><input'));
+ assert.ok(editor.includes('editedCodes.has(slot.slotCode) || errorCodes.includes(slot.slotCode) || pendingCodes.includes(slot.slotCode)'));
+});
+
+test("lost response recovery only acknowledges a matching durable ordinary product relabel",()=>{
+ const api=read("src/app/api/operator/routes/[id]/stops/[stopId]/xy-slot-product/route.ts");
+ const start=api.indexOf('if (queueOnOffline && !smartRouteSwapRequested && !quantityEdited && !verifiedPhysicalSwap && !photoCorrection && body.expectedVmsProductId != null)');
+ const end=api.indexOf('const beforeLayout = await readXyMachineLayout',start);
+ assert.ok(start>0&&end>start);
+ const recovery=api.slice(start,end);
+ for(const condition of ['replay.route_id === routeId','replay.route_stop_id === stopId','replay.target_product_id === productId','String(replay.target_vms_product_id) === String(mapping.vms_product_id)','String(replay.previous_vms_product_id) === String(body.expectedVmsProductId).trim()','Number(replay.target_stock_qty) === Number(replay.previous_stock_qty)','Number(replay.target_price_lyd) === requestedPrice','!replay.smart_route_swap','verified:false,queued:true']) assert.ok(recovery.includes(condition),condition);
+ assert.ok(!recovery.includes('setXySlotProduct('));
+ assert.ok(api.includes('XY_QUEUED_PRICE_DIFFERS'));
+ assert.ok(api.indexOf('canAccessOperatorRoute(routeAccessProfile')<start);
+});
