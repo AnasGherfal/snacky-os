@@ -2350,6 +2350,7 @@ export async function completeStop({
   routeId,
   machineId,
   filledItems,
+  physicalRefillConfirmations,
   extraItems = [],
   missingProducts = [],
   cashCollected,
@@ -2374,6 +2375,7 @@ export async function completeStop({
   cashBagId?: string;
   banknoteTopup?: BanknoteTopup;
   manualReview?: unknown;
+  physicalRefillConfirmations?: unknown;
   notes?: string;
   completionPhotoUrl?: string | null;
   completionPhotoPath?: string | null;
@@ -2467,10 +2469,28 @@ export async function completeStop({
         expectedCash: null, routeId, stopId, code: "OPERATOR_SELF_REVIEW_REQUIRED",
       });
     }
+    if (!isRouteStopDoneStatus(stop.status)) {
+      // A declaration must cover the canonical plan, not just whichever lines
+      // the client happened to submit. Never infer confirmation from pickup.
+      const {data: refillPlan, error: refillPlanError} = await completionWorkflowClient
+        .from("route_stop_items").select("product_id, planned_quantity, picked_quantity").eq("route_stop_id",stopId);
+      if (refillPlanError) throwActionError(refillPlanError,"Could not verify the assigned refill products.");
+      const requiredIds = new Set((refillPlan ?? []).filter(row=>Number(row.planned_quantity ?? 0)>0 || Number(row.picked_quantity ?? 0)>0).map(row=>String(row.product_id)));
+      const confirmations = physicalRefillConfirmations && typeof physicalRefillConfirmations === "object" && !Array.isArray(physicalRefillConfirmations)
+        ? physicalRefillConfirmations as Record<string,unknown> : {};
+      const submitted = new Map(normalizedFilledItems.map(item=>[String(item.productId),item.quantity]));
+      if (submitted.size !== normalizedFilledItems.length || [...requiredIds].some(id=>!submitted.has(id))
+        || normalizedFilledItems.some(item=>!Object.hasOwn(confirmations,item.productId) || typeof confirmations[item.productId] !== "number" || confirmations[item.productId] !== item.quantity)) {
+        return actionFailure("Confirm the physical refill quantity for every assigned product, including zero. Refresh the app if the refill list has changed.", {
+          expectedCash:null,routeId,stopId,code:"PHYSICAL_REFILL_CONFIRMATION_REQUIRED",
+        });
+      }
+    }
     const operatorSelfReview = operatorSelfReviewComplete(manualReview) ? {
       version: 1, checks: [...OPERATOR_SELF_REVIEW_CHECKS], actor_user_id: profile?.id ?? null,
       actor_team_member_id: profile?.team_member_id ?? null, confirmed_at: requestedCompletionAt,
       source: "operator_declaration", automatic_inspection: false,
+      ...(physicalRefillConfirmations && typeof physicalRefillConfirmations === "object" ? {physical_refill_confirmations:physicalRefillConfirmations} : {}),
     } : null;
 
     const suppliedBanknotes = banknoteTopup === undefined ? null : parseBanknoteTopup(banknoteTopup);
