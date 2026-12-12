@@ -702,7 +702,8 @@ export default function MachineStopPage() {
   const [selectionProductIds, setSelectionProductIds] = useState<Record<string, string>>({});
   const [xyLayoutEvidence, setXyLayoutEvidence] = useState<{routeId:string;stopId:string;evidence:XyLayoutEvidence}|null>(null);
   const [xyLiveState, setXyLiveState] = useState<{ state: "loading" | "live" | "partial" | "cached"; at: string | null; error: string | null }>({ state: "loading", at: null, error: null });
-  const [selectionSaveStatuses, setSelectionSaveStatuses] = useState<Record<string, { status: "saving" | "pending" | "verified" | "error"; message?: string }>>({});
+  const [selectionSaveStatuses, setSelectionSaveStatuses] = useState<Record<string, { status: "saving" | "pending" | "verified" | "error"; message?: string; requested?: { productName?: string; finalQty?: number; priceLyd?: number } }>>({});
+  const [selectionFocus, setSelectionFocus] = useState<{code:string; request:number}|null>(null);
   const [showAdvancedLayout, setShowAdvancedLayout] = useState(false);
   const [lineNotes, setLineNotes] = useState<Record<string, string>>({});
   const [unavailableProducts, setUnavailableProducts] = useState<Record<string, boolean>>({});
@@ -1564,6 +1565,7 @@ export default function MachineStopPage() {
           : tr("Saved in Snacky. XY sync pending in background.", "تم الحفظ في سناكي. المزامنة مع XY جارية في الخلفية.");
       setSelectionSaveStatuses((current) => ({ ...current, [slotCode]: {
         status: verified ? "verified" : "pending", message: savedMessage,
+        requested: { ...(productChanged ? {productName: productById.get(chosenProductId)?.name ?? tr("Selected product","المنتج المختار")} : {}), ...(hasStock ? {finalQty: selectionFinalQtys[slotCode]} : {}), ...(hasPrice ? {priceLyd: selectionPrices[slotCode]} : {}) },
       }}));
       setSelectionFinalQtys((current) => { const next = { ...current }; delete next[slotCode]; return next; });
       setSelectionPrices((current) => { const next = { ...current }; delete next[slotCode]; return next; });
@@ -1906,7 +1908,7 @@ export default function MachineStopPage() {
   if (isRouteStopDoneStatus(stopData.stopStatus)) {
     const stopWasCompleted = stopData.stopStatus === ROUTE_STOP_COMPLETED_STATUS;
     return (
-      <div className="max-w-5xl space-y-6">
+      <div className="min-w-0 max-w-5xl space-y-4">
         <PageHeader
           title={stopData.machineName}
           subtitle={`${stopData.machineCode} - ${stopData.location}`}
@@ -1979,6 +1981,9 @@ export default function MachineStopPage() {
 
         <DraftRestoreBanner pendingDraft={localDraft.pendingDraft} onRestore={localDraft.restoreDraft} onDiscard={localDraft.discardDraft} />
         {!localDraft.pendingDraft ? <DraftSaveStatus status={localDraft.status} /> : null}
+        <nav aria-label={tr("Machine visit sections","أقسام زيارة الماكينة")} className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1 text-center text-xs font-semibold text-slate-800 sm:text-sm">
+          <a href="#actual-refill" className="flex min-h-12 items-center justify-center rounded-lg bg-slate-100 px-1">{tr("1. Refill","١. التعبئة")}</a><a href="#machine-selections" className="flex min-h-12 items-center justify-center rounded-lg bg-slate-100 px-1">{tr("2. XY settings","٢. إعدادات XY")}</a><a href="#banknote-topup" className="flex min-h-12 items-center justify-center rounded-lg bg-slate-100 px-1">{tr("3. Finish visit","٣. إنهاء الزيارة")}</a>
+        </nav>
         <RouteStopQuickActions />
         <StopCompletionReadinessCard
           steps={stopReadiness.steps}
@@ -2095,6 +2100,7 @@ export default function MachineStopPage() {
                 {xyLayoutEvidence?.routeId===routeId && xyLayoutEvidence.stopId===stopId ? <MachineLayoutEvidence evidence={xyLayoutEvidence.evidence} ar={locale==="ar"}/> : null}
                 <MachineStockQuickEditor
           rows={machineLayoutRows}
+          focusRequest={selectionFocus}
           values={selectionFinalQtys}
           onChange={setSelectionFinalQtys}
           prices={selectionPrices}
@@ -2686,7 +2692,7 @@ export default function MachineStopPage() {
           </section>
         ) : null}
 
-        <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+        <section id="actual-refill" className="scroll-mt-24 overflow-hidden rounded-lg border border-slate-200 bg-white">
           <div className="border-b border-slate-200 bg-slate-50 p-4 md:p-6">
             <h2 className="text-lg font-semibold">{t("Assigned products")}</h2>
             <p className="mt-1 text-sm text-slate-500">{t("Record actual quantities. Differences from the plan are tracked for review.")}</p>
@@ -3192,7 +3198,7 @@ export default function MachineStopPage() {
 
         <section id="operator-self-review" className="scroll-mt-24 space-y-3 rounded-2xl border-2 border-slate-300 bg-white p-4" dir={locale==="ar"?"rtl":"ltr"}>
           <div><h2 className="text-lg font-bold">{tr("Review your work before submission (required)","راجع عملك قبل الإرسال (إلزامي)")}</h2><p className="mt-1 text-sm leading-6 text-slate-600">{tr("Inspect the actual machine yourself. Correct any mistakes before checking these items. Your confirmation is saved under your account. No separate XY read is required.","افحص الماكينة بنفسك وصحّح أي خطأ قبل التأكيد. تُحفظ مراجعتك باسمك وتتحمل مسؤولية دقة عملك. لا يلزم إجراء قراءة منفصلة من XY.")}</p></div>
-          {selectionEditsPending ? <div className="rounded-lg bg-amber-50 p-3 text-sm text-slate-800"><p>{tr("Resolve these unsaved replacements before completing the stop. Save the correct product, or discard the local edit only if the physical lane and XY already agree.","راجع تغييرات المنتجات غير المحفوظة قبل إنهاء الموقع. احفظ المنتج الصحيح أو ألغِ التعديل المحلي فقط إذا كانت الخانة الفعلية وXY متطابقين.")}</p>{pendingReplacementCodes.map(code => <div key={code} className="mt-2 flex flex-wrap items-center gap-2"><a href={`#machine-selection-${code}`} className="font-bold underline">{tr("Selection","الخانة")} {code}</a><button type="button" disabled={selectionSaveStatuses[code]?.status==="saving"} onClick={()=>discardSelectionDraft(code)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 disabled:opacity-50">{tr("Discard local edit","إلغاء التعديل المحلي")}</button></div>)}</div> : null}
+          {selectionEditsPending ? <div className="rounded-lg bg-amber-50 p-3 text-sm text-slate-800"><p>{tr("Resolve these unsaved replacements before completing the stop. Save the correct product, or discard the local edit only if the physical lane and XY already agree.","راجع تغييرات المنتجات غير المحفوظة قبل إنهاء الموقع. احفظ المنتج الصحيح أو ألغِ التعديل المحلي فقط إذا كانت الخانة الفعلية وXY متطابقين.")}</p>{pendingReplacementCodes.map(code => <div key={code} className="mt-2 flex flex-wrap items-center gap-2"><button type="button" onClick={()=>setSelectionFocus(previous=>({code,request:(previous?.request??0)+1}))} className="min-h-11 font-bold text-emerald-800 underline">{tr("Open lane","افتح الخانة")} {code}</button><button type="button" disabled={selectionSaveStatuses[code]?.status==="saving"} onClick={()=>discardSelectionDraft(code)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 disabled:opacity-50">{tr("Discard local edit","إلغاء التعديل المحلي")}</button></div>)}</div> : null}
           {(finalPhotoSaving||!persistedMachinePhotoReady&&!stopData.hasCompletionPhoto)?<a href="#refill-proof" className="block rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm font-semibold text-emerald-800">{tr("Save the final photo to unlock the photo check →","احفظ الصورة النهائية لتأكيد فحص الصورة")}</a>:null}
           <details className="rounded-lg border border-slate-200 p-3 text-xs leading-5 text-slate-700"><summary className="cursor-pointer font-semibold">{tr("Accountability and deductions","المسؤولية والخصومات")}</summary><p className="mt-2">{tr("Incorrect products, flavours, quantities or prices after confirming the review constitute an operational violation when caused by negligence or failure to review, and may result in a financial deduction under the approved violations policy, following management review and approval. A technical XY error alone is not grounds for a deduction.","عدم مطابقة الأصناف أو النكهات أو الكميات أو الأسعار بعد تأكيد المراجعة يُعد مخالفة تشغيلية إذا كان ناتجاً عن الإهمال أو عدم المراجعة، ويترتب عليه خصم مالي وفق لائحة المخالفات المعتمدة بعد مراجعة الإدارة واعتمادها. الخطأ التقني في XY وحده لا يُعد سبباً للخصم.")}</p></details>
           {OPERATOR_SELF_REVIEW_CHECKS.map(check=>{const labels:Record<OperatorSelfReviewCheck,string>={products:tr("I checked every physical selection: correct product and flavour, no mixed, expired or damaged items.","راجعت كل خانة فعلياً: الصنف والنكهة صحيحان ولا توجد منتجات مختلطة أو تالفة أو منتهية."),quantities:tr("I counted the actual refill and recorded the quantities and returns accurately in Snacky OS.","راجعت كميات التعبئة الفعلية والمرتجعات وسجلتها بدقة في سناكي."),machine_screen:tr("I checked product assignments, quantities and selling prices on the machine screen wherever available, corrected errors and documented any technical problem.","راجعت الأصناف والكميات والأسعار على شاشة الماكينة متى كانت متاحة وصححت الأخطاء ووثقت أي مشكلة تقنية."),proof_photo:tr("I reviewed the final photo; it clearly shows the actual machine after refill and cleaning.","راجعت الصورة النهائية وهي تُظهر حالة الماكينة الفعلية بعد التعبئة والتنظيف."),accountability:tr("I acknowledge that I have reviewed my work in full and accept responsibility for mistakes caused by negligence or failure to review, including deductions approved by management under the violations policy.","أقرّ بأنني راجعت عملي بالكامل، وأتحمل مسؤولية الأخطاء الناتجة عن الإهمال أو عدم المراجعة، وما يترتب عليها من خصومات تعتمدها الإدارة وفق لائحة المخالفات.")};return <label key={check} className={`flex min-h-14 cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm font-medium ${selfReviewChecks.includes(check)?"border-emerald-300 bg-emerald-50":"border-slate-200 bg-white"}`}><input type="checkbox" className="mt-1 size-6 shrink-0 accent-emerald-700" disabled={submitting||(check==="proof_photo"&&(finalPhotoSaving||(!persistedMachinePhotoReady&&!stopData.hasCompletionPhoto)))} checked={selfReviewChecks.includes(check)} onChange={event=>setSelfReview({key:selfReviewKey,checks:event.target.checked?[...selfReviewChecks.filter(value=>value!==check),check]:selfReviewChecks.filter(value=>value!==check)})}/><span>{labels[check]}</span></label>;})}
