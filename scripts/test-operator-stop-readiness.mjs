@@ -171,3 +171,19 @@ test("normal operator completion requires personal review, not mandatory XY read
  assert.match(api,/mode==="review_exception" \|\| mode==="operator_declaration"\)\?\{auto_sync_eligible:false\}/);
  assert.match(api,/snacky_xy_zero_fill_conflicts_v1/);
 });
+
+
+test("failed local XY replacements can be recovered without blocking unrelated review checks",()=>{
+ const page=readFileSync("src/app/operator/routes/[id]/stops/[stopId]/page.tsx","utf8");
+ const editor=readFileSync("src/components/operator/MachineStockQuickEditor.tsx","utf8");
+ assert.ok(page.includes('selectionProductIds[code] !== slot.productId'));
+ assert.ok(page.includes('if (selectionEditsPending)'));
+ assert.ok(page.includes('operatorSelfReviewReady: selfReviewReady && !selectionEditsPending'));
+ assert.ok(page.includes('selectionSaveInFlight.current.has(slotCode)'));
+ assert.ok(page.includes('onDiscardSelection={discardSelectionDraft}'));
+ assert.ok(page.includes('This does not undo any already submitted XY command.'));
+ assert.ok(!page.includes('disabled={submitting||finalPhotoSaving||selectionEditsPending'));
+ assert.ok(editor.includes('actualReplacementCodes.has(slot.slotCode)'));
+ assert.ok(editor.includes('onClick={() => onDiscardSelection(slot.slotCode)}'));
+ assert.ok(editor.includes('grid-cols-1 items-start'));
+});
