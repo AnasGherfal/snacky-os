@@ -236,7 +236,7 @@ function logOptionalStopDataIssue({
 function responseStatusForCompleteStop(result: { success: boolean; error?: string; code?: string }) {
   if (result.success) return 200;
   const code = String(result.code ?? "");
-  if (code === "BANKNOTE_TOPUP_REQUIRED" || code === "OPERATOR_SELF_REVIEW_REQUIRED") return 428;
+  if (code === "BANKNOTE_TOPUP_REQUIRED" || code === "OPERATOR_SELF_REVIEW_REQUIRED" || code === "PHYSICAL_REFILL_CONFIRMATION_REQUIRED") return 428;
   const text = `${code} ${result.error ?? ""}`.toLowerCase();
   if (text.includes("session") || text.includes("sign in")) return 401;
   if (code === "42501" || text.includes("permission") || text.includes("authorized")) return 403;
@@ -842,7 +842,7 @@ export async function GET(
       availableByProduct.set(productId, Math.max(0, (bagBalanceByProduct.get(productId) ?? 0) + (currentStopFilledByProduct.get(productId) ?? 0)));
     });
 
-    const activeLineItems = lineItems.filter((item) => item.assignedQty > 0);
+    const activeLineItems = lineItems.filter((item) => item.assignedQty > 0 || Number(item.pickedForStopQty ?? 0) > 0);
     const latestMachineStockRows = latestStockResult.error ? [] : (latestStockResult.data ?? []) as MachineProductSignalRow[];
     const activeImportBatchId = latestMachineStockRows
       .map((row) => String(row.import_batch_id ?? "").trim())
@@ -1414,6 +1414,7 @@ export async function POST(
       routeId,
       machineId,
       filledItems,
+      physicalRefillConfirmations: payload.physicalRefillConfirmations,
       extraItems,
       missingProducts,
       // The cash-step API has already persisted the bag or exception, and

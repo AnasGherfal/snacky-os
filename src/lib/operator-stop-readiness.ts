@@ -2,7 +2,7 @@
  * Stock, proof and cash commit remain authoritative on the server.
  * No additional XY screenshot or manual quantity-save step is introduced.
  */
-export type StopReadinessKind = "cleaning" | "photo" | "smart-return" | "smart-xy" | "compressor" | "cash" | "final-machine-review" | "photo-inspection" | "operator-self-review" | "banknote-topup";
+export type StopReadinessKind = "refill-confirmation" | "cleaning" | "photo" | "smart-return" | "smart-xy" | "compressor" | "cash" | "final-machine-review" | "photo-inspection" | "operator-self-review" | "banknote-topup";
 export type StopReadinessStep = {
   kind: StopReadinessKind;
   anchor: string;
@@ -10,6 +10,8 @@ export type StopReadinessStep = {
 };
 
 export type StopReadinessInput = {
+  refillConfirmationRequired?: boolean;
+  refillConfirmationReady?: boolean;
   cleaningDone: boolean;
   savedPhoto: boolean;
   selectedPhoto: boolean;
@@ -36,6 +38,7 @@ export type StopReadinessInput = {
 
 export function getStopCompletionReadiness(input: StopReadinessInput) {
   const steps: StopReadinessStep[] = [
+    ...(input.refillConfirmationRequired ? [{kind: "refill-confirmation" as const, anchor: "actual-refill", done: input.refillConfirmationReady === true}] : []),
     {kind: "cleaning", anchor: "cleaning-checklist", done: input.cleaningDone},
     {
       kind: "photo", anchor: "refill-proof",
@@ -89,4 +92,12 @@ export const OPERATOR_SELF_REVIEW_CHECKS = ["products","quantities","machine_scr
 export type OperatorSelfReviewCheck = typeof OPERATOR_SELF_REVIEW_CHECKS[number];
 export function operatorSelfReviewComplete(value:unknown):boolean{
  return Array.isArray(value)&&value.length===OPERATOR_SELF_REVIEW_CHECKS.length&&OPERATOR_SELF_REVIEW_CHECKS.every(check=>value.includes(check));
+}
+
+/** A physical declaration must match each submitted total and cover all planned/picked products. */
+export function physicalRefillConfirmationComplete(requiredIds: Iterable<string>, filledItems: readonly {productId:string;quantity:number}[], value: unknown): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return filledItems.length===0 && [...requiredIds].length===0;
+  const confirmations = value as Record<string,unknown>;
+  const submitted = new Map(filledItems.map(item=>[String(item.productId),item.quantity]));
+  return submitted.size===filledItems.length && [...requiredIds].every(id=>submitted.has(id)) && filledItems.every(item=>Number.isSafeInteger(item.quantity) && item.quantity>=0 && Object.hasOwn(confirmations,item.productId) && confirmations[item.productId]===item.quantity);
 }

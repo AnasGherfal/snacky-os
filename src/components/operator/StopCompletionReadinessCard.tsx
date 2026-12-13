@@ -3,6 +3,7 @@
 import type { StopReadinessKind, StopReadinessStep } from "@/lib/operator-stop-readiness";
 
 const titles: Record<StopReadinessKind, {en:string; ar:string}> = {
+  "refill-confirmation": {en:"Confirm actual refill products", ar:"تأكيد المنتجات المعبأة فعلياً"},
   cleaning: { en: "Cleaning and final check", ar: "التنظيف والفحص النهائي" },
   photo: { en: "Final machine photo", ar: "الصورة النهائية للجهاز" },
   "smart-return": { en: "Return replaced products", ar: "إرجاع المنتجات المستبدلة" },
