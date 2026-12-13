@@ -1,3 +1,5 @@
+import { loadCashChangeNotes } from "@/lib/banknote-topup-report";
+import { CashChangeNotesSummary } from "@/components/cash/CashChangeNotesSummary";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ErrorState, PageHeader, SecondaryButton } from "@/components/ui";
@@ -57,6 +59,7 @@ export default async function CompareCashWithXyPage({
   const savedForDifferentPeriod=Boolean(window.existing && !window.existingMatchesCurrentWindow);
   const provisional=window.quality==="provisional";
   const {target}=window;
+  const changeNotes=await loadCashChangeNotes([target.id]).then(m=>m.get(target.id)??null).catch(()=>undefined);
   const status=window.existing;
   const difference=status?.difference_lyd??null;
   const selectedTimeUncertain=target.timeUncertain;
@@ -145,6 +148,7 @@ export default async function CompareCashWithXyPage({
               <p className="text-sm text-slate-600">Actual cash counted at this selected removal</p>
               <strong className="mt-1 block text-2xl">{lyd(window.physicalCashTotal)}</strong>
             </div>
+            <CashChangeNotesSummary notes={changeNotes} counted={window.physicalCashTotal} xy={status && !savedForDifferentPeriod ? status.vms_cash_lyd : null} />
             {window.warnings.length ? <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
               <h4 className="font-bold">Before accepting this comparison</h4>
               <ul className="mt-2 list-disc space-y-1 ps-5">
