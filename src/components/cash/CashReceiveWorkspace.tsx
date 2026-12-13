@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { CashChangeNotesSummary } from "@/components/cash/CashChangeNotesSummary";
 import { useRouter } from "next/navigation";
 import { useEffect,useMemo,useState,type FormEvent } from "react";
 import { cashReceiptMatches,cashError,validateCashCommand,isUnnumberedCashReference,type CashWorkspace,type CashBox,type CashCommand } from "@/lib/cash-handover";
@@ -308,6 +309,7 @@ export function CashReceiveWorkspace({defaultSafeLabel}:{defaultSafeLabel:string
           </label>:null}
         </>:null}
       </>:<>
+        <CashChangeNotesSummary notes={box.changeNotes} counted={amount.trim() && Number.isFinite(Number(amount)) ? Number(amount) : null} locale="ar" />
         <label className="block space-y-2 text-sm font-semibold">
           <span>مجموع النقدية التي عُدّت فعلياً — دينار ليبي</span>
           <p className="text-xs font-normal text-amber-900">إذا ظهر مبلغ مقترح من بلاغ سابق، تحقق من النقد الحقيقي وصحّحه إن لزم. لا يُعتمد المبلغ قبل ضغط تأكيد العد.</p>
