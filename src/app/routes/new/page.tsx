@@ -7,6 +7,7 @@ import { activeStockBatches, queryVmsDashboardBatches, sourceFileName, type VmsD
 import { RouteCreateForm } from "@/app/routes/new/RouteCreateForm";
 import { formatSiteLabel, formatMachineDisplayName } from "@/lib/machine-site-display";
 import { buildRouteMachineCatalog } from "@/lib/route-machine-catalog";
+import { buildRefillCoverageReviews, type CoveragePickup } from "@/lib/refill-coverage-review";
 import { reconcileRoutePlanogramToVerifiedXy } from "@/lib/route-verified-xy-products";
 import { getServerI18n } from "@/lib/i18n/server";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
@@ -269,6 +270,7 @@ export default async function NewRoutePage() {
     batchResult,
     latestStockResult,
     machineSlotsResult,
+    waterPickupHistory,
   ] = await Promise.all([
     supabase.from("team_members").select("id, full_name, role, roles").or("role.in.(owner,admin,supervisor,operator),roles.ov.{owner,admin,supervisor,operator}").eq("active", true).order("full_name"),
     supabase.from("machines").select("*, location:locations(*)").eq("status", "active").order("machine_code"),
@@ -295,6 +297,14 @@ export default async function NewRoutePage() {
       promise: planningReadClient
         .from("latest_vms_stock_by_slot")
         .select("id, import_batch_id, imported_at, source_file_name, machine_id, slot_code, product_id, vms_product_name, current_qty, capacity"),
+    }),
+    safeSupabaseQuery<CoveragePickup>({
+      label: "routes.new.water_pickup_history",
+      promise: planningReadClient.from("route_stop_items")
+        .select("machine_id,product_id,route_stop_id,picked_quantity,route:routes!inner(route_date,status),product:products!inner(name)")
+        .eq("product.name","Water").eq("route.status","completed")
+        .gte("route.route_date",new Date(Date.now()-30*86400000).toISOString().slice(0,10))
+        .gt("picked_quantity",0).limit(1000),
     }),
     safeSupabaseQuery<MachineSlotRow>({
       label: "routes.new.machine_slots",
@@ -696,6 +706,7 @@ export default async function NewRoutePage() {
           recommendations={activeRecommendations}
           diagnostics={diagnostics}
           machinePlanogramRows={verifiedMachineProducts.rows}
+          refillCoverageReviews={latestStockResult.error || waterPickupHistory.error ? [] : buildRefillCoverageReviews(latestStockRows,waterPickupHistory.data ?? [])}
           unmappedXyProductSlots={verifiedMachineProducts.unmapped}
           storageInventory={availableStorage}
           products={productCatalog}
