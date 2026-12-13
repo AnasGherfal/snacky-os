@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { buildRefillCoverageReviews } from "../src/lib/refill-coverage-review.ts";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -59,4 +60,21 @@ test("full but configured XY products remain visible instead of being hidden in 
   assert.match(source, /All configured XY products stay visible/);
   assert.match(source, /candidate\.slotCodes\.size > 0/);
   assert.doesNotMatch(source, /Other products already configured in this machine/);
+});
+
+
+test("Istiklal water: 24 verified capacity, 8 stock, 16 headroom, recurring larger pickups",()=>{
+ const stock=[4,3,1].map((current_qty,i)=>({machine_id:"istiklal",product_id:"water",slot_code:String(46+i).padStart(3,"0"),capacity:8,current_qty}));
+ stock.push({machine_id:"istiklal",product_id:"water",slot_code:"VMS-2",capacity:60,current_qty:0});
+ const pickups=[50,72,72,108,95,96].map((picked_quantity,i)=>({machine_id:"istiklal",product_id:"water",route_stop_id:String(i),picked_quantity,route:{route_date:`2026-12-0${8-i}`}}));
+ const result=buildRefillCoverageReviews(stock,pickups);
+ assert.equal(result.length,1);assert.equal(result[0].capacity,24);assert.equal(result[0].stock,8);assert.equal(result[0].xyNeed,16);assert.equal(result[0].latestPickup,50);assert.equal(result[0].medianPickup,84);assert.equal(result[0].aboveCapacityVisits,6);
+ assert.equal(buildRefillCoverageReviews(stock,pickups.slice(0,1)).length,0);
+});
+test("coverage review counts full lanes and deduplicates normalized codes and per-stop pickup lines",()=>{
+ const stock=[{machine_id:"school",product_id:"water",slot_code:"001",capacity:8,current_qty:8},{machine_id:"school",product_id:"water",slot_code:"1",capacity:8,current_qty:8},{machine_id:"school",product_id:"water",slot_code:"002",capacity:8,current_qty:3}];
+ const pickups=[{route_stop_id:"a",picked_quantity:10},{route_stop_id:"a",picked_quantity:9},{route_stop_id:"b",picked_quantity:20}].map(row=>({...row,machine_id:"school",product_id:"water",route:{route_date:"2026-12-01"}}));
+ const [r]=buildRefillCoverageReviews(stock,pickups);assert.equal(r.capacity,16);assert.equal(r.xyNeed,5);assert.equal(r.visits,2);assert.equal(r.aboveCapacityVisits,2);
+ assert.ok(source.includes("setDesiredManualQty(review.machineId,review.productId,review.latestPickup)"));
+ assert.ok(source.includes("Historical pickups are not verified refill quantities."));
 });
