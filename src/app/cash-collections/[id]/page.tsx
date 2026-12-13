@@ -1,3 +1,5 @@
+import { loadCashChangeNotes } from "@/lib/banknote-topup-report";
+import { CashChangeNotesSummary } from "@/components/cash/CashChangeNotesSummary";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound, redirect } from "next/navigation";
@@ -220,6 +222,7 @@ export default async function CashCollectionDetailPage({
   const backHref = backToList(row.collected_at);
   const machines = (row.machine_links ?? []) as any[];
   const ownerVms = savedOwnerVmsForCollection(row);
+  const changeNotes=await loadCashChangeNotes([row.id]).then(m=>m.get(row.id)??null).catch(()=>undefined);
   const summary = machineSummary(machines);
   const verifiedExpectedCash = verifiedCashExpectation(row);
   const variance = verifiedExpectedCash === null || row.variance === null || row.variance === undefined ? null : Number(row.variance);
@@ -295,6 +298,7 @@ export default async function CashCollectionDetailPage({
         <SectionCard><div className="text-sm text-slate-500">Missing cash</div><div className={`mt-2 text-2xl font-semibold ${shortage && shortage > 0 ? "text-rose-700" : "text-slate-900"}`}>{shortage === null ? tr("Not verified", "غير موثق") : money(shortage)}</div><div className="mt-1 text-xs text-slate-500">{verifiedExpectedCash === null ? tr("Verify the expected-cash source before assessing differences.", "يلزم توثيق مصدر النقد المتوقع قبل حساب الفروقات.") : variance !== null && variance > 0 ? `Overage ${money(variance)}` : "Expected minus counted"}</div></SectionCard>
         <SectionCard><div className="text-sm text-slate-500">Custody status</div><div className="mt-3"><StatusBadge status={status} label={cashCustodyStatusLabel(status)} /></div><div className="mt-2 text-xs text-slate-500">Reconciliation: {String(row.reconciliation_status ?? "pending").replaceAll("_", " ")}</div></SectionCard>
       </div>
+      <CashChangeNotesSummary notes={changeNotes} counted={row.actual_cash_collected===null||row.actual_cash_collected===undefined?null:Number(row.actual_cash_collected)} xy={manualRepairCash===0 ? verifiedExpectedCash : null} locale={locale} />
       {status === "counted" && verifiedExpectedCash === null ? (
         <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950" dir={locale === "ar" ? "rtl" : "ltr"}>
           <strong>{tr("Cash comparison needs source evidence", "مقارنة النقد تحتاج توثيق المصدر")}</strong>
