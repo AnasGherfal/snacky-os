@@ -22,6 +22,7 @@ export type CashCommand = { request_id: string; collection_id: string | null; ac
 export type CashReceipt = { ok: true; request_id: string; collection_id: string | null; action: CashAction; revision: number; amount?: string; finance_posted?: boolean };
 export type CashPerson = { id: string; name: string; enabled?: boolean; can_count?: boolean; owner?: boolean; finance_access?: boolean };
 export type CashBox = {
+  changeNotes?: import("./banknote-topup").CashChangeNotes | null;
   id: string; bag: string | null; reference_missing: boolean; revision: number; state: string; collector: string | null; collected_at: string;
   assigned_to: string | null; assignee: string | null; assignee_active: boolean; storage: string | null;
   deposited_at: string | null; depositor: string | null; picked_up_at: string | null; custodian: string | null;
