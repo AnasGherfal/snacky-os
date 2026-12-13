@@ -5,6 +5,7 @@ import { DraftRestoreBanner, DraftSaveStatus, useDraftKey, useLocalDraft } from 
 import { ProductThumbnail } from "@/components/ProductThumbnail";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import type { RefillCoverageReview } from "@/lib/refill-coverage-review";
 import type { RouteRecommendationDiagnostics } from "@/app/routes/new/types";
 import { FormField, FormSection, SecondaryButton } from "@/components/ui";
 import { useLanguage } from "@/components/I18nProvider";
@@ -289,6 +290,7 @@ export function RouteCreateForm({
   diagnostics,
   machinePlanogramRows,
   unmappedXyProductSlots = [],
+  refillCoverageReviews = [],
   products,
   recentProductIds: _recentProductIds,
   allowAdminOverride,
@@ -301,6 +303,7 @@ export function RouteCreateForm({
   recommendations: Recommendation[];
   diagnostics: RouteRecommendationDiagnostics;
   machinePlanogramRows: MachinePlanogramRow[];
+  refillCoverageReviews?: RefillCoverageReview[];
   unmappedXyProductSlots?: Array<{ machineId: string; slotCode: string; xyProductName: string; currentQty: number | null; capacity: number | null }>;
   storageInventory: { product_id: string; product_name: string; quantity_on_hand: number }[];
   products: ProductPickOption[];
@@ -1928,6 +1931,20 @@ export function RouteCreateForm({
                   </div>
                 </div>
 
+                {refillCoverageReviews.filter(review=>review.machineId===selectedManualMachineId).map(review=>{
+                  const assigned=unitQuantity(manualStopItems.find(item=>item.machineId===review.machineId&&item.productId===review.productId)?.quantity);
+                  const available=availableStockForMachine(review.productId,review.machineId);
+                  return <div key={review.productId} className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+                    <div className="font-bold">{tr(locale,"Water — verify carrying quantity","المياه — تحقق من كمية التحميل")}</div>
+                    <p>{tr(locale,`XY shows ${review.laneCount} water lanes, capacity ${review.capacity}, stock ${review.stock}, and space for ${review.xyNeed} bottles. ${review.aboveCapacityVisits} of ${review.visits} recent pickups exceeded that capacity. XY may not describe the full physical water arrangement.`,`يعرض XY عدد ${review.laneCount} خانات مياه، السعة ${review.capacity}، المخزون ${review.stock}، والمساحة المتاحة ${review.xyNeed}. تجاوزت ${review.aboveCapacityVisits} من ${review.visits} عمليات تحميل سابقة هذه السعة. قد لا يعكس XY ترتيب المياه الفعلي بالكامل.`)}</p>
+                    <div className="grid grid-cols-2 gap-2"><div>{tr(locale,"XY refill need","احتياج XY")}: <strong>{review.xyNeed}</strong></div><div>{tr(locale,"Last pickup","آخر تحميل")}: <strong>{review.latestPickup}</strong> ({review.latestDate})</div><div>{tr(locale,"Typical pickup (median)","وسيط التحميل")}: <strong>{review.medianPickup}</strong></div><div>{tr(locale,"Currently assigned","المحدد حالياً")}: <strong>{assigned}</strong></div></div>
+                    <p className="text-xs">{tr(locale,"Historical pickups are not verified refill quantities. Confirm the physical layout and set the total to carry. Extra bottles must be accounted for separately; do not force them into XY lanes.","التحميل السابق ليس إثباتاً للتعبئة. تحقق من ترتيب الجهاز وحدد إجمالي التحميل. احسب المياه الزائدة بشكل منفصل ولا تضفها لخانات XY بالقوة.")}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" className="btn-secondary" disabled={saving||available===null||review.latestPickup>(available??0)} onClick={()=>{setSmartPlan(null);setDesiredManualQty(review.machineId,review.productId,review.latestPickup)}}>{tr(locale,`Use last pickup: ${review.latestPickup}`,`استخدم آخر تحميل: ${review.latestPickup}`)}</button>
+                      <button type="button" className="btn-secondary" disabled={saving||available===null||review.medianPickup>(available??0)} onClick={()=>{setSmartPlan(null);setDesiredManualQty(review.machineId,review.productId,review.medianPickup)}}>{tr(locale,`Use typical pickup: ${review.medianPickup}`,`استخدم التحميل المعتاد: ${review.medianPickup}`)}</button>
+                    </div>
+                  </div>;
+                })}
                 {(automaticShortagesByMachine.get(selectedManualMachineId) ?? []).length ? (
                   <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
                     <div>
