@@ -47,3 +47,41 @@ export async function loadBanknoteTopupReport(ids:string[],from:string,to:string
   }
   return {declarations:declarations.sort((a,b)=>b.recordedAt.localeCompare(a.recordedAt)),byCollection};
 }
+
+/** Only call with collection IDs already authorized by the caller's cash query/RPC. */
+export async function loadCashChangeNotes(ids:string[]):Promise<Map<string,import("@/lib/banknote-topup").CashChangeNotes>> {
+  const result=new Map<string,import("@/lib/banknote-topup").CashChangeNotes>();
+  if(!ids.length)return result;
+  const db=getSupabaseAdminClient();
+  if(!db)throw new Error("Banknote declaration reader unavailable");
+  const receipts=new Map<string,{collectionId:string;machineId:string}>();
+  for(let i=0;i<ids.length;i+=100){
+    const {data,error}=await db.from("route_stop_cash_receipts").select("route_stop_id,collection_id,machine_id").eq("state","collected").in("collection_id",ids.slice(i,i+100));
+    if(error)throw error;
+    for(const r of data??[])if(r.collection_id)receipts.set(r.route_stop_id,{collectionId:r.collection_id,machineId:r.machine_id});
+  }
+  const stops=[...receipts.keys()];
+  const declarations=new Map<string,Raw>();
+  for(let i=0;i<stops.length;i+=100){
+    const {data,error}=await db.from("route_stop_banknote_topups").select(fields).in("route_stop_id",stops.slice(i,i+100));
+    if(error)throw error;
+    for(const r of (data??[]) as unknown as Raw[])declarations.set(r.route_stop_id,r);
+  }
+  for(const [stop,receipt] of receipts){
+    const r=declarations.get(stop);
+    const value=r&&r.machine_id===receipt.machineId?readBanknoteTopup(r):null;
+    const summary=result.get(receipt.collectionId)??{declaredAmount:0,sameBagAmount:0,otherFundsAmount:0,unlinkedAmount:0,recordedStops:0,missingStops:0};
+    if(!value||!r)summary.missingStops++;
+    else {
+      summary.recordedStops++;
+      summary.declaredAmount+=value.amount;
+      if(value.source==="other_funds")summary.otherFundsAmount+=value.amount;
+      if(value.source==="collected_cash"){
+        if(r.collection_id===receipt.collectionId)summary.sameBagAmount+=value.amount;
+        else summary.unlinkedAmount+=value.amount;
+      }
+    }
+    result.set(receipt.collectionId,summary);
+  }
+  return result;
+}

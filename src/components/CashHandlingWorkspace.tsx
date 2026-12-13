@@ -1,5 +1,6 @@
 'use client';
 
+import { CashChangeNotesSummary } from "@/components/cash/CashChangeNotesSummary";
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { useI18n } from '@/components/I18nProvider';
@@ -218,6 +219,7 @@ function CashHandlingClient({ userId, defaultSafeLabel }: { userId: string; defa
             {box.actions.some(a => ['pickup','direct_pickup','takeover'].includes(a)) ? <Link className={styles.secondary} href={`/cash-handling/receive?id=${box.id}`}>{text('Physically receive & review', 'استلام فعلي مع مراجعة الصور')}</Link> : null}
           </div> : null}
           {box.amount !== null ? <p className={styles.amount}><bdi>{box.amount} LYD</bdi></p> : null}
+          {view.owner || view.can_count ? <CashChangeNotesSummary notes={box.changeNotes} counted={box.amount===null?null:Number(box.amount)} locale={locale} /> : null}
           {declaredRemoval && declaredRemoval.knownCount > 0 ? <section className={styles.machineAmounts} aria-label={text('Unverified removal declarations', 'مبالغ السحب غير المتحقق منها')}>
             <div className={styles.machineAmountsHeader}>
               <div>

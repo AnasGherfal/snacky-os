@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseBanknoteTopup, readBanknoteTopup, sameBanknoteTopup, declaredSameBagCents } from "../src/lib/banknote-topup.ts";
+import { parseBanknoteTopup, readBanknoteTopup, sameBanknoteTopup, declaredSameBagCents, cashChangeNotesComparison } from "../src/lib/banknote-topup.ts";
 test("only explicit whole 1-LYD notes from zero to thirty, with a valid source",()=>{
   assert.deepEqual(parseBanknoteTopup({amount:0,source:"none"}),{amount:0,source:"none"});
   assert.deepEqual(parseBanknoteTopup({amount:30,source:"collected_cash"}),{amount:30,source:"collected_cash"});
@@ -48,4 +48,31 @@ test("route completion and report keep declarations separate from cash transacti
   assert.match(sql,/where cr\.route_stop_id=p_stop_id/);
   assert.match(sql,/return to_jsonb\(v\)/);
   assert.doesNotMatch(sql,/insert into public\.financial_transactions|update public\.cash_collections/);
+});
+
+
+test("counted cash and XY remain independent; only linked same-bag notes explain the difference",()=>{
+ const notes={declaredAmount:30,sameBagAmount:20,otherFundsAmount:5,unlinkedAmount:5,recordedStops:3,missingStops:0};
+ assert.deepEqual(cashChangeNotesComparison(480,500,notes),{rawCents:-2000,adjustmentCents:2000,adjustedCents:0});
+ assert.deepEqual(cashChangeNotesComparison(480,500,{...notes,sameBagAmount:0}),{rawCents:-2000,adjustmentCents:0,adjustedCents:-2000});
+ assert.deepEqual(cashChangeNotesComparison(480,500,undefined),{rawCents:-2000,adjustmentCents:0,adjustedCents:-2000});
+ assert.equal(cashChangeNotesComparison(null,500,notes),null);
+ assert.equal(cashChangeNotesComparison(480,null,notes),null);
+ assert.deepEqual(cashChangeNotesComparison(480.05,500.10,notes),{rawCents:-2005,adjustmentCents:2000,adjustedCents:-5});
+});
+test("cash count and comparison use receipt-scoped note declarations, not ledger adjustments",()=>{
+ const loader=readFileSync("src/lib/banknote-topup-report.ts","utf8");
+ const api=readFileSync("src/app/api/cash-handling/route.ts","utf8");
+ const receive=readFileSync("src/components/cash/CashReceiveWorkspace.tsx","utf8");
+ const count=readFileSync("src/app/cash-collections/count/page.tsx","utf8");
+ const compare=readFileSync("src/app/cash-collections/compare/page.tsx","utf8");
+ assert.ok(loader.includes('r.collection_id===receipt.collectionId'));
+ assert.ok(loader.includes('r.machine_id===receipt.machineId'));
+ assert.ok(loader.includes('summary.missingStops++'));
+ assert.ok(api.includes('loadCashChangeNotes(view.rows.map(row=>row.id))'));
+ assert.ok(api.indexOf('const view = data as CashWorkspace')<api.indexOf('loadCashChangeNotes(view.rows.map'));
+ assert.ok(receive.includes('notes={box.changeNotes}'));
+ assert.ok(count.includes('loadCashChangeNotes(ids)'));
+ assert.ok(compare.includes('status && !savedForDifferentPeriod ? status.vms_cash_lyd : null'));
+ assert.ok(receive.includes('payload={amount:amount.trim(),cash_location:cashLocation.trim()}'));
 });
