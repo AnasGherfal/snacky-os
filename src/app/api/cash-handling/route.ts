@@ -1,3 +1,4 @@
+import { loadCashChangeNotes } from "@/lib/banknote-topup-report";
 import { NextResponse } from 'next/server';
 import { getCurrentProfile, getAuthenticatedSupabaseServerClient } from '@/lib/auth';
 import { hasAnyRole } from '@/lib/authz';
@@ -35,6 +36,13 @@ export async function GET(request: Request) {
       if (Array.isArray(machineLines.data)) {
         view.rows[0].machines = machineLines.data as CashWorkspace['rows'][number]['machines'];
       }
+    }
+    // Only attach note declarations for records authorized by the workspace RPC.
+    if (view.owner || view.can_count) {
+      try {
+        const notes=await loadCashChangeNotes(view.rows.map(row=>row.id));
+        for(const row of view.rows)row.changeNotes=notes.get(row.id)??null;
+      } catch { /* Optional evidence unavailable; never prevent an independent count. */ }
     }
     // The database has already scoped each record. Sign only paths returned by
     // that projection, never a client-supplied path or a broader table query.
