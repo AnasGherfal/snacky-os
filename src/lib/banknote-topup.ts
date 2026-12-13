@@ -21,3 +21,12 @@ export function sameBanknoteTopup(a: BanknoteTopup, b: BanknoteTopup) {
 export function declaredSameBagCents(value: BanknoteTopup | null, linkedCollectionId: string | null, collectionId: string) {
   return value?.source === "collected_cash" && linkedCollectionId === collectionId ? value.amount * 100 : 0;
 }
+
+export type CashChangeNotes={declaredAmount:number;sameBagAmount:number;otherFundsAmount:number;unlinkedAmount:number;recordedStops:number;missingStops:number};
+/** Provisional explanation only; never alter physical cash, XY sales, or Finance. */
+export function cashChangeNotesComparison(counted:number|null,xy:number|null,notes:CashChangeNotes|null|undefined){
+  if(counted===null||xy===null||!Number.isFinite(counted)||!Number.isFinite(xy))return null;
+  const rawCents=Math.round(counted*100)-Math.round(xy*100);
+  const adjustmentCents=(notes?.sameBagAmount??0)*100;
+  return {rawCents,adjustmentCents,adjustedCents:rawCents+adjustmentCents};
+}
