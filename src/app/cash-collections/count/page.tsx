@@ -1,3 +1,5 @@
+import { loadCashChangeNotes } from "@/lib/banknote-topup-report";
+import { CashChangeNotesSummary } from "@/components/cash/CashChangeNotesSummary";
 import Image from "next/image";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -109,6 +111,7 @@ export default async function CashCountCurrentMonthPage({ searchParams }: { sear
     return <ErrorState title="Cash count list incomplete" body="Some waiting removals were not loaded. No counts were changed. Use Cash Custody to review the full list." />;
   const rows = (data ?? []) as unknown as CashToCount[];
   const ids = rows.map((row) => String(row.id));
+  const changeNotes = await loadCashChangeNotes(ids).catch(()=>null);
   const [receipts, events] = ids.length ? await Promise.all([
     db.from("cash_removal_receipts").select("cash_collection_id,removal_evidence_path").in("cash_collection_id", ids),
     db.from("cash_collection_events").select("cash_collection_id,event_type,evidence_storage_path,event_at")
@@ -220,6 +223,7 @@ export default async function CashCountCurrentMonthPage({ searchParams }: { sear
                 <p className="mt-1">Reported counter: {provisionalReport?.physical_counter_name ?? "Not recorded"}.
                   This figure is saved as a draft reference only. It has not yet been posted as a counted Finance transaction. Confirm against the original bag before finalizing.</p>
               </div> : null}
+              <CashChangeNotesSummary notes={changeNotes===null?undefined:changeNotes.get(row.id)??null} counted={row.actual_cash_collected===null?null:Number(row.actual_cash_collected)} locale={locale} />
               {confirmed ? (
                 <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
                   <div className="text-sm font-semibold text-emerald-900">{tr("Actual cash already counted", "النقد المعدود فعلياً")}</div>
