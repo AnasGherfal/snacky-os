@@ -23,7 +23,8 @@ import { QuantityStepper } from "@/components/QuantityStepper";
 import { EmptyState, ErrorState, LoadingState, PageHeader, SecondaryButton, StatusBadge } from "@/components/ui";
 import { useLanguage } from "@/components/I18nProvider";
 import { claimDurableClientOperation, completeDurableClientOperation } from "@/lib/durable-client-operation";
-import { markStopInProgress, uploadInventoryAdjustmentPhoto, uploadRefillProofPhoto } from "@/lib/operator-actions";
+import { markStopInProgress } from "@/lib/operator-actions";
+import { uploadInventoryAdjustmentPhoto, uploadRefillProofPhoto } from "@/lib/operator-proof-upload-client";
 import type { NormalizedRouteManualSale } from "@/lib/manual-route-sales";
 import { isRouteStopDoneStatus, ROUTE_STOP_COMPLETED_STATUS, ROUTE_STOP_IN_PROGRESS_STATUS, ROUTE_STOP_PICKED_STATUS } from "@/lib/route-workflow";
 
