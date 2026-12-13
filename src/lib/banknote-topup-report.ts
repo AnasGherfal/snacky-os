@@ -12,7 +12,7 @@ type Raw = {route_stop_id:string;route_id:string;machine_id:string;notes_added:n
 const first=<T>(r:T|T[]|null|undefined):T|null=>Array.isArray(r)?r[0]??null:r??null;
 const fields="route_stop_id,route_id,machine_id,notes_added,source,collection_id,recorded_at,machine:machines(name),operator:team_members!route_stop_banknote_topups_operator_id_fkey(full_name),recorder:team_members!route_stop_banknote_topups_recorded_by_fkey(full_name)";
 /** Caller must verify active finance access. Read only scoped receipts and declarations. */
-export async function loadBanknoteTopupReport(ids:string[],from:string,to:string) {
+export async function loadBanknoteTopupReport(ids:string[],from?:string,to?:string) {
   const db=getSupabaseAdminClient();
   if(!db)throw new Error("Banknote declaration reader unavailable");
   const receiptMap=new Map<string,string>();
@@ -28,7 +28,7 @@ export async function loadBanknoteTopupReport(ids:string[],from:string,to:string
     if(error)throw error;
     for(const r of (data??[]) as unknown as Raw[])byStop.set(r.route_stop_id,r);
   }
-  for(let offset=0;;offset+=400){
+  if(from && to) for(let offset=0;;offset+=400){
     if(offset>=20000)throw new Error("Banknote declaration period too large");
     const {data,error}=await db.from("route_stop_banknote_topups").select(fields).gte("recorded_at",from).lt("recorded_at",to).order("recorded_at").order("route_stop_id").range(offset,offset+399);
     if(error)throw error;
