@@ -35,7 +35,7 @@ test("route completion and report keep declarations separate from cash transacti
   const required=completion.indexOf('code: "BANKNOTE_TOPUP_REQUIRED"');
   assert.ok(access>=0 && required>access && save>required && inventory>save);
   assert.match(completion,/const finalBanknotes = savedBanknotes \?\? suppliedBanknotes;\s*(?:\/\/[^\n]*\n\s*)*if \(!finalBanknotes && stop\.status !== ROUTE_STOP_COMPLETED_STATUS\) \{[\s\S]*?return actionFailure\([\s\S]*?code: "BANKNOTE_TOPUP_REQUIRED"/);
-  assert.match(api,/if \(code === "BANKNOTE_TOPUP_REQUIRED" \|\| code === "OPERATOR_SELF_REVIEW_REQUIRED"\) return 428;/);
+  assert.match(api,/if \(code === "BANKNOTE_TOPUP_REQUIRED" \|\| code === "OPERATOR_SELF_REVIEW_REQUIRED" \|\| code === "PHYSICAL_REFILL_CONFIRMATION_REQUIRED"\) return 428;/);
   assert.match(page,/responseCode\(parsed\.payload\) === "BANKNOTE_TOPUP_REQUIRED"/);
   assert.match(read("src/lib/banknote-topup-server.ts"),/db\.rpc\("record_route_stop_banknote_topup_v1"/);
   assert.doesNotMatch(completion,/\bp_stop_id\s*:/);
