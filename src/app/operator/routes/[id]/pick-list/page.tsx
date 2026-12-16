@@ -138,6 +138,17 @@ export default function PickListPage() {
   const [notice, setNotice] = useState("");
   const [pickupSearch, setPickupSearch] = useState("");
   const [remainingOnly, setRemainingOnly] = useState(false);
+  // Route-line filtering and warehouse catalog search serve different purposes:
+  // a stocked product may not have been assigned to this route yet.
+  const storageSearchMatches = useMemo(() => {
+    const needle = pickupSearch.trim().toLocaleLowerCase();
+    if (!needle || supplementalMode) return [];
+    return productOptions
+      .filter((product) =>
+        product.availableStorageQty > 0 &&
+        [product.name, product.sku].some((value) => String(value ?? "").toLocaleLowerCase().includes(needle)))
+      .slice(0, 12);
+  }, [pickupSearch, productOptions, supplementalMode]);
 
   const copy = useMemo(
     () =>
@@ -557,6 +568,26 @@ export default function PickListPage() {
     ]);
   }
 
+  function addStockedProductToPickup(productId: string) {
+    const product = productOptions.find((option) => option.id === productId && option.availableStorageQty > 0);
+    const targetStopId = selectedStopIds[0] ?? stopGroups[0]?.routeStopId ?? "";
+    if (!product || !targetStopId || locked || confirmed || submitting || smartPlanning || supplementalMode) return;
+    setPickupTouched(true);
+    setExtras((current) => [...current, {
+      id: crypto.randomUUID(),
+      targetStopId,
+      productId,
+      quantity: 1,
+      reason: "Customer demand",
+      notes: "Added from storage catalog during pickup",
+    }]);
+    setPickupSearch("");
+    setRemainingOnly(false);
+    setNotice(isArabic
+      ? `تمت إضافة ${product.name} إلى المنتجات الإضافية. راجع الماكينة والكمية بالأسفل قبل التأكيد.`
+      : `${product.name} added under Extra products. Review the destination and quantity below before confirming.`);
+  }
+
   async function buildSmartPickup() {
     if (!routeId || locked || confirmed || prepared || remainingPickupMode || supplementalMode || pickupTouched) return;
 
@@ -874,6 +905,29 @@ export default function PickListPage() {
           {pickupSearch || remainingOnly ? <button type="button" className="link-secondary min-h-10" onClick={() => {setPickupSearch(""); setRemainingOnly(false);}}>{isArabic ? "إلغاء التصفية" : "Clear filters"}</button> : null}
         </div>
         <p className="text-xs text-slate-600">{isArabic ? "التصفية للعرض فقط ولا تغير المحطات أو الكميات أو شروط تأكيد الاستلام." : "Filters change what you see, not the selected stops, quantities or required checks."}</p>
+        {!supplementalMode && pickupSearch.trim() ? (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3" aria-label={isArabic ? "المنتجات المتوفرة بالمخزن" : "Products available in storage"}>
+            <h3 className="text-sm font-bold text-emerald-950">{isArabic ? "المنتجات المتوفرة بالمخزن (حتى لو مش في خطة الجولة)" : "Available in storage (including products not on this route)"}</h3>
+            {storageSearchMatches.length ? (
+              <div className="mt-2 space-y-2">
+                {storageSearchMatches.map((product) => (
+                  <div key={product.id} className="flex items-center justify-between gap-2 rounded-lg bg-white p-2">
+                    <div className="min-w-0">
+                      <p className="break-words text-sm font-semibold text-slate-950">{product.name}</p>
+                      <p className="text-xs text-slate-600">{product.sku ? `SKU: ${product.sku} · ` : ""}{isArabic ? "المتوفر" : "In storage"}: {product.availableStorageQty}</p>
+                    </div>
+                    <button type="button" className="btn-secondary shrink-0 disabled:opacity-40"
+                      disabled={locked || confirmed || prepared || submitting || smartPlanning || !selectedStopIds.length}
+                      onClick={() => addStockedProductToPickup(product.id)}>
+                      {isArabic ? "+ أضف للاستلام" : "+ Add to pickup"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : <p className="mt-2 text-sm text-slate-700">{isArabic ? "لا يوجد منتج بهذا الاسم وله مخزون متوفر." : "No matching product with available storage stock."}</p>}
+            <p className="mt-2 text-xs text-slate-700">{isArabic ? "اختيار المنتج يضيفه كبند إضافي. راجع الوجهة والكمية قبل التأكيد؛ لا يتم الخصم من المخزن إلا عند تأكيد الاستلام." : "Adding a product creates an extra pickup line. Review its machine and quantity below; stock is deducted only when pickup is confirmed."}</p>
+          </div>
+        ) : null}
       </section>
       {!visibleGroups.length ? <div className="surface-card text-center text-sm text-slate-600" role="status">{isArabic ? "لا توجد بنود في العرض الحالي." : "No lines in the current view."}</div> : null}
       {visibleGroups.map(({group, visibleItems}) => {
