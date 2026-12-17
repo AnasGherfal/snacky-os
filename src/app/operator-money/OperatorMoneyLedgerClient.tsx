@@ -870,8 +870,8 @@ function PurchasePanel({
   );
   const filtered = useMemo(() => {
     const normalized = (value: unknown) =>
-      String(value ?? "").toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
-    const searchTokens = normalized(query).split(/\\s+/).filter(Boolean);
+      String(value ?? "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const searchTokens = normalized(query).split(/\s+/).filter(Boolean);
     return products
       .filter((product) => {
         // A typed search scans the whole catalog, regardless of a previously
@@ -881,7 +881,7 @@ function PurchasePanel({
         const haystack = normalized([
           product.name, product.brand, product.category, product.sku,
           // Both common orders are accepted: "X!R Zero" / "Zero X!R".
-          String(product.name ?? "").split(/\\s+/).reverse().join(" "),
+          String(product.name ?? "").split(/\s+/).reverse().join(" "),
         ].join(" "));
         return searchTokens.every((token) => haystack.includes(token));
       })
