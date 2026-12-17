@@ -2,7 +2,7 @@ import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
 import { isOwnerAdminRole } from "@/lib/authz";
-import { getSupabaseServerClient } from "@/lib/supabase-server";
+import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { getOperatorPurchaseAvailability } from "./availability";
 import { canReadOperatorPurchaseAvailability } from "@/lib/operator-money-availability-auth";
 
@@ -148,7 +148,19 @@ export async function GET(request: Request) {
         .select("id, full_name, role, roles, active")
         .eq("id", ownPersonId)
         .limit(1);
-  const productsQuery = supabase
+  // The authenticated operator's general products SELECT policy is deliberately
+  // route-scoped. Buying for personal use must instead show the active storage
+  // catalog, including products never assigned to that operator's routes.
+  // The staff authorization checks above run before this limited admin read.
+  // This never grants product edits, bypasses purchase RPC checks, or reveals stock.
+  const catalogClient = getSupabaseAdminClient();
+  if (!catalogClient) {
+    return operatorMoneyJson(
+      { success: false, error: "Storage purchase catalog is unavailable." },
+      { status: 503 },
+    );
+  }
+  const productsQuery = catalogClient
     .from("products")
     .select("id, name, brand, category, selling_price, current_selling_price_lyd, active")
     .eq("active", true)
