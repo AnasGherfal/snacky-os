@@ -10,7 +10,7 @@ import { confirmSupplementalRoutePickup } from "@/lib/supplemental-route-pickup-
 import { startRoute } from "@/lib/operator-actions";
 import { formatProductQuantity } from "@/lib/product-quantity";
 import { comparePickupProductRows } from "@/lib/route-pickup-checklist";
-import { filterPickupItemsForDisplay } from "@/lib/route-pickup-checklist";
+import { compareCatalogProducts, filterPickupItemsForDisplay } from "@/lib/route-pickup-checklist";
 import { isFreshMorningRecommendation,matchingMorningRecommendations,manualPickupDraftNeedsReview,pickupPlanSignature,restorePickupDraft,type MorningRecommendation,type PickupDraft } from "@/lib/morning-pickup-refresh";
 
 const LEGACY_PICKUP_CHECKLIST_STORAGE_PREFIX = "snacky:route-pickup-checklist";
@@ -411,7 +411,8 @@ export default function PickListPage() {
           caseQuantity: normalizedCaseQuantity(product.caseQuantity ?? product.case_quantity),
           availableStorageQty: unitQuantity(product.availableStorageQty ?? product.available_storage_qty),
         }))
-        .filter((product) => Boolean(product.id));
+        .filter((product) => Boolean(product.id))
+        .sort(compareCatalogProducts);
 
       const loadedExtras: ExtraPickItem[] = asRows(payload.extraItems)
         .map((item) => ({

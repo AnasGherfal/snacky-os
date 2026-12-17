@@ -24,187 +24,90 @@ export type RouteDisplayGroup<T extends RouteDisplayItem = RouteDisplayItem> = {
   defaultExpanded: boolean;
 };
 
-type RouteProductGroupKey =
-  | "chips"
-  | "chocolates"
-  | "rolls_bakery"
-  | "almarai_dairy"
-  | "candy"
-  | "drinks"
-  | "water"
-  | "other";
+type RouteProductGroupKey = "chips" | "drinks" | "chocolates" | "other";
 
-const GROUP_ORDER: RouteProductGroupKey[] = [
-  "chips",
-  "drinks",
-  "chocolates",
-  "candy",
-  "rolls_bakery",
-  "almarai_dairy",
-  "other",
-  "water",
-];
-
+const GROUP_ORDER: RouteProductGroupKey[] = ["chips", "drinks", "chocolates", "other"];
 const GROUP_LABELS: Record<RouteProductGroupKey, string> = {
   chips: "Chips",
-  chocolates: "Chocolates",
-  rolls_bakery: "Rolls / bakery",
-  almarai_dairy: "Almarai / dairy",
-  candy: "Candy / sweets",
   drinks: "Drinks",
-  water: "Water",
+  chocolates: "Chocolates",
   other: "Other",
 };
-
-const FEATURED_GROUPS = new Set<RouteProductGroupKey>(["chips", "drinks", "chocolates", "candy", "water"]);
-
-const MR_CRUNCH_ALIASES = ["mr crunch", "mr. crunch", "mrcrunch", "mr crunch tarboosh", "mr crunch tarboush", "tarboosh", "tarboush", "tarboouch", "طرْبوش", "طربوش"];
-const DORITOS_ALIASES = ["doritos", "doritos green hot", "doritos nacho", "دوريتوس"];
-const SPUDS_ALIASES = ["spuds"];
-const CHIPS_KEYWORDS = ["chips", "chip", "crisps", "شيبس", "رقائق"];
-
-const LUPPO_ALIASES = ["luppo", "lupo"];
-const LAVIVA_ALIASES = ["laviva"];
-const MALTESERS_ALIASES = ["maltesers", "malteser"];
-const ROLL_ALIASES = ["wafer roll", "roll", "rolls", "رول"];
-const KINDER_ALIASES = ["kinder"];
-const SAID_ALIASES = ["said"];
-const MAESTRO_ALIASES = ["maestro"];
-const MILKA_ALIASES = ["milka"];
-const GARDENA_ALIASES = ["gardena"];
-const GALAXY_ALIASES = ["galaxy"];
-const SNICKERS_ALIASES = ["snickers"];
-const TWIX_ALIASES = ["twix"];
-const CHOCOLATE_KEYWORDS = ["chocolate", "choco", "cocoa", "شوكولاتة"];
-
-const BAKERY_KEYWORDS = ["brioche", "croissant", "cake", "bakery", "bread", "pastry", "toast", "بريوش", "كرواسون", "كيك", "خبز"];
-const ALMARAI_KEYWORDS = ["almarai", "المرعي", "مراعى", "milk", "dairy", "yogurt", "yoghurt", "laban", "حليب", "لبن"];
-const ALMARAI_FEATURED_ALIASES = ["almarai chocolate", "almarai strawberry"];
-
-const CANDY_KEYWORDS = ["candy", "sweet", "sweets", "jelly", "gum", "gummy", "gummies", "lollipop", "lollipops", "bonbon", "حلوى", "جيلي", "مصاصة", "علكة"];
-const BEBETO_ALIASES = ["bebeto"];
-
-const DRINK_KEYWORDS = ["drink", "juice", "cola", "soda", "energy", "tea", "coffee", "beverage", "pepsi", "schweppes", "vitrac", "mr power", "exar", "مشروب", "عصير"];
-const PEPSI_ALIASES = ["pepsi"];
-const SCHWEPPES_ALIASES = ["schweppes"];
-const VITRAC_ALIASES = ["vitrac"];
-const MR_POWER_ALIASES = ["mr power", "mr. power"];
-const EXAR_ALIASES = ["exar"];
-const XIR_ALIASES = ["x!r", "x r", "xr"];
-
-const WATER_KEYWORDS = ["water", "mineral water", "sparkling water", "ماء", "مياه"];
+const FEATURED_GROUPS = new Set<RouteProductGroupKey>(["chips", "drinks", "chocolates"]);
 
 function normalizedText(value: string | null | undefined) {
-  return String(value ?? "")
-    .trim()
-    .toLowerCase()
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "");
+  return String(value ?? "").trim().toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
 }
-
 function normalizedSortKey(value: string | number | null | undefined) {
   return String(value ?? "").trim().toLowerCase();
 }
 
-function includesAny(text: string, aliases: string[]) {
-  return aliases.some((alias) => text.includes(normalizedText(alias)));
+// Explicit product families take precedence over legacy imported categories,
+// which sometimes label chips as drinks or Almarai chocolate milk as chocolate.
+// Match names and brands only at this stage; never classify by misleading category text.
+const DORITOS_ALIASES = /\bdoritos\b|دوريتوس/;
+const MR_CRUNCH_ALIASES = /\bmr[.\s-]*(?:crunch|cruch)\b|\btarboo(?:sh|uch)\b|\btarboush\b|طربوش/;
+const SPUDS_ALIASES = /\bspuds\b/;
+const POPCORN_ALIASES = /\bpop[\s-]*corn\b|فشار/;
+const OTHER_CHIPS = /\b(?:chips?|crisps|tiger|pringles|pringez|takis|shocks potato|pretzels)\b|شيبس|رقائق/;
+const DRINK_FAMILIES = [
+  /\b(?:x[!\s-]*r|exar)\b/,
+  /\bpepsi\b/,
+  /\bvitrac\b/,
+  /\bexo\b|\bxo energy\b/,
+  /\bmax[\s-]*fly\b/,
+  /\balmarai\b|المرعي|مراعى/,
+  /\bschweppes\b/,
+  /\b(?:mr[.\s-]*power|m[.\s-]*power|7up|7 up|mirinda|barbican|kinza|shani|suntop|caesar|caser|freez|prime|rani|sirma|shark|fruity|natural grape|lavazza|torabika|shada up)\b/,
+  /\b(?:drinks?|juice|cola|soda|beverage|milk|dairy|yogurt|yoghurt|laban|coffee|tea)\b|مشروب|عصير|حليب|لبن/,
+  /\bwater\b|ماء|مياه/,
+];
+const SWEET_FAMILIES = [
+  /\b(?:wafer\s+)?rolls?\b|رول/,
+  /\blaviva\b/,
+  /\bsnickers\b|\bscnikers\b/,
+  /\bluppo\b|\blupo\b/,
+  /\b(?:cakes?|brownies|brioche|croissant|corissant|pastry|bakery|bread|toast)\b|كيك|بريوش|كرواسون/,
+  /\bgo[\s-]*on\b/,
+  /\bgardena\b/,
+  /\bmilka\b/,
+  /\bkinder\b/,
+  /\bbebeto\b/,
+  /\b(?:maltesers?|galaxy|twix|said|maestro|bounty|kitkat|kit kat|mars|m&m|toblerone|mrbeast|duplo|cote d.or|haribo|skittles|sweeto|yupi|gummy|gummies|candy|jelly|lollipop|biscuits?|cookies|wafer|chocolate|choco|cocoa|bonbon|souffle)\b|شوكولاتة|حلوى|جيلي|مصاصة|علكة/,
+];
+const CHIP_FAMILIES = [DORITOS_ALIASES, MR_CRUNCH_ALIASES, SPUDS_ALIASES, POPCORN_ALIASES, OTHER_CHIPS];
+
+function firstMatch(text: string, patterns: RegExp[]) {
+  return patterns.findIndex(pattern => pattern.test(text));
 }
 
+function productFamily(productName: string, productCategory?: string | null, productBrand?: string | null): { group: RouteProductGroupKey; rank: number } {
+  const text = normalizedText(productName + " " + (productBrand ?? ""));
+  const chip = firstMatch(text, CHIP_FAMILIES);
+  if (chip >= 0) return { group: "chips", rank: chip };
+  // Explicit exceptions before generic words: GoOn Energy is a snack,
+  // Bebeto Cola/Watermelon are candy, and chocolate milk is a drink.
+  const drink = firstMatch(text, DRINK_FAMILIES);
+  const sweet = firstMatch(text, SWEET_FAMILIES);
+  if (drink >= 0 && drink <= 7) return { group: "drinks", rank: drink };
+  if (sweet >= 0 && sweet <= 9) return { group: "chocolates", rank: sweet };
+  if (drink >= 0) return { group: "drinks", rank: drink };
+  if (sweet >= 0) return { group: "chocolates", rank: sweet };
+
+  const category = normalizedText(productCategory);
+  if (/^(?:chips?|crisps|doritos|tiger|popcorn)$/.test(category)) return { group: "chips", rank: CHIP_FAMILIES.length };
+  if (/^(?:drink|drinks|beverage|beverages|water|dairy)$/.test(category)) return { group: "drinks", rank: DRINK_FAMILIES.length };
+  if (/^(?:chocolate|chocolates|candy|sweets|bakery|cake)$/.test(category)) return { group: "chocolates", rank: SWEET_FAMILIES.length };
+  return { group: "other", rank: 0 };
+}
 function groupKeyForProduct(productName: string, productCategory?: string | null, productBrand?: string | null): RouteProductGroupKey {
-  const text = normalizedText(`${productName} ${productCategory ?? ""} ${productBrand ?? ""}`);
-
-  if (includesAny(text, WATER_KEYWORDS)) return "water";
-  if (
-    includesAny(text, MR_CRUNCH_ALIASES)
-    || includesAny(text, DORITOS_ALIASES)
-    || includesAny(text, SPUDS_ALIASES)
-    || includesAny(text, CHIPS_KEYWORDS)
-  ) return "chips";
-  if (includesAny(text, ALMARAI_FEATURED_ALIASES) || includesAny(text, ALMARAI_KEYWORDS)) return "almarai_dairy";
-  if (
-    includesAny(text, LUPPO_ALIASES)
-    || includesAny(text, LAVIVA_ALIASES)
-    || includesAny(text, MALTESERS_ALIASES)
-    || includesAny(text, ROLL_ALIASES)
-    || includesAny(text, KINDER_ALIASES)
-    || includesAny(text, SAID_ALIASES)
-    || includesAny(text, MAESTRO_ALIASES)
-    || includesAny(text, MILKA_ALIASES)
-    || includesAny(text, GARDENA_ALIASES)
-    || includesAny(text, GALAXY_ALIASES)
-    || includesAny(text, SNICKERS_ALIASES)
-    || includesAny(text, TWIX_ALIASES)
-    || includesAny(text, CHOCOLATE_KEYWORDS)
-  ) return "chocolates";
-  if (includesAny(text, BEBETO_ALIASES) || includesAny(text, CANDY_KEYWORDS)) return "candy";
-  if (
-    includesAny(text, PEPSI_ALIASES)
-    || includesAny(text, SCHWEPPES_ALIASES)
-    || includesAny(text, VITRAC_ALIASES)
-    || includesAny(text, MR_POWER_ALIASES)
-    || includesAny(text, EXAR_ALIASES)
-    || includesAny(text, XIR_ALIASES)
-    || includesAny(text, DRINK_KEYWORDS)
-  ) return "drinks";
-  if (includesAny(text, BAKERY_KEYWORDS)) return "rolls_bakery";
-  return "other";
+  return productFamily(productName, productCategory, productBrand).group;
 }
-
 function groupRank(groupKey: RouteProductGroupKey) {
   return GROUP_ORDER.indexOf(groupKey);
 }
-
 function featureRank(productName: string, productCategory?: string | null, productBrand?: string | null) {
-  const groupKey = groupKeyForProduct(productName, productCategory, productBrand);
-  const text = normalizedText(`${productName} ${productCategory ?? ""} ${productBrand ?? ""}`);
-
-  if (groupKey === "chips") {
-    if (includesAny(text, MR_CRUNCH_ALIASES)) return 0;
-    if (includesAny(text, DORITOS_ALIASES)) return 1;
-    if (includesAny(text, SPUDS_ALIASES)) return 2;
-    return 3;
-  }
-  if (groupKey === "drinks") {
-    if (includesAny(text, PEPSI_ALIASES)) return 0;
-    if (includesAny(text, SCHWEPPES_ALIASES)) return 1;
-    if (includesAny(text, VITRAC_ALIASES)) return 2;
-    if (includesAny(text, MR_POWER_ALIASES)) return 3;
-    if (includesAny(text, XIR_ALIASES)) return 4;
-    if (includesAny(text, EXAR_ALIASES)) return 5;
-    return 6;
-  }
-  if (groupKey === "chocolates") {
-    if (includesAny(text, LUPPO_ALIASES)) return 0;
-    if (includesAny(text, LAVIVA_ALIASES)) return 1;
-    if (includesAny(text, MALTESERS_ALIASES)) return 2;
-    if (includesAny(text, ROLL_ALIASES)) return 3;
-    if (includesAny(text, KINDER_ALIASES)) return 4;
-    if (includesAny(text, SAID_ALIASES)) return 5;
-    if (includesAny(text, MAESTRO_ALIASES)) return 6;
-    if (includesAny(text, MILKA_ALIASES)) return 7;
-    if (includesAny(text, GARDENA_ALIASES)) return 8;
-    return 9;
-  }
-  if (groupKey === "candy") {
-    if (includesAny(text, BEBETO_ALIASES)) return 0;
-    if (text.includes("jelly") || text.includes("gummy") || text.includes("gummies") || text.includes("جيلي")) return 1;
-    if (text.includes("lollipop") || text.includes("مصاصة")) return 2;
-    return 3;
-  }
-  if (groupKey === "rolls_bakery") {
-    if (text.includes("brioche")) return 0;
-    if (text.includes("croissant") || text.includes("كرواسون")) return 1;
-    if (text.includes("cake") || text.includes("كيك")) return 2;
-    return 3;
-  }
-  if (groupKey === "almarai_dairy") {
-    if (text.includes("almarai chocolate")) return 0;
-    if (text.includes("almarai strawberry")) return 1;
-    if (text.includes("almarai") || text.includes("milk") || text.includes("dairy") || text.includes("yogurt") || text.includes("yoghurt") || text.includes("laban") || text.includes("حليب") || text.includes("لبن")) return 2;
-    return 3;
-  }
-  if (groupKey === "water") return 0;
-  return 99;
+  return productFamily(productName, productCategory, productBrand).rank;
 }
 
 function compareRouteProductRows(a: PickupProductRow & { productBrand?: string | null }, b: PickupProductRow & { productBrand?: string | null }) {
@@ -231,16 +134,24 @@ export function routeProductGroupLabel(productName: string, productCategory?: st
 
 export function pickupProductPriorityGroup(productName: string) {
   const text = normalizedText(productName);
-  if (includesAny(text, MR_CRUNCH_ALIASES)) return 1;
-  if (includesAny(text, DORITOS_ALIASES)) return 2;
-  if (includesAny(text, SPUDS_ALIASES)) return 3;
-  return 4;
+  if (DORITOS_ALIASES.test(text)) return 1;
+  if (MR_CRUNCH_ALIASES.test(text)) return 2;
+  if (SPUDS_ALIASES.test(text)) return 3;
+  if (POPCORN_ALIASES.test(text)) return 4;
+  return 5;
 }
 
 export function comparePickupProductRows<T extends PickupProductRow>(a: T, b: T) {
   return compareRouteProductRows(
     { ...a },
     { ...b },
+  );
+}
+
+export function compareCatalogProducts(a: { name: string; category?: string | null; brand?: string | null; id?: string | null }, b: { name: string; category?: string | null; brand?: string | null; id?: string | null }) {
+  return comparePickupProductRows(
+    { productName: a.name, productCategory: a.category, productBrand: a.brand, sortKey: a.id },
+    { productName: b.name, productCategory: b.category, productBrand: b.brand, sortKey: b.id },
   );
 }
 

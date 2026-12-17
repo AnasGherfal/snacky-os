@@ -8,6 +8,7 @@ import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
 import { getServerI18n } from "@/lib/i18n/server";
 import { canAccessPath, isOwnerAdminRole } from "@/lib/authz";
 import { formatSignedProductQuantity } from "@/lib/product-quantity";
+import { comparePickupProductRows, routeProductGroupLabel } from "@/lib/route-pickup-checklist";
 import { cleanSearchParams, getPagination, SearchParamsRecord } from "@/lib/pagination";
 import { loadPhysicalStorageData } from "@/lib/storage-inventory-data";
 import { parseRouteReservationUnits, physicalStockStatus } from "@/lib/storage-inventory-model";
@@ -251,10 +252,10 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
         status: physicalStockStatus(currentQty, reservedQty, item.minStorageQty, item.unmapped || !item.active),
       };
     })
-    .sort((left, right) => {
-      const rank: Record<string, number> = { review: 0, unverified: 1, out_of_stock: 2, low_stock: 3, reserved: 4, available: 5 };
-      return (rank[left.status] ?? 6) - (rank[right.status] ?? 6) || left.productName.localeCompare(right.productName);
-    });
+    .sort((left, right) => comparePickupProductRows(
+      { productName: left.productName, productCategory: left.category, productBrand: left.brand, sortKey: left.productId },
+      { productName: right.productName, productCategory: right.category, productBrand: right.brand, sortKey: right.productId },
+    ));
 
   const filteredInventoryRows = filterInventoryRows(allInventoryRows, filter, q);
   const totalInventoryPages = Math.max(1, Math.ceil(filteredInventoryRows.length / pageSize));
@@ -380,7 +381,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                   <div className="min-w-0">
                     <h2 className="break-words text-base font-semibold text-slate-900">{row.unmapped ? tr("Unmapped product", "منتج غير مطابق") + " · " + row.productId.slice(0, 8) : row.productName}</h2>
                     {!row.active && row.currentQty !== 0 ? <p className="mt-1 text-xs font-semibold text-amber-900">{tr("Inactive product still has stock", "منتج غير مفعّل وما زال فيه مخزون")}</p> : null}
-                    <p className="mt-1 break-words text-xs text-slate-500">{row.sku ?? tr("No SKU", "بدون رمز")} - {row.category ?? tr("Uncategorized", "غير مصنّف")}</p>
+                    <p className="mt-1 break-words text-xs text-slate-500">{row.sku ?? tr("No SKU", "بدون رمز")} - {routeProductGroupLabel(row.productName, row.category, row.brand)}</p>
                   </div>
                   <StatusBadge status={row.status} label={locale === "ar" ? statusLabelsAr[row.status] : undefined} />
                 </div>
@@ -412,7 +413,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Pr
                 <td>
                   <div className="font-medium text-slate-900">{row.unmapped ? tr("Unmapped product", "منتج غير مطابق") + " · " + row.productId.slice(0, 8) : row.productName}</div>
                   {!row.active && row.currentQty !== 0 ? <p className="mt-1 text-xs font-semibold text-amber-900">{tr("Inactive product still has stock", "منتج غير مفعّل وما زال فيه مخزون")}</p> : null}
-                  <div className="text-xs text-slate-500">{row.sku ?? tr("No SKU", "بدون رمز")} - {row.category ?? tr("Uncategorized", "غير مصنّف")}</div>
+                  <div className="text-xs text-slate-500">{row.sku ?? tr("No SKU", "بدون رمز")} - {routeProductGroupLabel(row.productName, row.category, row.brand)}</div>
                 </td>
                 <td>{packagedQuantity(row.currentQty, row)}</td>
                 <td>

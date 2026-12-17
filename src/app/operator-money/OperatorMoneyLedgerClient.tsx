@@ -7,6 +7,8 @@ import {
   rotateOperatorMoneyOperationId,
 } from "@/lib/operator-money-operation-id";
 
+import { compareCatalogProducts, routeProductGroupLabel } from "@/lib/route-pickup-checklist";
+
 type Row = Record<string, any>;
 type Snapshot = {
   manager: boolean;
@@ -862,8 +864,8 @@ function PurchasePanel({
   const categories = useMemo(
     () => [
       "all",
-      ...Array.from(
-        new Set(products.map((product) => String(product.category || "Other"))),
+      ...["Chips", "Drinks", "Chocolates", "Other"].filter((group) =>
+        products.some((product) => routeProductGroupLabel(String(product.name ?? ""), product.category, product.brand) === group)
       ),
     ],
     [products],
@@ -877,15 +879,19 @@ function PurchasePanel({
         // A typed search scans the whole catalog, regardless of a previously
         // selected category. Without a search, retain normal category browsing.
         if (!searchTokens.length && category !== "all" &&
-            String(product.category || "Other") !== category) return false;
+            routeProductGroupLabel(String(product.name ?? ""), product.category, product.brand) !== category) return false;
         const haystack = normalized([
           product.name, product.brand, product.category, product.sku,
+          routeProductGroupLabel(String(product.name ?? ""), product.category, product.brand),
           // Both common orders are accepted: "X!R Zero" / "Zero X!R".
           String(product.name ?? "").split(/\s+/).reverse().join(" "),
         ].join(" "));
         return searchTokens.every((token) => haystack.includes(token));
       })
-      .slice(0, 40);
+      .sort((a, b) => compareCatalogProducts(
+        { name: String(a.name ?? ""), category: a.category, brand: a.brand, id: a.id },
+        { name: String(b.name ?? ""), category: b.category, brand: b.brand, id: b.id },
+      ));
   }, [products, query, category]);
   const selected = products.find((product) => String(product.id) === productId);
   const price = Number(
@@ -996,7 +1002,7 @@ function PurchasePanel({
                   : "bg-slate-100 text-slate-600")
               }
             >
-              {item === "all" ? t("All", "الكل") : item}
+              {item === "all" ? t("All", "الكل") : item === "Chips" ? t("Chips / popcorn", "شيبس وفشار") : item === "Drinks" ? t("Drinks", "مشروبات") : item === "Chocolates" ? t("Chocolates / sweets", "شوكولاتة وحلويات") : t("Other", "أخرى")}
             </button>
           ))}
         </div>
@@ -1021,7 +1027,7 @@ function PurchasePanel({
               <div>
                 <div className="font-semibold">{product.name}</div>
                 <div className="text-xs text-slate-500">
-                  {[product.brand, product.category].filter(Boolean).join(" · ")}
+                  {[product.brand, routeProductGroupLabel(String(product.name ?? ""), product.category, product.brand)].filter(Boolean).join(" · ")}
                 </div>
               </div>
               <strong>

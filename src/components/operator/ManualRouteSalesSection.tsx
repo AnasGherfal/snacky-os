@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ProductThumbnail } from "@/components/ProductThumbnail";
+import { compareCatalogProducts } from "@/lib/route-pickup-checklist";
 import { QuantityStepper } from "@/components/QuantityStepper";
 import { StatusBadge } from "@/components/ui";
 import { useLanguage } from "@/components/I18nProvider";
@@ -537,11 +538,10 @@ function ManualSaleProductPicker({
   const selected = products.find((product) => product.id === value) ?? null;
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return products.slice(0, 20);
-    return products
-      .filter((product) => [product.name, product.sku, product.barcode, product.category, product.brand]
-        .some((field) => String(field ?? "").toLowerCase().includes(needle)))
-      .slice(0, 50);
+    const sorted = [...products].sort(compareCatalogProducts);
+    if (!needle) return sorted;
+    return sorted.filter((product) => [product.name, product.sku, product.barcode, product.category, product.brand]
+        .some((field) => String(field ?? "").toLowerCase().includes(needle)));
   }, [products, query]);
 
   return (

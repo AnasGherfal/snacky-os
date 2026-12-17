@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { PaginationControls } from "@/components/PaginationControls";
 import { ProductThumbnail } from "@/components/ProductThumbnail";
+import { compareCatalogProducts, routeProductGroupLabel } from "@/lib/route-pickup-checklist";
 import { ProductSourceBadge } from "@/components/ProductSourceBadge";
 import { DataTable, EmptyState, ErrorState, PageHeader, PrimaryButton, SearchInput, SecondaryButton, StatusBadge } from "@/components/ui";
 import { getAuthenticatedSupabaseServerClient, getCurrentProfile } from "@/lib/auth";
@@ -88,7 +89,19 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
     const pattern = supabaseLikePattern(search.replaceAll(",", " "));
     query = query.or(["sku", "barcode", "name", "category", "brand"].map((column) => `${column}.ilike.${pattern}`).join(","));
   }
-  const { data, count, error: productsError } = await query.range(from, to);
+  // Group the complete matching catalog before slicing the requested page.
+  // Sorting individual database pages would scatter brands across pages.
+  const batchSize = 250;
+  const first = await query.range(0, batchSize - 1);
+  const count = first.count;
+  let productsError = first.error;
+  const catalog: any[] = [...(first.data ?? [])];
+  for (let offset = batchSize; !productsError && offset < (count ?? 0); offset += batchSize) {
+    const batch = await query.range(offset, offset + batchSize - 1);
+    if (batch.error) { productsError = batch.error; break; }
+    catalog.push(...(batch.data ?? []));
+  }
+  const data = catalog.sort(compareCatalogProducts).slice(from, to + 1);
   if (productsError) {
     const payload = supabaseErrorPayload(productsError);
     console.error("[products] Failed to load products", {
@@ -149,7 +162,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
                 <td><ProductThumbnail imageUrl={product.image_url} name={product.name} /></td>
                 <td>{product.sku}</td>
                 <td className="font-medium"><Link href={`/products/${product.id}`} className="link-secondary">{product.name}</Link></td>
-                <td>{product.category}</td>
+                <td>{routeProductGroupLabel(product.name, product.category, product.brand)}</td>
                 <td>{product.case_quantity ?? 1}</td>
                 <td>{product.supplier?.name ?? "-"}</td>
                 <td><ProductSourceBadge source={product.import_source} /></td>
