@@ -868,24 +868,25 @@ function PurchasePanel({
     ],
     [products],
   );
-  const filtered = useMemo(
-    () =>
-      products
-        .filter(
-          (product) =>
-            (category === "all" ||
-              String(product.category || "Other") === category) &&
-            (String(product.name || "") +
-              " " +
-              String(product.brand || "") +
-              " " +
-              String(product.category || ""))
-              .toLowerCase()
-              .includes(query.toLowerCase()),
-        )
-        .slice(0, 20),
-    [products, query, category],
-  );
+  const filtered = useMemo(() => {
+    const normalized = (value: unknown) =>
+      String(value ?? "").toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu, " ").trim();
+    const searchTokens = normalized(query).split(/\\s+/).filter(Boolean);
+    return products
+      .filter((product) => {
+        // A typed search scans the whole catalog, regardless of a previously
+        // selected category. Without a search, retain normal category browsing.
+        if (!searchTokens.length && category !== "all" &&
+            String(product.category || "Other") !== category) return false;
+        const haystack = normalized([
+          product.name, product.brand, product.category, product.sku,
+          // Both common orders are accepted: "X!R Zero" / "Zero X!R".
+          String(product.name ?? "").split(/\\s+/).reverse().join(" "),
+        ].join(" "));
+        return searchTokens.every((token) => haystack.includes(token));
+      })
+      .slice(0, 40);
+  }, [products, query, category]);
   const selected = products.find((product) => String(product.id) === productId);
   const price = Number(
     selected?.current_selling_price_lyd ?? selected?.selling_price ?? 0,
@@ -980,7 +981,7 @@ function PurchasePanel({
           className="input mt-5"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder={t("Search product or brand…", "ابحث عن المنتج أو العلامة…")}
+          placeholder={t("Search any product (GoOn, X!R Zero)…", "ابحث عن أي منتج (GoOn، X!R Zero)…")}
         />
         <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
           {categories.map((item) => (
@@ -999,7 +1000,11 @@ function PurchasePanel({
             </button>
           ))}
         </div>
+        {query.trim() && category !== "all" ? (
+          <p className="mt-2 text-xs text-slate-600">{t("Searching all product categories.", "يتم البحث في جميع فئات المنتجات.")}</p>
+        ) : null}
         <div className="mt-3 max-h-80 overflow-y-auto rounded-xl border">
+          {filtered.length === 0 ? <p className="p-3 text-sm text-slate-600">{t("No matching products. Try GoOn or X!R Zero.", "لا توجد منتجات مطابقة. جرب GoOn أو X!R Zero.")}</p> : null}
           {filtered.map((product) => (
             <button
               key={product.id}
