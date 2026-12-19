@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { prepareCashPhoto } from "@/lib/cash-photo";
+import { HTMallWorkerPaymentCard } from "@/components/operator/HTMallWorkerPaymentCard";
 import { isUnnumberedCashReference } from "@/lib/cash-handover";
 
 type CashStatus = "pending" | "collected" | "exception" | null;
@@ -152,6 +153,7 @@ export function RouteStopCashCard({
               : <p>رقم الكيس: <bdi className="font-mono font-bold">{bagId}</bdi></p>
           ) : null}
           <p>يمكنك الآن إكمال تعبئة الماكينة. سيتم استلام وعدّ النقدية في خطوة منفصلة.</p>
+          {status === "collected" ? <HTMallWorkerPaymentCard routeId={routeId} stopId={stopId} machineId={machineId} refreshKey={collectionId??""}/> : null}
           {collectionId ? <Link href={`/cash-handling/deposit?id=${collectionId}`} className="inline-block font-semibold underline">إيداع الكيس في الخزنة</Link> : null}
         </div>
       ) : (

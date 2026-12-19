@@ -85,6 +85,7 @@ function machineSummary(machineLinks: any[]) {
 
 const eventLabels: Record<string, string> = {
   removed: "Cash removed and bag sealed",
+  htmall_worker_payment: "HT Mall cash used to pay workers (reported)",
   stored: "Bag received into storage",
   counted: "Cash total counted",
   expectation_calculated: "Cash expectation calculated — VMS plus manual repair cash",
@@ -227,6 +228,9 @@ export default async function CashCollectionDetailPage({
   const verifiedExpectedCash = verifiedCashExpectation(row);
   const variance = verifiedExpectedCash === null || row.variance === null || row.variance === undefined ? null : Number(row.variance);
   const shortage = verifiedMissingCashAmount(row);
+  const workerPayment = (events ?? []).find((event:any)=>event.event_type==="htmall_worker_payment");
+  const workerPaymentAmount=workerPayment?Number(workerPayment.amount_lyd):0;
+  const remainderAfterWorkerPayment=shortage===null?null:Math.max(0,Math.round((shortage-workerPaymentAmount)*100)/100);
   const alerts = getCashCustodyAlerts(row);
   const isOwnCollection = row.operator_id === profile.team_member_id;
   const mayReceive = canReceive && (!isOwnCollection || isOwnerOrAdmin);
@@ -298,6 +302,16 @@ export default async function CashCollectionDetailPage({
         <SectionCard><div className="text-sm text-slate-500">Missing cash</div><div className={`mt-2 text-2xl font-semibold ${shortage && shortage > 0 ? "text-rose-700" : "text-slate-900"}`}>{shortage === null ? tr("Not verified", "غير موثق") : money(shortage)}</div><div className="mt-1 text-xs text-slate-500">{verifiedExpectedCash === null ? tr("Verify the expected-cash source before assessing differences.", "يلزم توثيق مصدر النقد المتوقع قبل حساب الفروقات.") : variance !== null && variance > 0 ? `Overage ${money(variance)}` : "Expected minus counted"}</div></SectionCard>
         <SectionCard><div className="text-sm text-slate-500">Custody status</div><div className="mt-3"><StatusBadge status={status} label={cashCustodyStatusLabel(status)} /></div><div className="mt-2 text-xs text-slate-500">Reconciliation: {String(row.reconciliation_status ?? "pending").replaceAll("_", " ")}</div></SectionCard>
       </div>
+      {workerPayment ? <SectionCard>
+        <h2 className="text-lg font-semibold">{tr("HT Mall worker payment","دفع العمال — HT Mall")}</h2>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <DetailItem label={tr("Reported payment from machine cash","المبلغ المسجل من نقد الماكينة")}>{money(workerPaymentAmount)}</DetailItem>
+          <DetailItem label={tr("Recipient","المستلم")}>{String(workerPayment.metadata?.payee??"—")}</DetailItem>
+          <DetailItem label={tr("Remaining unexplained shortage if verified","النقص المتبقي إذا تم اعتماد الدفع")}>{money(remainderAfterWorkerPayment)}</DetailItem>
+        </div>
+        <p className="mt-3 text-sm text-slate-600">{tr("Reported business use, not an approved deduction. The actual sealed-bag count and original variance are unchanged. Verify payment and use the documented business use resolution when appropriate.","دفع مسجل للمراجعة وليس خصماً معتمداً. العد الفعلي والفرق الأصلي دون تغيير. تحقق من الدفع ثم اعتمد سبب استخدام النقد لأغراض العمل عند الحاجة.")}</p>
+        {workerPayment.metadata?.note ? <p className="mt-2 text-sm">{String(workerPayment.metadata.note)}</p> : null}
+      </SectionCard>:null}
       <CashChangeNotesSummary notes={changeNotes} counted={row.actual_cash_collected===null||row.actual_cash_collected===undefined?null:Number(row.actual_cash_collected)} xy={manualRepairCash===0 ? verifiedExpectedCash : null} locale={locale} />
       {status === "counted" && verifiedExpectedCash === null ? (
         <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950" dir={locale === "ar" ? "rtl" : "ltr"}>

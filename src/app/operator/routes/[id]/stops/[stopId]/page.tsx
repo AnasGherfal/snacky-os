@@ -8,6 +8,7 @@ import { CompressorSafetyProofCard } from "@/components/operator/CompressorSafet
 import { MachineQuantityConfirmationCard } from "@/components/operator/MachineQuantityConfirmationCard";
 import { StopCompletionReadinessCard } from "@/components/operator/StopCompletionReadinessCard";
 import { RouteStopCashCard } from "@/components/operator/RouteStopCashCard";
+import { HTMallWorkerPaymentCard } from "@/components/operator/HTMallWorkerPaymentCard";
 import { parseBanknoteTopup, type BanknoteTopup } from "@/lib/banknote-topup";
 import { getStopCompletionReadiness, OPERATOR_SELF_REVIEW_CHECKS, operatorSelfReviewComplete, type OperatorSelfReviewCheck } from "@/lib/operator-stop-readiness";
 import { actualLaneEntryLimit } from "@/lib/morning-pickup-refresh";
@@ -1970,6 +1971,7 @@ export default function MachineStopPage() {
             <Metric label={tr("1 LYD notes added", "أوراق الدينار المضافة")} value={stopData.banknoteTopup ? `${stopData.banknoteTopup.amount} LYD` : tr("Not recorded", "غير مسجل")} />
           </section>
         ) : null}
+        {stopWasCompleted ? <HTMallWorkerPaymentCard routeId={routeId} stopId={stopId} machineId={stopData.machineId}/> : null}
         <SecondaryButton href={routeHref}>{tr("View route outcome", "عرض نتيجة الجولة")}</SecondaryButton>
       </div>
     );

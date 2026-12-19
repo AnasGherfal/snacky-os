@@ -1,7 +1,7 @@
 import { isRouteScopeId } from "@/lib/route-scope-id";
 import { NextResponse } from "next/server";
 import { getAuthenticatedSupabaseServerClient, getCurrentProfile } from "@/lib/auth";
-import { canAccessOperatorRoute, canExecuteRoutes } from "@/lib/authz";
+import { canAccessOperatorRoute, canExecuteRoutes, isOwnerAdminRole } from "@/lib/authz";
 import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { uploadCashEvidence, removeCashEvidence } from "@/lib/cash-evidence";
@@ -42,7 +42,22 @@ export async function GET(_request: Request, { params }: Params) {
   const { data, error } = await ctx.admin.from("route_stop_cash_receipts")
     .select("state, bag_id, collection_id, exception_reason, request_id").eq("route_stop_id", stopId).maybeSingle();
   if (error) return respond(503, { ok: false, error: "Could not load cash collection status." });
+  let workerPayment: any = null;
+  let workerPaymentAllowed = false;
+  const workerPaymentEligible = ctx.stop.machine_id === "91ddbc7e-8ea1-44c0-b0dc-82e4883a1836";
+  if (workerPaymentEligible && data?.state === "collected" && data.collection_id) {
+    const [entry, collection] = await Promise.all([
+      ctx.admin.from("cash_collection_events").select("id,amount_lyd,metadata,event_at").eq("cash_collection_id",data.collection_id).eq("event_type","htmall_worker_payment").maybeSingle(),
+      ctx.admin.from("cash_collections").select("custody_status,reconciliation_status").eq("id",data.collection_id).maybeSingle(),
+    ]);
+    if (entry.error || collection.error) return respond(503,{ok:false,error:"Could not load worker payment record."});
+    if (entry.data) workerPayment={id:entry.data.id,amount:entry.data.amount_lyd,payee:entry.data.metadata?.payee,note:entry.data.metadata?.note,recordedAt:entry.data.event_at};
+    const row=collection.data;
+    workerPaymentAllowed=Boolean(!workerPayment && row && ["removed","stored","counted"].includes(row.custody_status) && ["pending","variance_review"].includes(row.reconciliation_status) &&
+      (isOwnerAdminRole(ctx.profile) || (ctx.route.operator_id===ctx.profile.team_member_id && !["completed","skipped","cancelled","canceled"].includes(String(ctx.stop.status)) && !["completed","cancelled","canceled"].includes(String(ctx.route.status)) && row.custody_status==="removed")));
+  }
   return respond(200, {
+    workerPayment, workerPaymentEligible, workerPaymentAllowed,
     ok: true, required: ctx.required, status: data?.state ?? null,
     bagId: data?.bag_id ?? null, collectionId: data?.collection_id ?? null,
     requestId: data?.state === "pending" ? data.request_id : null,
@@ -54,6 +69,25 @@ export async function GET(_request: Request, { params }: Params) {
 const bagIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{2,79}$/;
 const validCompartments = new Set(["notes", "coins", "recycler", "change_float"]);
 const validReasons = new Set(["unsafe", "machine_offline", "cash_access_blocked", "other"]);
+
+// Separate audited cash-use record; never change the physical bag count.
+export async function PATCH(request: Request, { params }: Params) {
+  if (!cashSameOrigin(request)) return respond(403, { ok:false, error:"Invalid origin." });
+  const { id, stopId } = await params;
+  const ctx = await scope(id, stopId);
+  if (!ctx || ctx.stop.machine_id !== "91ddbc7e-8ea1-44c0-b0dc-82e4883a1836") return respond(403, { ok:false, error:"Only HT Mall is eligible." });
+  let body: any;
+  try { body = JSON.parse(new TextDecoder().decode(await readCompanyBody(request, 4096))); }
+  catch { return respond(400, { ok:false, error:"Invalid worker payment." }); }
+  if (typeof body?.amount !== "string" || !/^\d{1,6}(\.\d{1,2})?$/.test(body.amount) || Number(body.amount)<=0 || Number(body.amount)>100000
+    || typeof body.payee!=="string" || body.payee.trim().length<2 || body.payee.trim().length>160
+    || typeof body.note!=="string" || body.note.length>500 || !uuid.test(String(body.requestId??""))) return respond(400,{ok:false,error:"Enter a valid amount and recipient."});
+  const {data,error}=await ctx.admin.rpc("record_htmall_worker_payment_v1",{
+    p_route_id:id,p_stop_id:stopId,p_actor_user_id:ctx.profile.id,p_amount:Number(body.amount),p_payee:body.payee.trim(),p_note:body.note.trim(),p_submission_id:body.requestId
+  });
+  if(error) return respond(error.code==="42501"?403:error.code==="23505"||error.code==="23514"?409:503,{ok:false,error:error.message||"Could not save worker payment."});
+  return respond(200,{ok:true,workerPayment:data});
+}
 
 export async function POST(request: Request, { params }: Params) {
   const { id, stopId } = await params;
