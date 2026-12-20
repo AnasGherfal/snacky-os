@@ -173,7 +173,7 @@ export function MachineStockQuickEditor({
       setError(tr("Price must be positive with up to two decimal places.", "السعر يجب أن يكون موجباً وبحد أقصى خانتين عشريتين."));
       return;
     }
-    if (value === slot.priceLyd && (!productSelections[slot.slotCode] || productSelections[slot.slotCode] === slot.productId)) delete next[slot.slotCode];
+    if (value === (saveStatuses[slot.slotCode]?.requested?.priceLyd??slot.priceLyd) && (!productSelections[slot.slotCode] || productSelections[slot.slotCode] === slot.productId)) delete next[slot.slotCode];
     else next[slot.slotCode] = value;
     onPriceChange(next);
     setError("");

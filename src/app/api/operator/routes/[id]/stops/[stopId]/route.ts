@@ -286,6 +286,10 @@ export async function GET(
   const accessToken = await getAuthAccessToken();
   const supabase = getSupabaseServerClient(accessToken);
   const profile = await getCurrentProfile();
+  if (!accessToken || !profile) {
+    return NextResponse.json({success:false,code:"SESSION_EXPIRED",error:"Sign in again to load this visit."},
+      {status:401,headers:jsonHeaders()});
+  }
   const routeAccessProfile = await buildOperatorRouteAccessContext(supabase, profile);
 
   if (!supabase) {

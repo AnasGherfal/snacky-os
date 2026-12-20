@@ -1550,6 +1550,7 @@ export default function MachineStopPage() {
 
   const selectionSaveInFlight = useRef(new Set<string>());
   const [remote,setRemote]=useState<ReturnType<typeof visitLanes>>([]);
+  const [statusUnavailable,setStatusUnavailable]=useState(false);
   const [syncRevision,setSyncRevision]=useState(0);
   useEffect(()=>{
     if(!routeId||!stopId||!stopData?.machineId)return;
@@ -1559,18 +1560,19 @@ export default function MachineStopPage() {
       try{
         if(document.hidden)return;
         const response=await fetchWithTimeout(`/api/operator/routes/${routeId}/stops/${stopId}?xyStatus=1`,{cache:"no-store"},12000);
-        if(!response.ok)return;
+        if(!response.ok)throw Error("XY status unavailable");
         const result=await response.json() as VisitStatus;
         if(closed)return;
+        setStatusUnavailable(false);
         setRemote(visitLanes(result));
         setStopData(current=>current?{...current,queuedXyChanges:result.labels as StopData["queuedXyChanges"]}:current);
-      }catch{/* Keep the last confirmed response during connection loss. */}
+      }catch{if(!closed)setStatusUnavailable(true);}
       finally{if(!closed)timer=window.setTimeout(poll,12000);}
     };
     void poll();
     return ()=>{closed=true;window.clearTimeout(timer);};
   },[routeId,stopId,stopData?.machineId,syncRevision]);
-  const verifiedKey=remote.filter(r=>r.state==="verified").map(r=>r.code).join(",");
+  const verifiedKey=remote.filter(r=>r.state==="verified").map(r=>r.code+r.version).join(",");
   useEffect(()=>{if(verifiedKey)void refreshLiveXy();},[verifiedKey,refreshLiveXy]);
   const displayedStatuses={...selectionSaveStatuses};
   for(const lane of remote){
@@ -1593,7 +1595,8 @@ export default function MachineStopPage() {
     const hasStock = Object.hasOwn(selectionFinalQtys, slotCode);
     const chosenProductId = selectionProductIds[slotCode] ?? "";
     const productChanged = Boolean(chosenProductId && chosenProductId !== slot.productId);
-    const hasPrice = Object.hasOwn(selectionPrices, slotCode) && (productChanged || selectionPrices[slotCode] !== slot.priceLyd);
+    const parent=remote.find(r=>r.code===slotCode)?.parent;
+    const hasPrice = Object.hasOwn(selectionPrices, slotCode) && (productChanged || selectionPrices[slotCode] !== (parent?.target_price_lyd??slot.priceLyd));
     if (!hasStock && !hasPrice && !productChanged) {
       setSelectionProductIds((current) => { const next = { ...current }; delete next[slotCode]; return next; });
       setSelectionPrices((current) => { const next = { ...current }; delete next[slotCode]; return next; });
@@ -1605,7 +1608,6 @@ export default function MachineStopPage() {
       status: "saving", message: tr("Saving in Snacky…", "جارٍ الحفظ في سناكي…"),
     }}));
     try {
-      const parent=remote.find(r=>r.code===slotCode)?.parent;
       if(slot.vmsProductId!==baseline.vmsProductId || slot.capacity!==baseline.capacity ||
         (hasStock&&slot.currentQty!==baseline.currentQty) || (hasPrice&&slot.priceLyd!==baseline.priceLyd)){
         throw Error(tr("XY changed after editing. Check the lane, discard the old draft and enter the current values.","تغيرت بيانات XY. راجع الخانة وألغِ المسودة القديمة ثم أدخل القيم الحالية."));
@@ -1653,6 +1655,7 @@ export default function MachineStopPage() {
       setSelectionFinalQtys((current) => { const next = { ...current }; delete next[slotCode]; return next; });
       setSelectionPrices((current) => { const next = { ...current }; delete next[slotCode]; return next; });
       setSelectionProductIds((current) => { const next = { ...current }; delete next[slotCode]; return next; });
+      setRemote(rows=>rows.filter(r=>r.code!==slotCode));
       setSyncRevision(n=>n+1);
       // Flush the new state after React commits, even if the tab is being closed.
       window.setTimeout(()=>localDraft.saveNow(),0);
@@ -2074,6 +2077,7 @@ export default function MachineStopPage() {
           onOpenCleaning={() => setShowCleaningChecklist(true)}
         />
 
+        {statusUnavailable?<p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{tr("Unable to refresh XY status. Showing the last known results. Retrying automatically.","تعذر تحديث حالة المزامنة. تظهر آخر نتيجة معروفة وسنعيد المحاولة تلقائياً.")}</p>:null}
         {(stopData.queuedXyChanges ?? []).some((change) => change.status === "pending" || change.status === "conflict") ? (
           <section className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
             <h2 className="font-bold">{tr("XY changes awaiting machine verification", "تغييرات XY بانتظار تأكيد الجهاز")}</h2>

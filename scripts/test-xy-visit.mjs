@@ -71,3 +71,10 @@ test("second read catches sales during slow first read",async()=>{
  const f=fixture();let qty=7;f.xy.read=async()=>[{...f.lane,currentQty:qty--}];await f.run();
  assert.equal(f.calls.length,0);assert.equal(f.row.status,"pending");
 });
+test("stop status refuses expired sessions before loading any route",()=>{
+ const api=readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/route.ts","utf8").split("export async function GET(")[1].split("export async function POST(")[0];
+ const guard=api.indexOf("if (!accessToken || !profile)");
+ assert.ok(guard>=0 && guard<api.indexOf('.from("routes")'));
+ assert.ok(api.indexOf("canAccessOperatorRoute(")<api.indexOf('get("xyStatus")'));
+ assert.match(api,/status:401/);
+});

@@ -16,7 +16,7 @@ export function visitLanes({labels,counts,products}:VisitStatus) {
     const state=events.some(e=>e.status==="conflict")?"conflict":
       events.every(e=>e.status==="verified")?"verified":
       events.some(e=>e.last_error==="offline")?"offline":"pending";
-    return [{code,state,parent:label?.status==="pending"?label:undefined,
+    return [{code,state,version:events.map(e=>e.created_at).join("/"),parent:label?.status==="pending"?label:undefined,
       requested:{productName:product?.name,productId:product?.id,catalog:product?.current_selling_price_lyd??undefined,
         finalQty:count?.update_stock?count.target_qty:label?.final_qty??undefined,
         priceLyd:count?.target_price_lyd??label?.target_price_lyd??undefined}}];
