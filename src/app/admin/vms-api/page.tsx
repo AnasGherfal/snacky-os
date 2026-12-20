@@ -1,3 +1,4 @@
+import { VisitWrites } from "./VisitWrites";
 import { redirect } from "next/navigation";
 import { PaginationControls } from "@/components/PaginationControls";
 import { XyAdminLiveProbe } from "@/components/XyAdminLiveProbe";
@@ -223,8 +224,8 @@ export default async function AdminVmsApiPage({ searchParams }: { searchParams: 
     supabase.from("machines").select("id,name,machine_code,vms_machine_id,status,vms_last_synced_at,vms_online_status").not("vms_machine_id","is",null).order("name"),
     supabase.from("latest_vms_stock_by_slot").select("machine_id,slot_code,captured_at").eq("source_provider","xy").order("captured_at",{ascending:false}).limit(5000),
     supabase.from("latest_vms_stock_by_slot").select("vms_product_id").eq("source_provider","xy").not("vms_product_id","is",null).limit(5000),
-    supabase.from("xy_pending_slot_changes").select("machine_id,slot_code,status,last_error,updated_at,verified_at").order("updated_at",{ascending:false}).limit(200),
-    supabase.from("xy_stop_quantity_syncs").select("machine_id,slot_code,status,last_error,updated_at,verified_at").order("updated_at",{ascending:false}).limit(200),
+    supabase.from("xy_pending_slot_changes").select("machine_id,slot_code,status,last_error,created_at,updated_at,verified_at").order("updated_at",{ascending:false}).limit(200),
+    supabase.from("xy_stop_quantity_syncs").select("machine_id,slot_code,status,last_error,created_at,updated_at,verified_at").order("updated_at",{ascending:false}).limit(200),
     supabase.from("xy_stock_activity_site_overrides").select("machine_id,excluded_dates,pause_through,min_window_hours,min_expected_units"),
   ]);
 
@@ -306,13 +307,13 @@ export default async function AdminVmsApiPage({ searchParams }: { searchParams: 
   const currentXyProductIds=Array.from(new Set((currentUnmappedRowsResult.data??[]).map((row:any)=>String(row.vms_product_id??"").trim()).filter(Boolean)));
   const {count:currentUnmappedCount}=currentXyProductIds.length?await supabase.from("vms_product_mappings").select("id",{count:"exact",head:true}).eq("match_status","needs_review").in("vms_product_id",currentXyProductIds):{count:0};
   const machineCoverageLabel=`${liveStockMachineIds.size}/${mappedMachines.length}`;
-  const xySlotChangeRows=(pendingSlotChangesResult.data??[]) as Array<{machine_id:string|null;slot_code:string|null;status:string|null;last_error:string|null;updated_at:string|null;verified_at:string|null}>;
-  const xyStopWriteRows=(stopSelectionSyncResult.data??[]) as Array<{machine_id:string|null;slot_code:string|null;status:string|null;last_error:string|null;updated_at:string|null;verified_at:string|null}>;
+  const xySlotChangeRows=(pendingSlotChangesResult.data??[]) as Array<{machine_id:string|null;slot_code:string|null;status:string|null;last_error:string|null;created_at:string;updated_at:string|null;verified_at:string|null}>;
+  const xyStopWriteRows=(stopSelectionSyncResult.data??[]) as Array<{machine_id:string|null;slot_code:string|null;status:string|null;last_error:string|null;created_at:string;updated_at:string|null;verified_at:string|null}>;
   const xyWriteRows=[...xySlotChangeRows.map(row=>({...row,kind:"Product/price"})),...xyStopWriteRows.map(row=>({...row,kind:"Price/stock"}))];
   const xyPendingWrites=xyWriteRows.filter(row=>row.status==="pending");
   const xyWriteConflicts=xyWriteRows.filter(row=>!["pending","verified"].includes(String(row.status??"")));
   const xyVerifiedWrites=xyWriteRows.filter(row=>row.status==="verified");
-  const stalePendingWrites=xyPendingWrites.filter(row=>Date.now()-Date.parse(String(row.updated_at??""))>30*60*1000);
+  const stalePendingWrites=xyPendingWrites.filter(row=>Date.now()-Date.parse(String(row.created_at??""))>30*60*1000);
   const xyWriteIssues=[...xyWriteConflicts,...stalePendingWrites].sort((a,b)=>String(b.updated_at??"").localeCompare(String(a.updated_at??""))).slice(0,10);
   const xyMachineNameById=new Map(mappedMachines.map(machine=>[machine.id,machine.name]));
   type XyActivityOverride = {
@@ -486,6 +487,7 @@ export default async function AdminVmsApiPage({ searchParams }: { searchParams: 
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-xs text-slate-500">Verified by XY read-back</div><strong className="text-xl">{xyVerifiedWrites.length}</strong></div>
           <div className="rounded-xl border border-slate-200 p-3"><div className="text-xs text-slate-500">Conflicts / rejected</div><strong className="text-xl">{xyWriteConflicts.length}</strong></div>
         </div>
+        <VisitWrites />
         {!xyWriteRows.length ? <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">No route writes have been recorded yet. Bidirectional XY writes are implemented but not production-verified.</p> : null}
         {xyWriteIssues.length ? <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
           <strong className="text-amber-950">XY selection writes needing review</strong>

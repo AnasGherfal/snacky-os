@@ -1,3 +1,5 @@
+import { after } from "next/server";
+import { retryPendingStopXyQuantities } from "@/lib/xy-stop-quantity-sync";
 import { isRouteScopeId } from "@/lib/route-scope-id";
 import { NextResponse } from "next/server";
 import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
@@ -6,7 +8,7 @@ import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { readXyMachineLayout } from "@/lib/xy-vms-control";
 
-type SlotInput = { slotCode?: unknown; finalQty?: unknown; priceLyd?: unknown; expectedVmsProductId?: unknown };
+type SlotInput = { parentId?:unknown; observedQty?:unknown; observedPrice?:unknown; slotCode?: unknown; finalQty?: unknown; priceLyd?: unknown; expectedVmsProductId?: unknown };
 const clean = (value: unknown) => String(value ?? "").trim();
 const whole = (value: unknown) => value !== null && value !== undefined
   && typeof value !== "boolean" && String(value).trim() !== ""
@@ -72,7 +74,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     admin.from("machines").select("id,vms_machine_id").eq("id", stop.machine_id).maybeSingle(),
     admin.from("latest_vms_stock_by_slot").select("slot_code,vms_product_id,current_qty,capacity,captured_at,import_batch_id")
       .eq("machine_id", stop.machine_id).in("slot_code", Array.from(requested.keys())),
-    admin.from("xy_pending_slot_changes").select("slot_code")
+    admin.from("xy_pending_slot_changes").select("id,slot_code,route_stop_id,target_vms_product_id,target_stock_qty,target_price_lyd,observed_capacity")
       .eq("machine_id", stop.machine_id).eq("status", "pending").in("slot_code", Array.from(requested.keys())),
     admin.from("xy_hidden_machine_selections").select("slot_code")
       .eq("machine_id", stop.machine_id).in("slot_code", Array.from(requested.keys())),
@@ -83,9 +85,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if ((hidden ?? []).length) {
     return NextResponse.json({ error: "A selected lane is hidden because it is not physically present." }, { status: 409 });
   }
-  if ((relabels ?? []).length) {
-    return NextResponse.json({ error: "A selected lane has a pending product change. Wait until its product is verified before setting its sellable stock." }, { status: 409 });
-  }
+  const parents = new Map((relabels??[]).map(row=>[row.slot_code,row]));
   const batchId = clean((stock ?? [])[0]?.import_batch_id);
   const { data: priceRows, error: priceError } = batchId
     ? await admin.from("vms_stock_snapshots").select("slot_code,vms_selling_price_lyd")
@@ -113,6 +113,25 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const prepared = [];
   for (const [slotCode, selection] of requested) {
     const { finalQty, priceLyd } = selection;
+    const input=selections.find(s=>clean(s.slotCode)===slotCode)!;
+    const parent=parents.get(slotCode);
+    if(parent || input.parentId){
+      if(!parent || parent.id!==input.parentId || parent.route_stop_id!==stopId ||
+         parent.target_vms_product_id!==selection.expectedVmsProductId || !parent.observed_capacity ||
+         (finalQty!==null && finalQty>parent.observed_capacity)){
+        return NextResponse.json({error:"Selection changed. Check the saved replacement first."},{status:409});
+      }
+      prepared.push({
+        route_id:routeId,route_stop_id:stopId,machine_id:stop.machine_id,vms_machine_id:String(machine.vms_machine_id),
+        slot_code:slotCode,product_request_id:parent.id,edit_token:crypto.randomUUID(),
+        expected_vms_product_id:parent.target_vms_product_id,expected_xy_qty:parent.target_stock_qty,
+        max_capacity:parent.observed_capacity,target_qty:finalQty??parent.target_stock_qty,update_stock:finalQty!==null,
+        expected_price_lyd:parent.target_price_lyd,target_price_lyd:priceLyd,apply_immediately:applyImmediately,
+        status:"pending",attempt_count:0,next_attempt_at:new Date().toISOString(),updated_at:new Date().toISOString(),
+        last_error:null,last_attempt_at:null,verified_at:null,created_by_user_id:profile.id,
+      });
+      continue;
+    }
     const slot = bySlot.get(slotCode);
     const liveSlot = directBySlot.get(slotCode);
     if (directSlots && (!liveSlot || directSlots.filter(row => Number(row.slotCode) === Number(slotCode)).length !== 1)) {
@@ -130,13 +149,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
     if (selection.expectedVmsProductId !== undefined && selection.expectedVmsProductId !== vmsProductId) return NextResponse.json({error:`Selection ${slotCode} product changed. Refresh XY and check the physical lane again.`},{status:409});
     const originalPrice = directSlots ? liveSlot?.priceLyd : priceBySlot.get(slotCode);
+    if ((finalQty!==null && input.observedQty!==undefined && input.observedQty!==baselineQty)
+      || (priceLyd!==null && input.observedPrice!==undefined && input.observedPrice!==originalPrice)) {
+      return NextResponse.json({error:"XY changed since editing. Check the physical selection before saving."},{status:409});
+    }
     if (priceLyd !== null && (!originalPrice || !Number.isFinite(originalPrice) || originalPrice <= 0)) {
       return NextResponse.json({ error: `Selection ${slotCode} has no reliable previous XY price; retry after refreshing XY.` }, { status: 409 });
     }
     prepared.push({
       route_id: routeId, route_stop_id: stopId, machine_id: stop.machine_id,
       vms_machine_id: String(machine.vms_machine_id), slot_code: slotCode,
-      expected_vms_product_id: vmsProductId,
+      product_request_id:null,edit_token:crypto.randomUUID(), expected_vms_product_id: vmsProductId,
       expected_xy_qty: baselineQty, target_qty: finalQty ?? baselineQty, max_capacity: capacity,
       expected_price_lyd: priceLyd === null ? null : originalPrice,
       target_price_lyd: priceLyd,
@@ -155,6 +178,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     console.error("[operator:XY-quantity-queue] Save failed", { routeId, stopId, error: saveError });
     return NextResponse.json({ error: "Could not save XY selection changes. The route has not been completed; retry." }, { status: 409 });
   }
+  if(applyImmediately && saved?.length) after(async()=>{ await retryPendingStopXyQuantities(saved.map(row=>row.id)); });
   return NextResponse.json({
     ok: true, queued: saved?.length ?? prepared.length,
     syncStatus: "pending",

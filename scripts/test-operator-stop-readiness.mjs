@@ -165,7 +165,7 @@ test("normal operator completion requires personal review, not mandatory XY read
  assert.doesNotMatch(page,/<FinalMachineReview\b|finalMachineReviewRequired:\s*true|finalReviewDecision/);
  assert.match(page,/mode: "operator_declaration",\s*manualReview: selfReviewChecks/);
  assert.match(page,/operatorSelfReviewReady: selfReviewReady && !selectionEditsPending/);
- assert.match(page,/if \(selections.length\)/);
+ assert.match(page,/selectionCodes.size>0/);
  const api=readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/quantity-confirmation/route.ts","utf8");
  assert.match(api,/mode === "operator_declaration" && !operatorSelfReviewComplete\(payload.manualReview\)/);
  assert.match(api,/mode==="review_exception" \|\| mode==="operator_declaration"\)\?\{auto_sync_eligible:false\}/);

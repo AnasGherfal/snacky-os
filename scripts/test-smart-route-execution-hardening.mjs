@@ -117,7 +117,7 @@ test("executed AI swaps require old-product return before XY product change", ()
   assert.match(xyProductApi, /String\(row\.notes \?\? ""\)\.includes/);
   assert.match(xyProductApi, /slotCode/);
   assert.match(xyProductApi, /resolveXyProductChangeQuantity/);
-  assert.match(xyProductApi, /const targetStockQty = resolvedQuantity.targetStockQty/);
+  assert.match(xyProductApi, /const targetStockQty = paired \? Number\(currentStockQty\) : resolvedQuantity.targetStockQty/);
   assert.match(xyProductApi, /slot_code: slotCode/);
 
   assert.match(stopApi, /SMART_ROUTE_RETURN_REQUIRED/);
@@ -248,7 +248,7 @@ test("quantity custody is recorded at Complete Stop, never when just opening a s
   assert.match(operatorStop, /filledItems: actualFilledLines/);
   assert.doesNotMatch(operatorStop, /finalMachineReviewRequired:\s*true|finalReviewDecision/);
   assert.match(operatorStop, /if\s*\(\s*!selfReviewReady/);
-  assert.match(operatorStop, /if \(selections.length\)/);
+  assert.match(operatorStop, /selectionCodes.size>0/);
   const completion = operatorStop.slice(operatorStop.indexOf("const handleCompleteStop = async"), operatorStop.indexOf("const payloadText = JSON.stringify(payload)"));
   assert.match(completion, /save_actual_machine_quantities/);
   assert.match(completion, /if\s*\(\s*!evidenceResponse\.ok\s*\|\|\s*savedEvidence\.payload\?\.success\s*!==\s*true\)/);
@@ -266,7 +266,7 @@ test("one-tap manual XY changes preserve current stock without fake physical con
   const preserveQueue = read("supabase/migrations/20261018010000_xy_preserve_stock_offline_relabel.sql");
 
   assert.match(xyProductApi, /const zeroStockRelabel = false/);
-  assert.match(xyProductApi, /const queueOnOffline = !photoCorrection && body.queueOnOffline !== false/);
+  assert.match(xyProductApi, /const queueOnOffline = !photoCorrection && \(body.queueOnOffline !== false \|\| !smartRouteSwapRequested\)/);
   assert.match(xyProductApi, /target_stock_qty: targetStockQty/);
   assert.match(xyProductApi, /zero_stock_relabel: zeroStockRelabel/);
   assert.match(xyProductApi, /physical_change_confirmed: verifiedPhysicalSwap/);

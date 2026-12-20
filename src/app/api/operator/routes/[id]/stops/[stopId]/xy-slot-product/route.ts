@@ -1,3 +1,5 @@
+import { after } from "next/server";
+import { retryPendingXySlotChanges } from "@/lib/xy-pending-slot-changes";
 import { isRouteScopeId } from "@/lib/route-scope-id";
 import { NextResponse } from "next/server";
 import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
@@ -36,7 +38,7 @@ export async function POST(
     return NextResponse.json({ success: false, error: "Session expired." }, { status: 401 });
   }
 
-  let body: { slotCode?: unknown; productId?: unknown; expectedVmsProductId?: unknown; smartRouteSwap?: unknown; queueOnOffline?: unknown; physicalChangeConfirmed?: unknown; laneDisabledConfirmed?: unknown; actualSlotQty?: unknown; priceLyd?: unknown; photoInspectionId?:unknown; photoConfirmedQty?:unknown; photoLaneChecked?:unknown };
+  let body: { observedQty?:unknown; observedPrice?:unknown; slotCode?: unknown; productId?: unknown; expectedVmsProductId?: unknown; smartRouteSwap?: unknown; queueOnOffline?: unknown; physicalChangeConfirmed?: unknown; laneDisabledConfirmed?: unknown; actualSlotQty?: unknown; priceLyd?: unknown; photoInspectionId?:unknown; photoConfirmedQty?:unknown; photoLaneChecked?:unknown };
   try {
     body = await request.json();
   } catch {
@@ -75,8 +77,8 @@ export async function POST(
   // A normal product-label change preserves the CURRENT XY lane quantity
   // unless an operator explicitly edited the final count. Offline retries are
   // allowed only when that unchanged baseline can be safely verified again.
-  const queueOnOffline = !photoCorrection && body.queueOnOffline !== false
-    && ((!smartRouteSwapRequested && !quantityEdited) || verifiedPhysicalSwap);
+  const queueOnOffline = !photoCorrection && (body.queueOnOffline !== false || !smartRouteSwapRequested)
+    && (!smartRouteSwapRequested || verifiedPhysicalSwap);
   const zeroStockRelabel = false;
   const actualSlotQty = quantityEdited ? Number(body.actualSlotQty) : null;
   if (!/^\d{3,4}$/.test(slotCode) || Number(slotCode)<1 || Number(slotCode)>60 || !isUuid(productId)) {
@@ -229,7 +231,16 @@ export async function POST(
     }
   }
 
-  const beforeLayout = await readXyMachineLayout(String(machine.vms_machine_id));
+  let cachedOnly = false;
+  const beforeLayout = await readXyMachineLayout(String(machine.vms_machine_id)).catch(async (error) => {
+    if (!queueOnOffline || smartRouteSwapRequested || verifiedPhysicalSwap || !body.expectedVmsProductId) throw error;
+    const {data: row,error: failure}=await admin.from("latest_vms_stock_by_slot")
+      .select("slot_code,vms_product_id,current_qty,capacity,captured_at")
+      .eq("machine_id",machine.id).eq("slot_code",slotCode).maybeSingle();
+    if(failure || !row || !(Date.parse(row.captured_at)>Date.now()-24*3600000)) return [];
+    cachedOnly=true;
+    return [{slotCode,vmsProductId:row.vms_product_id,productName:null,currentQty:row.current_qty,capacity:row.capacity,priceLyd:null}];
+  });
   const matchingBeforeSlots = beforeLayout.filter((slot) => Number(slot.slotCode) === Number(slotCode));
   const beforeSlot = matchingBeforeSlots.length === 1 && matchingBeforeSlots[0].slotCode === slotCode ? matchingBeforeSlots[0] : null;
   if (!beforeSlot) {
@@ -257,6 +268,10 @@ export async function POST(
     const owners=ownerRows??[];
     if(targetMappings.length>=100||owners.length>=100||new Set(targetMappings.map(row=>String(row.vms_product_id))).size!==1||targetMappings.some(row=>String(row.vms_product_id)!==String(mapping.vms_product_id))||owners.some(row=>String(row.product_id)!==productId)||!owners.length||(hidden??[]).some(row=>inspectorSlotCode(row.slot_code)===photoRow?.slotCode)||(quantityPending??[]).some(row=>inspectorSlotCode(row.slot_code)===photoRow?.slotCode)||(smartRows??[]).some(row=>Array.isArray(row.slot_allocations)&&row.slot_allocations.some((a:{slot_code?:unknown;substituted?:unknown;transition_mode?:unknown})=>inspectorSlotCode(a.slot_code)===photoRow?.slotCode&&(a.substituted===true||a.transition_mode==="replace_now"))))return NextResponse.json({success:false,error:"Unclear mapping, hidden selection, pending quantity change or planned product swap. Use the normal approved machine workflow."},{status:409});
   }
+  if ((quantityEdited && body.observedQty!==undefined && beforeSlot.currentQty!==body.observedQty)
+    || (!cachedOnly && body.observedPrice!=null && beforeSlot.priceLyd!==body.observedPrice)){
+    return NextResponse.json({success:false,error:"Lane count or price changed. Check the physical selection."},{status:409});
+  }
   const currentStockQty = beforeSlot.currentQty;
   if (!smartRouteSwap && (currentStockQty === null || !Number.isSafeInteger(Number(currentStockQty)) || Number(currentStockQty) < 0)) {
     return NextResponse.json({
@@ -270,7 +285,11 @@ export async function POST(
     explicitFinalQty: actualSlotQty,
     smartRouteSwap: Boolean(smartRouteSwap),
   });
-  const targetStockQty = resolvedQuantity.targetStockQty;
+  // Ordinary replacements retain live stock. An explicit count is committed
+  // atomically as a dependent instruction, never applied to the outgoing SKU.
+  const paired = queueOnOffline && !verifiedPhysicalSwap && quantityEdited;
+  const targetStockQty = paired ? Number(currentStockQty) : resolvedQuantity.targetStockQty;
+  if (paired && Number(actualSlotQty)>beforeSlot.capacity) return NextResponse.json({success:false,error:"Count exceeds lane capacity."},{status:400});
   if (targetStockQty > 500 || (beforeSlot.capacity !== null && targetStockQty > beforeSlot.capacity)) {
     return NextResponse.json({ success: false, code: "XY_CAPACITY_EXCEEDED", error: "Actual lane stock exceeds the XY lane capacity." }, { status: 400 });
   }
@@ -278,7 +297,7 @@ export async function POST(
   // An existing pending operation wins. Never allow two remote writers to race
   // over the same physical lane when the machine reconnects.
   const { data: pendingLane, error: pendingLaneError } = await admin.from("xy_pending_slot_changes")
-    .select("id,route_id,route_stop_id,target_product_id,target_stock_qty,status")
+    .select("id,route_id,route_stop_id,target_product_id,target_stock_qty,final_qty,target_price_lyd,status")
     .eq("machine_id", machine.id).eq("slot_code", slotCode).eq("status", "pending")
     .maybeSingle();
   if (pendingLaneError) {
@@ -287,22 +306,9 @@ export async function POST(
   if (pendingLane) {
     if(photoCorrection)return NextResponse.json({success:false,error:"A pending XY change already exists. No photo correction sent."},{status:409});
     if (pendingLane.route_id === routeId && pendingLane.route_stop_id === stopId && pendingLane.target_product_id === productId) {
-      if (queueOnOffline && verifiedPhysicalSwap && Number(pendingLane.target_stock_qty ?? -1) !== targetStockQty) {
-        const { error: correctionError } = await admin.from("xy_pending_slot_changes")
-          .update({ target_stock_qty: targetStockQty, updated_at: new Date().toISOString() })
-          .eq("id", pendingLane.id).eq("status", "pending");
-        if (correctionError) {
-          return NextResponse.json({
-            success: false, code: "XY_QUEUE_QUANTITY_UPDATE_FAILED",
-            error: "Could not update the saved lane quantity. Keep the lane disabled and ask an admin.",
-          }, { status: 409 });
-        }
-      }
-      if (!verifiedPhysicalSwap && Number(pendingLane.target_stock_qty ?? -1) !== targetStockQty) {
-        return NextResponse.json({
-          success: false, code: "XY_QUEUED_QUANTITY_DIFFERS",
-          error: "This slot already has a queued change with a different quantity. Ask an admin to review it rather than overwriting stock.",
-        }, { status: 409 });
+      if ((requestedPrice!==null && Number(pendingLane.target_price_lyd)!==requestedPrice)
+        || (quantityEdited && Number(pendingLane.final_qty ?? pendingLane.target_stock_qty)!==actualSlotQty)) {
+        return NextResponse.json({success:false,error:"Another request owns this selection. Check the saved count and price."},{status:409});
       }
       return NextResponse.json({
         success: true, verified: false, queued: true, queueId: pendingLane.id,
@@ -323,7 +329,8 @@ export async function POST(
       .map((slot) => Number(slot.priceLyd)),
   ));
 
-  if (machinePrices.length > 1 && requestedPrice === null) {
+  const approvedPrice = toPositiveNumber(product.current_selling_price_lyd);
+  if (machinePrices.length > 1 && requestedPrice === null && !approvedPrice) {
     return NextResponse.json({
       success: false,
       error: `${product.name} currently has more than one XY price on this machine. Snacky will not guess which price to use.`,
@@ -332,7 +339,7 @@ export async function POST(
     }, { status: 409 });
   }
 
-  let priceLyd: number | null = requestedPrice ?? (machinePrices.length > 0 ? machinePrices[0] : null);
+  let priceLyd: number | null = requestedPrice ?? approvedPrice ?? (machinePrices.length > 0 ? machinePrices[0] : null);
   if (!priceLyd) {
     const { data: catalog } = await admin
       .from("vms_product_catalog_snapshots")
@@ -381,6 +388,9 @@ export async function POST(
       slot_code: slotCode,
       previous_vms_product_id: beforeSlot.vmsProductId,
       previous_stock_qty: Number(currentStockQty),
+      observed_capacity: beforeSlot.capacity,
+      observed_price: beforeSlot.priceLyd ?? (typeof body.observedPrice==="number"?body.observedPrice:null),
+      final_qty: paired ? actualSlotQty : null,
       target_product_id: product.id,
       target_vms_product_id: targetVmsProductId,
       target_price_lyd: priceLyd,
@@ -390,7 +400,7 @@ export async function POST(
       zero_stock_relabel: zeroStockRelabel,
       smart_route_swap: Boolean(smartRouteSwap),
       created_by_user_id: profile.id,
-      next_attempt_at: new Date(Date.now()+10*60_000).toISOString(),
+      next_attempt_at: new Date(Date.now()+2*60_000).toISOString(),
       last_error: "XY command intent saved; awaiting first verification.",
     }).select("id").single();
     if(reserveError||!reserved) return NextResponse.json({success:false,code:"XY_QUEUE_SAVE_FAILED",error:"Could not reserve this selection for durable verification. No XY command sent."},{status:409});
@@ -409,6 +419,17 @@ export async function POST(
     code: "XY_ACCEPTED_PENDING_VERIFICATION",message,
   },{status:202});
 
+  if (reservedQueueId && !verifiedPhysicalSwap) {
+    // Release the HTTP request after reservation. The same guarded worker
+    // handles first delivery and recovery, including an interrupted response.
+    await admin.from("xy_pending_slot_changes").update({
+      next_attempt_at:new Date().toISOString(),
+      last_error:cachedOnly?"XY unavailable; waiting for a fresh baseline.":null,
+    }).eq("id",reservedQueueId).eq("status","pending").eq("attempt_count",0);
+    const id=reservedQueueId;
+    after(async()=>{ await retryPendingXySlotChanges(id); });
+    return queuedResponse("Saved — synchronizing with XY.");
+  }
   let write: Awaited<ReturnType<typeof setXySlotProduct>>;
   try {
     write = await setXySlotProduct({
@@ -449,7 +470,7 @@ export async function POST(
         selected_product_id: product.id,
         selected_vms_product_id: targetVmsProductId,
         slot_code: slotCode,
-        price_source: machinePrices.length === 1 ? "same_machine_existing_product" : "xy_catalog_or_product",
+        price_source: requestedPrice ? "explicit" : approvedPrice ? "snacky_catalog" : machinePrices.length === 1 ? "same_machine_existing_product" : "xy_catalog_or_product",
         xy_http_status: write.httpStatus,
         xy_code: write.code,
         xy_message: write.message,
@@ -524,7 +545,7 @@ export async function POST(
       vms_machine_id: machine.vms_machine_id,
       selected_product_id: product.id,
       selected_vms_product_id: targetVmsProductId,
-      price_source: machinePrices.length === 1 ? "same_machine_existing_product" : "xy_catalog_or_product",
+      price_source: requestedPrice ? "explicit" : approvedPrice ? "snacky_catalog" : machinePrices.length === 1 ? "same_machine_existing_product" : "xy_catalog_or_product",
       xy_http_status: write.httpStatus,
       xy_code: write.code,
       xy_message: write.message,

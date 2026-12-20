@@ -1,4 +1,5 @@
 import "server-only";
+import {retryPendingStopXyQuantities} from "@/lib/xy-stop-quantity-sync";
 
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { readXyMachineLayout, setXySlotProduct, verifyXySlot } from "@/lib/xy-vms-control";
@@ -13,6 +14,8 @@ type PendingChange = {
   slot_code: string;
   previous_vms_product_id: string;
   previous_stock_qty: number;
+  observed_price: number|null;
+  observed_capacity: number|null;
   target_product_id: string;
   target_vms_product_id: string;
   target_price_lyd: number;
@@ -30,16 +33,17 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error ?? "Unknown XY error");
 }
 
-export async function retryPendingXySlotChanges() {
+export async function retryPendingXySlotChanges(onlyId?: string) {
   const db = getSupabaseAdminClient();
   if (!db) throw new Error("Protected XY queue database is unavailable.");
 
-  const { data: due, error } = await db.from("xy_pending_slot_changes")
-    .select("id,route_id,route_stop_id,machine_id,vms_machine_id,slot_code,previous_vms_product_id,previous_stock_qty,target_product_id,target_vms_product_id,target_price_lyd,target_stock_qty,smart_route_swap,physical_change_confirmed,lane_disabled_confirmed,zero_stock_relabel,status,created_at,attempt_count")
+  const query = db.from("xy_pending_slot_changes")
+    .select("id,route_id,route_stop_id,machine_id,vms_machine_id,slot_code,previous_vms_product_id,previous_stock_qty,observed_price,observed_capacity,target_product_id,target_vms_product_id,target_price_lyd,target_stock_qty,smart_route_swap,physical_change_confirmed,lane_disabled_confirmed,zero_stock_relabel,status,created_at,attempt_count")
     .eq("status", "pending")
     .lte("next_attempt_at", new Date().toISOString())
     .order("next_attempt_at", { ascending: true }).order("created_at", { ascending: true })
-    .limit(2);
+    .limit(4);
+  const {data:due,error}=await (onlyId ? query.eq("id",onlyId) : query);
   if (error) throw error;
 
   const report = { checked: 0, verified: 0, offline: 0, conflicts: 0, waiting: 0, errors: 0 };
@@ -50,7 +54,7 @@ export async function retryPendingXySlotChanges() {
       .update({
         attempt_count: item.attempt_count + 1,
         last_attempt_at: now.toISOString(),
-        next_attempt_at: new Date(now.getTime() + 10 * 60_000).toISOString(),
+        next_attempt_at: new Date(now.getTime() + 2 * 60_000).toISOString(),
       })
       .eq("id", item.id).eq("status", "pending").eq("attempt_count", item.attempt_count)
       .select("id").maybeSingle();
@@ -64,6 +68,10 @@ export async function retryPendingXySlotChanges() {
         ...(status === "verified" ? { verified_at: new Date().toISOString() } : {}),
       }).eq("id", item.id).eq("status", "pending").eq("attempt_count",item.attempt_count+1).select("id").maybeSingle();
       if(settleError||!settled) throw new Error("Queued XY change could not be settled; readback will be checked again.");
+      if(status==="verified"){
+        const child=await db.from("xy_stop_quantity_syncs").select("id").eq("product_request_id",item.id).eq("status","pending").maybeSingle();
+        if(child.data)await retryPendingStopXyQuantities([child.data.id]).catch(()=>{ /* cron resumes */ });
+      }
     };
 
     try {
@@ -97,7 +105,7 @@ export async function retryPendingXySlotChanges() {
         }
         continue;
       }
-      if (!safeNonPhysicalRelabel && now.getTime() - Date.parse(item.created_at) > 48 * 3_600_000) {
+      if (now.getTime() - Date.parse(item.created_at) > 48 * 3_600_000) {
         await setState("conflict", "Queued XY change is older than 48 hours; manual verification required.");
         report.conflicts++;
         continue;
@@ -125,6 +133,11 @@ export async function retryPendingXySlotChanges() {
           continue;
         }
       }
+      if (item.observed_capacity!=null && before.capacity!==item.observed_capacity ||
+          item.observed_price!=null && before.priceLyd!==Number(item.observed_price) && before.priceLyd!==Number(item.target_price_lyd)) {
+        await setState("conflict","New lane capacity or price observed. Review before correction.");
+        report.conflicts++;continue;
+      }
       const recoveryQty = safePreserveStockRelabel ? stockPreservingRecoveryQuantity(item,before) : null;
       if (safePreserveStockRelabel ? recoveryQty===null : (before.vmsProductId !== item.previous_vms_product_id
         || (safeZeroStockRelabel
@@ -145,7 +158,7 @@ export async function retryPendingXySlotChanges() {
         db.from("route_stops").select("id").eq("machine_id",item.machine_id).neq("id",item.route_stop_id).or(`arrived_at.gt.${item.created_at},completed_at.gt.${item.created_at}`).limit(1),
         db.from("route_stops").select("status,route_id,machine_id").eq("id",item.route_stop_id).maybeSingle(),
         db.from("xy_pending_slot_changes").select("id").eq("machine_id",item.machine_id).eq("slot_code",item.slot_code).gt("created_at",item.created_at).neq("status","cancelled").limit(1),
-        db.from("xy_stop_quantity_syncs").select("id").eq("machine_id",item.machine_id).eq("slot_code",item.slot_code).gt("updated_at",item.created_at).not("target_price_lyd","is",null).neq("status","cancelled").limit(1),
+        db.from("xy_stop_quantity_syncs").select("id").eq("machine_id",item.machine_id).eq("slot_code",item.slot_code).is("product_request_id",null).gt("updated_at",item.created_at).not("target_price_lyd","is",null).neq("status","cancelled").limit(1),
       ]);
       if(mappingError||hiddenError||machineError||newerError||latestStopError||newerProductError||newerPriceError) throw new Error("Cannot revalidate current mapping/visit before retry.");
       if(!machine||String(machine.vms_machine_id)!==item.vms_machine_id||!latestStop||latestStop.route_id!==item.route_id||latestStop.machine_id!==item.machine_id||["skipped","canceled","cancelled"].includes(String(latestStop.status))||(newerStops??[]).length||(newerProduct??[]).length||(newerPrice??[]).length||(hidden??[]).some(row=>Number(row.slot_code)===Number(item.slot_code))||!(mappings??[]).length||(mappings??[]).length>=100||(mappings??[]).some(row=>row.product_id!==item.target_product_id||String(row.vms_product_id)!==item.target_vms_product_id)||(!safePreserveStockRelabel&&item.target_stock_qty>before.capacity)) {
@@ -174,7 +187,7 @@ export async function retryPendingXySlotChanges() {
       });
       if (!write.accepted) {
         if (isRetryableXyProductResponse(write)) {
-          await setState("pending", "XY temporarily unavailable or response uncertain. Automatic readback/retry scheduled.");
+          await setState("pending", /设备不在线|offline|not online/i.test(write.message??"") ? "Machine offline; retry scheduled." : "XY temporarily unavailable or response uncertain. Automatic readback/retry scheduled.");
           report.offline++;
         } else {
           await setState("conflict", `XY rejected queued change: ${write.message ?? write.code ?? "unknown"}`);

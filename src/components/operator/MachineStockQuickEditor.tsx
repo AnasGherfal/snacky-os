@@ -74,7 +74,7 @@ export function MachineStockQuickEditor({
   onSaveSelection?: (slotCode: string) => void;
   onDiscardSelection?: (slotCode: string) => void;
   onRefreshXy?: () => void;
-  saveStatuses?: Record<string, { status: "saving" | "pending" | "verified" | "error"; message?: string; requested?: {productName?:string;finalQty?:number;priceLyd?:number} }>;
+  saveStatuses?: Record<string, { status: "saving" | "pending" | "verified" | "error"; message?: string; requested?: {productId?:string;catalog?:number;productName?:string;finalQty?:number;priceLyd?:number} }>;
   onLoadAllProducts?: () => void;
   productCatalogLoading?: boolean;
   isLiveXy?: boolean;
@@ -125,8 +125,8 @@ export function MachineStockQuickEditor({
     next[slot.slotCode] = parsed;
     onChange(next);
     setFeedback(tr(
-      `Selection ${slot.slotCode}: final stock ${parsed} staged for Complete Stop.`,
-      `الخانة ${slot.slotCode}: تم تحديد الكمية النهائية ${parsed} لحفظها عند إنهاء الموقع.`,
+      `Selection ${slot.slotCode}: final stock ${parsed} ready to save.`,
+      `الخانة ${slot.slotCode}: تم تحديد الكمية النهائية ${parsed} اضغط حفظ الخانة.`,
     ));
   };
 
@@ -154,8 +154,8 @@ export function MachineStockQuickEditor({
     applicable.forEach((slot) => { next[slot.slotCode] = parsed; });
     onChange(next);
     setError("");
-    setFeedback(tr(`Row ${row.rowIndex}: ${applicable.length} selections set to ${parsed}. Press Save Selection for each edited lane, or Complete Stop to save all.`,
-      `تم ضبط الصف ${row.rowIndex}: ${applicable.length} خانة على ${parsed}. احفظ كل خانة أو اضغط إنهاء الموقع لحفظ الكل.`));
+    setFeedback(tr(`Row ${row.rowIndex}: ${applicable.length} selections set to ${parsed}. Press Save Selection for each edited lane before finishing.`,
+      `تم ضبط الصف ${row.rowIndex}: ${applicable.length} خانة على ${parsed}. احفظ كل خانة قبل إنهاء الموقع.`));
   };
 
   const updatePrice = (slot: QuickMachineSlot, raw: string) => {
@@ -177,8 +177,8 @@ export function MachineStockQuickEditor({
     else next[slot.slotCode] = value;
     onPriceChange(next);
     setError("");
-    setFeedback(tr(`Selection ${slot.slotCode}: price ${value.toFixed(2)} LYD staged until Complete Stop.`,
-      `سعر الخانة ${slot.slotCode} = ${value.toFixed(2)} د.ل محفوظ مؤقتاً إلى حين إنهاء الموقع.`));
+    setFeedback(tr(`Selection ${slot.slotCode}: price ${value.toFixed(2)} LYD ready to save.`,
+      `سعر الخانة ${slot.slotCode} = ${value.toFixed(2)} د.ل اضغط حفظ الخانة.`));
   };
 
   const displayRows = machineSelectionVisibility(rows, layoutEvidence?.review ?? [], hiddenSelections.map(row => row.slot_code));
@@ -234,7 +234,7 @@ export function MachineStockQuickEditor({
                   {row.unreportedCodes.length ? <div className="mt-2 text-xs text-amber-900">{tr("Numbers not returned by XY (physical presence unverified)", "أرقام لم ترجع من XY (وجودها الفعلي غير مؤكد)")}: <bdi dir="ltr">{row.unreportedCodes.join(", ")}</bdi></div> : null}
                   <div className="mt-2 flex max-w-full gap-1.5 overflow-x-auto pb-1" dir="ltr" aria-hidden="true">
                     {usable.map((slot) => {
-                      const pendingId = actualReplacementCodes.has(slot.slotCode) ? productSelections[slot.slotCode] : undefined;
+                      const pendingId = actualReplacementCodes.has(slot.slotCode) ? productSelections[slot.slotCode] : saveStatuses[slot.slotCode]?.status==="pending"?saveStatuses[slot.slotCode].requested?.productId:undefined;
                       const pendingProduct = pendingId ? productOptions.find((item) => item.id === pendingId) : null;
                       const visibleName = pendingId ? pendingProduct?.name ?? slot.productName : slot.productName;
                       const visibleImage = pendingId ? pendingProduct?.imageUrl ?? null : slot.imageUrl;
@@ -276,13 +276,14 @@ export function MachineStockQuickEditor({
                     const changed = Object.hasOwn(values, slot.slotCode) || Object.hasOwn(prices, slot.slotCode)
                       || actualReplacementCodes.has(slot.slotCode);
                     const actionStatus = saveStatuses[slot.slotCode];
-                    const selectedProductId = productSelections[slot.slotCode] ?? slot.productId ?? "";
+                    const intent=actionStatus?.status==="pending" || actionStatus?.status==="error" ? actionStatus.requested : undefined;
+                    const selectedProductId = productSelections[slot.slotCode] ?? intent?.productId ?? slot.productId ?? "";
                     const selectedProduct = productOptions.find((p) => p.id === selectedProductId);
-                    const selectedName = selectedProduct?.name ?? slot.productName;
+                    const selectedName = selectedProduct?.name ?? intent?.productName ?? slot.productName;
                     const replacementSelected = actualReplacementCodes.has(slot.slotCode);
-                    const catalogPrice = Number(selectedProduct?.currentSellingPriceLyd ?? 0);
+                    const catalogPrice = Number(selectedProduct?.currentSellingPriceLyd ?? intent?.catalog ?? 0);
                     const priceDiffers = !replacementSelected && catalogPrice > 0 && slot.priceLyd != null && Math.abs(catalogPrice - slot.priceLyd) > 0.001;
-                    const selectedImageUrl = replacementSelected
+                    const selectedImageUrl = replacementSelected || intent?.productName
                       ? selectedProduct?.imageUrl ?? null
                       : slot.imageUrl ?? selectedProduct?.imageUrl ?? null;
                     const searchQuery = (productSearchTerms[slot.slotCode] ?? "").trim().toLocaleLowerCase();
@@ -297,7 +298,7 @@ export function MachineStockQuickEditor({
                     const qtyKnown = slot.liveStockKnown !== false || slot.sourceState === "last_imported";
                     const laneLive = (isLiveXy || evidenceFresh) && slot.sourceState !== "last_imported" && slot.sourceState !== "unverified" && slot.liveStockKnown !== false;
                     const draftQty = values[slot.slotCode];
-                    const shownQty = draftQty ?? (qtyKnown ? units(slot.currentQty) : null);
+                    const shownQty = draftQty ?? intent?.finalQty ?? (qtyKnown ? units(slot.currentQty) : null);
                     return (
                       <div id={`machine-selection-${slot.slotCode}`} key={slot.slotCode} className={`min-w-0 scroll-mt-24 rounded-lg border p-3 ${changed ? "border-emerald-400 bg-emerald-50" : "border-slate-200 bg-white"}`}>
                         <button type="button" aria-expanded={isActive} onClick={() => { if (isActive) {setActiveSlot(null); setOpenProductSearchSlot(null);} else focusLane(slot.slotCode); }} className="flex min-h-14 w-full items-center gap-3 text-start">
@@ -311,11 +312,15 @@ export function MachineStockQuickEditor({
                               </span>
                             ) : null}
                           </div>
-                          <div className="shrink-0 text-end"><div className="text-lg font-bold tabular-nums text-slate-900">{shownQty ?? "—"}<span className="text-xs font-medium text-slate-500">/{slot.capacity}</span></div><div className="text-xs text-slate-600">{(prices[slot.slotCode] ?? slot.priceLyd)?.toFixed(2) ?? "—"} LYD</div><div className="mt-1 text-xs font-semibold text-emerald-800">{isActive ? tr("Close","إغلاق") : tr("Edit","تعديل")}</div></div>
+                          <div className="shrink-0 text-end"><div className="text-lg font-bold tabular-nums text-slate-900">{shownQty ?? "—"}<span className="text-xs font-medium text-slate-500">/{slot.capacity}</span></div><div className="text-xs text-slate-600">{(prices[slot.slotCode] ?? intent?.priceLyd ?? slot.priceLyd)?.toFixed(2) ?? "—"} LYD</div><div className="mt-1 text-xs font-semibold text-emerald-800">{isActive ? tr("Close","إغلاق") : tr("Edit","تعديل")}</div></div>
                         </button>
+                        {actionStatus || changed ? <div className="mt-2 space-y-1 text-xs">
+                          <div>{tr("Last XY read","آخر قراءة من XY")} · {slot.productName} · {qtyKnown?slot.currentQty:"—"} · {slot.priceLyd?.toFixed(2)??"—"} LYD</div>
+                          {actionStatus && <strong className={actionStatus.status==="error"?"text-red-800":"text-emerald-800"}>{actionStatus.message}</strong>}
+                        </div>:null}
                         {catalogPrice > 0 ? <div className={`mt-2 rounded-md px-2 py-1 text-xs ${priceDiffers ? "bg-amber-50 font-semibold text-amber-900" : "text-slate-600"}`}>{tr("Snacky catalog price","السعر المعتمد في سناكي")}: {catalogPrice.toFixed(2)} LYD{priceDiffers ? <span> · {tr("XY differs — check price","سعر XY مختلف — راجع السعر")}</span> : null}</div> : null}
                         {!isActive ? <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">{changed ? <span className="font-semibold text-amber-800">{tr("Unsaved edit","تعديل غير محفوظ")}</span> : null}{!laneLive ? <span>{tr("Last verified data","آخر بيانات مؤكدة")}</span> : null}{actionStatus?.status === "error" ? <span className="font-semibold text-rose-700">{tr("Needs attention","تحتاج مراجعة")}</span> : actionStatus?.status === "pending" ? <span>{tr("Saved · XY pending","محفوظ · بانتظار XY")}</span> : actionStatus?.status === "verified" ? <span className="text-emerald-800">{tr("XY verified","تم التحقق")}</span> : saving ? <span>{tr("Saving…","جارٍ الحفظ…")}</span> : null}</div> : null}
-                        {actionStatus?.status === "pending" && actionStatus.requested ? <div className="mt-2 rounded-md bg-slate-50 p-2 text-xs text-slate-700"><span className="font-semibold">{tr("Saved request (not yet verified)","طلب محفوظ (لم يؤكد بعد)")}: </span>{[actionStatus.requested.productName,actionStatus.requested.finalQty !== undefined ? `${tr("Qty","العدد")} ${actionStatus.requested.finalQty}` : null,actionStatus.requested.priceLyd !== undefined ? `${actionStatus.requested.priceLyd.toFixed(2)} LYD` : null].filter(Boolean).join(" · ")}</div> : null}
+                        {intent && actionStatus?.requested ? <div className="mt-2 rounded-md bg-slate-50 p-2 text-xs text-slate-700"><span className="font-semibold">{tr("Saved request (not yet verified)","طلب محفوظ (لم يؤكد بعد)")}: </span>{[actionStatus.requested.productName,actionStatus.requested.finalQty !== undefined ? `${tr("Qty","العدد")} ${actionStatus.requested.finalQty}` : null,actionStatus.requested.priceLyd !== undefined ? `${actionStatus.requested.priceLyd.toFixed(2)} LYD` : null].filter(Boolean).join(" · ")}</div> : null}
                         {isActive ? <div className="mt-3 space-y-3 border-t border-slate-200 pt-3">
                         <span className="mt-1 block text-xs font-semibold text-slate-600">
                           {slot.sourceState === "last_imported"
@@ -425,7 +430,7 @@ export function MachineStockQuickEditor({
                           aria-label={tr(`Selection ${slot.slotCode} final quantity`, `العدد النهائي للخانة ${slot.slotCode}`)}
                           className="min-h-12 min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-2 text-center text-lg font-bold text-slate-950" />
                         <button type="button" aria-label={tr("Increase final quantity","زيادة الكمية")} disabled={saving || shownQty === null || shownQty >= slot.capacity} onClick={()=>updateOne(slot,String(Math.min(slot.capacity,(shownQty ?? 0)+1)))} className="size-12 shrink-0 rounded-lg border border-slate-300 text-xl font-bold disabled:opacity-40">+</button><button type="button" disabled={saving} onClick={()=>updateOne(slot,String(slot.capacity))} className="min-h-12 shrink-0 rounded-lg bg-slate-100 px-3 text-sm font-bold text-slate-800">{tr("Full","ممتلئة")}</button></div>
-                        {onPriceChange ? <button type="button" onClick={()=>setPriceEditorSlot(priceEditorSlot===slot.slotCode?null:slot.slotCode)} className="min-h-11 w-full rounded-lg border border-slate-300 px-3 text-start text-sm font-semibold text-slate-700">{tr("Edit price","تعديل السعر")} · {(prices[slot.slotCode] ?? slot.priceLyd)?.toFixed(2) ?? "—"} LYD</button> : null}
+                        {onPriceChange ? <button type="button" onClick={()=>setPriceEditorSlot(priceEditorSlot===slot.slotCode?null:slot.slotCode)} className="min-h-11 w-full rounded-lg border border-slate-300 px-3 text-start text-sm font-semibold text-slate-700">{tr("Edit price","تعديل السعر")} · {(prices[slot.slotCode] ?? intent?.priceLyd ?? slot.priceLyd)?.toFixed(2) ?? "—"} LYD</button> : null}
                         {onPriceChange && (priceEditorSlot === slot.slotCode || Object.hasOwn(prices,slot.slotCode)) ? (
                           <label className="mt-2 block text-xs font-semibold text-slate-700">
                             {tr("Price (LYD)", "السعر (د.ل)")}
@@ -481,8 +486,8 @@ export function MachineStockQuickEditor({
       ) : null}
       {error ? <p className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-800">{error}</p> : null}
       <p className="mt-3 text-xs text-slate-500">{tr(
-        "Press Save Selection to queue that selection immediately; Complete Stop also saves any remaining stock/price edits. Background sync retries without holding the operator.",
-        "اضغط حفظ الخانة لتسجيل التغيير فوراً؛ وإنهاء الموقع يحفظ باقي تعديلات السعر والكمية. تُجرى المزامنة في الخلفية دون تعطيل المشغل.",
+        "Press Save Selection to queue that selection immediately. Save all edited lanes before finishing. Background sync retries without holding the operator.",
+        "اضغط حفظ الخانة لتسجيل التغيير فوراً. احفظ الخانات المعدّلة قبل الإنهاء. تُجرى المزامنة في الخلفية دون تعطيل المشغل.",
       )}</p>
     </section>
   );

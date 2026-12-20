@@ -150,7 +150,7 @@ test("Operator can fill an entire XY row then override a single selection", () =
   assert.doesNotMatch(editor, /capacity - currentQty/);
 });
 
-test("Complete Stop queues specific user-entered XY final stock, never invents allocations", () => {
+test("Save selection queues explicit stock and Complete Stop never replays it", () => {
   const page = read("src/app/operator/routes/[id]/stops/[stopId]/page.tsx");
   const endpoint = read("src/app/api/operator/routes/[id]/stops/[stopId]/xy-final-quantities/route.ts");
   assert.match(page, /selectionFinalQtys/);
@@ -159,7 +159,7 @@ test("Complete Stop queues specific user-entered XY final stock, never invents a
   assert.match(page, /Object.keys\(selectionFinalQtys\)/);
   assert.match(page, /Object.keys\(selectionPrices\)/);
   assert.match(page, /xy-final-quantities/);
-  assert.match(page, /queue_exact_xy_slot_quantities/);
+  assert.doesNotMatch(page.slice(page.indexOf("const handleCompleteStop"),page.indexOf("let uploadedProof:")), /xy-final-quantities|xy-slot-product/);
   assert.match(page, /Optional XY screenshots \/ technical verification/);
   assert.match(endpoint, /requested.has\(slotCode\)/);
   assert.match(endpoint, /latest_vms_stock_by_slot/);

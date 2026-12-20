@@ -361,6 +361,23 @@ export async function GET(
     // broad raw VMS access for the operator role.
     const operationalReadClient = getSupabaseAdminClient() ?? supabase;
 
+    if (new URL(request.url).searchParams.get("xyStatus")==="1") {
+      const [labels,counts]=await Promise.all([
+        operationalReadClient.from("xy_pending_slot_changes")
+          .select("id,slot_code,target_product_id,target_vms_product_id,target_stock_qty,final_qty,target_price_lyd,status,last_error,created_at")
+          .eq("route_id",routeId).eq("route_stop_id",stopId).order("created_at",{ascending:false}),
+        operationalReadClient.from("xy_stop_quantity_syncs")
+          .select("slot_code,product_request_id,target_qty,target_price_lyd,update_stock,status,last_error,created_at")
+          .eq("route_id",routeId).eq("route_stop_id",stopId),
+      ]);
+      if(labels.error||counts.error)return NextResponse.json({error:"Status unavailable"},{status:503});
+      const ids=[...new Set(labels.data.map(r=>r.target_product_id))];
+      const products=ids.length?await operationalReadClient.from("products").select("id,name,current_selling_price_lyd").in("id",ids):null;
+      const sanitize=(row:{last_error:string|null})=>({...row,last_error:/offline|设备不在线/i.test(row.last_error??"")?"offline":null});
+      return NextResponse.json({labels:labels.data.map(sanitize),counts:counts.data.map(sanitize),products:products?.data??[]},
+        {headers:{"Cache-Control":"private, no-store"}});
+    }
+
     if (stop.status === ROUTE_STOP_PENDING_STATUS) {
       let { data: legacyPickupRows, error: legacyPickupError }: { data: LegacyPickupRow[] | null; error: DbErrorLike | null } = await supabase
         .from("route_pick_list_items")
@@ -1447,7 +1464,18 @@ export async function POST(
       error_message: result.success ? null : result.error ?? null,
     });
 
-    return NextResponse.json(result, { status: statusCode, headers: jsonHeaders() });
+    let xyState="unknown";
+    if(result.success){
+      try {
+        const db=getSupabaseAdminClient();
+        if(db){
+          const rows=await Promise.all(["xy_pending_slot_changes","xy_stop_quantity_syncs"].map(table=>
+            db.from(table).select("status").eq("route_stop_id",stopId).in("status",["pending","conflict"])));
+          if(!rows.some(r=>r.error)) xyState=rows.some(r=>r.data?.some(x=>x.status==="conflict"))?"conflict":rows.some(r=>r.data?.length)?"pending":"clear";
+        }
+      }catch{ /* A monitoring outage must never reverse a physical receipt. */ }
+    }
+    return NextResponse.json({...result,xyState}, { status: statusCode, headers: jsonHeaders() });
   } catch (error) {
     statusCode = 500;
     console.error("[operator:complete-stop-api] Unexpected failure", {

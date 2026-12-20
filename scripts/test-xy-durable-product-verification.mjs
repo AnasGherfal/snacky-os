@@ -22,7 +22,7 @@ test("normal product write reserves one durable intent before contacting XY",()=
  const api=read("src/app/api/operator/routes/[id]/stops/[stopId]/xy-slot-product/route.ts");
  assert.ok(api.indexOf('const {data: reserved,error: reserveError}')<api.indexOf('write = await setXySlotProduct'));
  assert.equal((api.match(/from\("xy_pending_slot_changes"\)\.insert\(/g)??[]).length,1);
- assert.match(api,/next_attempt_at: new Date\(Date.now\(\)\+10\*60_000\)/);
+ assert.match(api,/next_attempt_at: new Date\(Date.now\(\)\+2\*60_000\)/);
  assert.match(api,/No XY command sent/);
  assert.match(api,/XY response is uncertain; automatic verification will continue/);
  assert.match(api,/verification=\{verified:false,state:null\}/);

@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { retryPendingXySlotChanges } from "@/lib/xy-pending-slot-changes";
 import { retryPendingStopXyQuantities } from "@/lib/xy-stop-quantity-sync";
 
 export const dynamic = "force-dynamic";
@@ -24,8 +25,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
-    const result = await retryPendingStopXyQuantities();
-    return NextResponse.json({ ok: true, ...result }, { headers: { "Cache-Control": "no-store" } });
+    const [result,products] = await Promise.all([retryPendingStopXyQuantities(), retryPendingXySlotChanges()]);
+    return NextResponse.json({ ok: true, ...result, products }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("[cron:xy-stop-quantities] Failed",error);
     return NextResponse.json({ ok: false, error: "Could not process queued XY quantities." }, { status: 503 });

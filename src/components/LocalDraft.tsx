@@ -212,9 +212,11 @@ export function useLocalDraft<T>({
     const saveBeforeLeaving = () => {
       writeDraft();
     };
+    window.addEventListener("pagehide", saveBeforeLeaving);
     window.addEventListener("beforeunload", saveBeforeLeaving);
     return () => {
       saveBeforeLeaving();
+      window.removeEventListener("pagehide", saveBeforeLeaving);
       window.removeEventListener("beforeunload", saveBeforeLeaving);
     };
   }, [writeDraft]);

@@ -18,17 +18,20 @@ type SyncRow = {
   target_price_lyd: number | null;
   update_stock: boolean;
   apply_immediately: boolean;
+  product_request_id: string|null;
+  dispatch_started_at:string|null;
   attempt_count: number;
   created_at: string;
 };
 
-export async function retryPendingStopXyQuantities() {
+export async function retryPendingStopXyQuantities(onlyIds?: string[]) {
   const db = getSupabaseAdminClient();
   if (!db) throw new Error("Protected XY sync queue is not configured.");
-  const { data, error } = await db.from("xy_stop_quantity_syncs")
-    .select("id,route_id,route_stop_id,machine_id,vms_machine_id,slot_code,expected_vms_product_id,expected_xy_qty,target_qty,max_capacity,expected_price_lyd,target_price_lyd,update_stock,apply_immediately,attempt_count,created_at")
+  const query = db.from("xy_stop_quantity_syncs")
+    .select("id,route_id,route_stop_id,machine_id,vms_machine_id,slot_code,expected_vms_product_id,expected_xy_qty,target_qty,max_capacity,expected_price_lyd,target_price_lyd,update_stock,apply_immediately,product_request_id,dispatch_started_at,attempt_count,created_at")
     .eq("status", "pending").lte("next_attempt_at", new Date().toISOString())
     .order("next_attempt_at", { ascending: true }).order("created_at", { ascending: true }).limit(5);
+  const {data,error}=await (onlyIds ? query.in("id",onlyIds) : query);
   if (error) throw error;
   const summary = { checked: 0, verified: 0, waiting: 0, offline: 0, conflict: 0, errors: 0 };
 
@@ -78,6 +81,17 @@ export async function retryPendingStopXyQuantities() {
         continue;
       }
 
+      if(row.product_request_id){
+        const parent=await db.from("xy_pending_slot_changes").select("status,target_vms_product_id,route_stop_id,slot_code")
+          .eq("id",row.product_request_id).maybeSingle();
+        if(parent.error) throw parent.error;
+        if(parent.data?.status==="pending"){summary.waiting++;continue;}
+        if(parent.data?.status!=="verified" || parent.data.target_vms_product_id!==row.expected_vms_product_id ||
+           parent.data.route_stop_id!==row.route_stop_id || parent.data.slot_code!==row.slot_code){
+          await settle("conflict","Replacement not verified. Stock held for management review.");
+          summary.conflict++;continue;
+        }
+      }
       const slots = await readXyMachineLayout(row.vms_machine_id);
       const matchingSlots = slots.filter((slot) => Number(slot.slotCode) === Number(row.slot_code));
       const current = matchingSlots[0];
@@ -135,6 +149,18 @@ export async function retryPendingStopXyQuantities() {
       }
       const desiredQty = row.update_stock ? row.target_qty : current.currentQty;
 
+      // After uncertain delivery even a return to the baseline could be a sale.
+      // Verify only. Never resend an absolute count after timeout or crash.
+      if(row.update_stock){
+        if(row.dispatch_started_at){
+          const expired=Date.now()-Date.parse(row.dispatch_started_at)>30*60_000;
+          await settle(expired?"conflict":"pending","Count sent; waiting for readback. No repeat stock write.");
+          summary.waiting++;continue;
+        }
+        const dispatch=await db.from("xy_stop_quantity_syncs").update({dispatch_started_at:new Date().toISOString()})
+          .eq("id",row.id).eq("status","pending").eq("attempt_count",row.attempt_count+1).is("dispatch_started_at",null).select("id").maybeSingle();
+        if(dispatch.error||!dispatch.data){summary.waiting++;continue;}
+      }
       const result = await setXySlotProduct({
         vmsMachineId: row.vms_machine_id,
         slotCode: row.slot_code,
@@ -144,7 +170,10 @@ export async function retryPendingStopXyQuantities() {
       });
       if (!result.accepted) {
         if (isRetryableXyProductResponse(result)) {
-          await settle("pending", "Machine is offline; will retry.");
+          const offline=/设备不在线|offline|not online/i.test(result.message??"");
+          if(offline && row.update_stock) await db.from("xy_stop_quantity_syncs").update({dispatch_started_at:null})
+            .eq("id",row.id).eq("status","pending").eq("attempt_count",row.attempt_count+1);
+          await settle("pending", offline?"Machine is offline; will retry.":"XY delivery uncertain. Readback scheduled.");
           summary.offline++;
         } else {
           await settle("conflict", `XY rejected stock update: ${result.message ?? result.code ?? "unknown"}`);

@@ -39,7 +39,7 @@ test("readback endpoint is read-only toward XY, keeps refill accounting intact a
  assert.match(api,/finalMachineReadback/);assert.match(api,/confirmation_key: confirmationKey/);
  assert.match(page,/mode: "operator_declaration",\s*manualReview: selfReviewChecks/);
  assert.doesNotMatch(page,/<FinalMachineReview\b|finalMachineReviewRequired:\s*true|finalReviewDecision/);
- assert.match(page,/if \(selections.length\)/);
+ assert.match(page,/selectionCodes.size>0/);
  assert.match(api,/if\(mode==="machine_readback"\)/);
 });
 
