@@ -281,7 +281,7 @@ export function MachineStockQuickEditor({
                     const selectedName = selectedProduct?.name ?? slot.productName;
                     const replacementSelected = actualReplacementCodes.has(slot.slotCode);
                     const catalogPrice = Number(selectedProduct?.currentSellingPriceLyd ?? 0);
-                    const priceDiffers = Object.hasOwn(prices, slot.slotCode) && !replacementSelected && catalogPrice > 0 && slot.priceLyd != null && Math.abs(catalogPrice - slot.priceLyd) > 0.001;
+                    const priceDiffers = !replacementSelected && catalogPrice > 0 && slot.priceLyd != null && Math.abs(catalogPrice - slot.priceLyd) > 0.001;
                     const selectedImageUrl = replacementSelected
                       ? selectedProduct?.imageUrl ?? null
                       : slot.imageUrl ?? selectedProduct?.imageUrl ?? null;
@@ -313,6 +313,7 @@ export function MachineStockQuickEditor({
                           </div>
                           <div className="shrink-0 text-end"><div className="text-lg font-bold tabular-nums text-slate-900">{shownQty ?? "—"}<span className="text-xs font-medium text-slate-500">/{slot.capacity}</span></div><div className="text-xs text-slate-600">{(prices[slot.slotCode] ?? slot.priceLyd)?.toFixed(2) ?? "—"} LYD</div><div className="mt-1 text-xs font-semibold text-emerald-800">{isActive ? tr("Close","إغلاق") : tr("Edit","تعديل")}</div></div>
                         </button>
+                        {catalogPrice > 0 ? <div className={`mt-2 rounded-md px-2 py-1 text-xs ${priceDiffers ? "bg-amber-50 font-semibold text-amber-900" : "text-slate-600"}`}>{tr("Snacky catalog price","السعر المعتمد في سناكي")}: {catalogPrice.toFixed(2)} LYD{priceDiffers ? <span> · {tr("XY differs — check price","سعر XY مختلف — راجع السعر")}</span> : null}</div> : null}
                         {!isActive ? <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">{changed ? <span className="font-semibold text-amber-800">{tr("Unsaved edit","تعديل غير محفوظ")}</span> : null}{!laneLive ? <span>{tr("Last verified data","آخر بيانات مؤكدة")}</span> : null}{actionStatus?.status === "error" ? <span className="font-semibold text-rose-700">{tr("Needs attention","تحتاج مراجعة")}</span> : actionStatus?.status === "pending" ? <span>{tr("Saved · XY pending","محفوظ · بانتظار XY")}</span> : actionStatus?.status === "verified" ? <span className="text-emerald-800">{tr("XY verified","تم التحقق")}</span> : saving ? <span>{tr("Saving…","جارٍ الحفظ…")}</span> : null}</div> : null}
                         {actionStatus?.status === "pending" && actionStatus.requested ? <div className="mt-2 rounded-md bg-slate-50 p-2 text-xs text-slate-700"><span className="font-semibold">{tr("Saved request (not yet verified)","طلب محفوظ (لم يؤكد بعد)")}: </span>{[actionStatus.requested.productName,actionStatus.requested.finalQty !== undefined ? `${tr("Qty","العدد")} ${actionStatus.requested.finalQty}` : null,actionStatus.requested.priceLyd !== undefined ? `${actionStatus.requested.priceLyd.toFixed(2)} LYD` : null].filter(Boolean).join(" · ")}</div> : null}
                         {isActive ? <div className="mt-3 space-y-3 border-t border-slate-200 pt-3">
@@ -386,6 +387,7 @@ export function MachineStockQuickEditor({
                                         <ProductThumbnail imageUrl={product.imageUrl} name={product.name} size="sm" />
                                         <span className="min-w-0">
                                           <span className="block break-words">{product.name}</span>
+                                          {Number(product.currentSellingPriceLyd ?? 0)>0 ? <span className="block text-xs font-semibold text-emerald-800">{Number(product.currentSellingPriceLyd).toFixed(2)} LYD</span> : null}
                                           {product.sku || product.barcode ? (
                                             <span className="block text-xs text-slate-500">{[product.sku, product.barcode].filter(Boolean).join(" · ")}</span>
                                           ) : null}

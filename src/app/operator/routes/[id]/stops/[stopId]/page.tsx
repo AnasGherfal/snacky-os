@@ -2747,6 +2747,10 @@ export default function MachineStopPage() {
                 const slotPrices = (item.vmsSlotPrices ?? []).filter((entry) => Number(entry.priceLyd) > 0);
                 const distinctSlotPrices = Array.from(new Set(slotPrices.map((entry) => Number(entry.priceLyd))));
                 const displayedSalePrice = machineSalePrice ?? (distinctSlotPrices.length === 0 ? productLevelXyPrice : null);
+                const catalogSalePrice = Number(product?.currentSellingPriceLyd ?? product?.sellingPrice ?? 0);
+                const catalogPriceMismatch = catalogSalePrice > 0 && (distinctSlotPrices.length > 0
+                  ? distinctSlotPrices.some(price => Math.abs(price - catalogSalePrice) > 0.001)
+                  : displayedSalePrice !== null && Math.abs(displayedSalePrice - catalogSalePrice) > 0.001);
                 const assignedQty = Number(item.assignedQty ?? item.parQty ?? 0);
                 const actualQty = filledQtys[item.productId] ?? 0;
                 const physicallyConfirmed = confirmedRefillProducts[item.productId] === actualQty;
@@ -2790,6 +2794,11 @@ export default function MachineStopPage() {
                               </div>
                             )}
                           </div>
+                          {catalogSalePrice > 0 ? <div className={`mt-2 rounded-lg border px-3 py-2 text-sm ${catalogPriceMismatch ? "border-amber-300 bg-amber-50 text-amber-950" : "border-slate-200 bg-white text-slate-800"}`}>
+                            <div className="text-xs font-semibold">{tr("Snacky catalog price", "السعر المعتمد في سناكي")}</div>
+                            <strong>{catalogSalePrice.toFixed(2)} {tr("LYD", "د.ل")}</strong>
+                            {catalogPriceMismatch ? <p className="mt-1 text-xs">{tr("XY differs from the catalog. Check the lane price and verify the change in XY.", "سعر XY مختلف عن السعر المعتمد. راجع سعر الخانة وتأكد من التعديل في XY.")}</p> : null}
+                          </div> : null}
                           {item.sourceLabel ? (
                             <span className="mt-1 inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
                               {item.sourceLabel}
