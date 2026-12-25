@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { PendingXyReview } from "@/components/XyReview";
 import { WorkspaceDisclosure } from "@/components/ui";
 import Link from "next/link";
 import { DashboardPriorityFocus } from "@/components/DashboardPriorityFocus";
@@ -1066,6 +1068,9 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
         )}
       />
 
+      {data.canManageMachineQuantityUpdates && (
+        <Suspense fallback={null}><PendingXyReview ar={locale === "ar"} /></Suspense>
+      )}
       <DashboardPriorityFocus
         actions={priorityActions}
         remainingCount={remainingActions.length}

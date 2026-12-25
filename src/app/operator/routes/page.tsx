@@ -453,7 +453,7 @@ export default async function OperatorRoutesPage({ searchParams }: {
       ) : null}
 
       {!canManageAllRoutes || canAssignInstructions ? (
-        <OperatorInstructionsPanel hideSetupWarning />
+        canAssignInstructions ? <OperatorInstructionsPanel /> : <OperatorInstructionsPanel hideSetupWarning />
       ) : null}
 
       <SectionCard>
