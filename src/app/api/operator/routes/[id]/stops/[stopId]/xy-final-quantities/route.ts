@@ -8,7 +8,7 @@ import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { getSupabaseAdminClient, getSupabaseServerClient } from "@/lib/supabase-server";
 import { readXyMachineLayout } from "@/lib/xy-vms-control";
 
-type SlotInput = { parentId?:unknown; observedQty?:unknown; observedPrice?:unknown; slotCode?: unknown; finalQty?: unknown; priceLyd?: unknown; expectedVmsProductId?: unknown };
+type SlotInput = { observedCapacity?:unknown; parentId?:unknown; observedQty?:unknown; observedPrice?:unknown; slotCode?: unknown; finalQty?: unknown; priceLyd?: unknown; expectedVmsProductId?: unknown };
 const clean = (value: unknown) => String(value ?? "").trim();
 const whole = (value: unknown) => value !== null && value !== undefined
   && typeof value !== "boolean" && String(value).trim() !== ""
@@ -109,12 +109,22 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       });
     }
   }
+  // A multi-lane shortcut must never fall back to import data or relabel a lane.
+  // Validate the complete set before the existing single atomic queue upsert.
+  const liveCountsOnly = payload.liveCountsOnly === true;
+  if (liveCountsOnly && (!directSlots || requested.size !== selections.length || requested.size < 2)) {
+    return NextResponse.json({error:"Refresh XY and review the selected counts."},{status:409});
+  }
   const directBySlot = new Map((directSlots ?? []).map((slot) => [slot.slotCode, slot]));
   const prepared = [];
   for (const [slotCode, selection] of requested) {
     const { finalQty, priceLyd } = selection;
     const input=selections.find(s=>clean(s.slotCode)===slotCode)!;
     const parent=parents.get(slotCode);
+    if (liveCountsOnly && (parent || input.parentId || priceLyd !== null || finalQty === null ||
+        !selection.expectedVmsProductId || input.observedQty === undefined)) {
+      return NextResponse.json({error:"Review this lane separately.",slotCode},{status:409});
+    }
     if(parent || input.parentId){
       if(!parent || parent.id!==input.parentId || parent.route_stop_id!==stopId ||
          parent.target_vms_product_id!==selection.expectedVmsProductId || !parent.observed_capacity ||
@@ -149,6 +159,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }
     if (selection.expectedVmsProductId !== undefined && selection.expectedVmsProductId !== vmsProductId) return NextResponse.json({error:`Selection ${slotCode} product changed. Refresh XY and check the physical lane again.`},{status:409});
     const originalPrice = directSlots ? liveSlot?.priceLyd : priceBySlot.get(slotCode);
+    if (liveCountsOnly && (input.observedCapacity !== capacity || input.observedPrice !== originalPrice)) {
+      return NextResponse.json({error:"Lane details changed. Review this lane separately.",slotCode},{status:409});
+    }
     if ((finalQty!==null && input.observedQty!==undefined && input.observedQty!==baselineQty)
       || (priceLyd!==null && input.observedPrice!==undefined && input.observedPrice!==originalPrice)) {
       return NextResponse.json({error:"XY changed since editing. Check the physical selection before saving."},{status:409});

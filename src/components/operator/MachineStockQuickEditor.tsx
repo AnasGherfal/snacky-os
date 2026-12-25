@@ -1,5 +1,6 @@
 "use client";
 
+import { productSearch } from "@/lib/route-pickup-checklist";
 import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "@/components/I18nProvider";
 import { ProductThumbnail } from "@/components/ProductThumbnail";
@@ -287,12 +288,11 @@ export function MachineStockQuickEditor({
                       ? selectedProduct?.imageUrl ?? null
                       : slot.imageUrl ?? selectedProduct?.imageUrl ?? null;
                     const searchQuery = (productSearchTerms[slot.slotCode] ?? "").trim().toLocaleLowerCase();
-                    const searchMatches = productOptions.filter((p) =>
-                      !searchQuery || [p.name, p.sku, p.barcode, p.brand].some((part) =>
-                        String(part ?? "").toLocaleLowerCase().includes(searchQuery),
-                      ),
-                    ).slice(0, 10);
                     const isSearching = openProductSearchSlot === slot.slotCode;
+                    const matches = productSearch(searchQuery);
+                    const searchMatches = isSearching
+                      ? productOptions.filter(p => matches([p.name, p.sku, p.barcode, p.brand])).slice(0,10)
+                      : [];
                     const isActive = activeSlot === slot.slotCode;
                     const saving = actionStatus?.status === "saving";
                     const qtyKnown = slot.liveStockKnown !== false || slot.sourceState === "last_imported";
@@ -354,7 +354,7 @@ export function MachineStockQuickEditor({
                               </span>
                               <span className="shrink-0 text-emerald-700">{tr("Change", "تغيير")}</span>
                             </button>
-                            {isSearching ? (
+                            {isSearching && !saving ? (
                               <div className="mt-2 space-y-2 rounded-lg border border-emerald-200 bg-white p-2">
                                 <input
                                   type="search"
