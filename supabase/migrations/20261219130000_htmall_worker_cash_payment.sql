@@ -41,7 +41,7 @@ begin
  values(v_cash.id,'htmall_worker_payment',p_actor_user_id,v_profile.team_member_id,p_amount,'HT Mall machine cash used to pay workers: '||trim(p_payee)||case when trim(coalesce(p_note,''))<>'' then ' — '||trim(p_note) else '' end,jsonb_build_object('route_id',p_route_id,'route_stop_id',p_stop_id,'machine_id',v_stop.machine_id,'payee',trim(p_payee),'note',trim(coalesce(p_note,'')),'purpose','worker_payment','verification','reported_not_approved'),p_submission_id)
  returning * into v_existing;
  return jsonb_build_object('id',v_existing.id,'amount',v_existing.amount_lyd,'payee',v_existing.metadata->>'payee','note',v_existing.metadata->>'note','recordedAt',v_existing.event_at);
-end $function$
+end $function$;
 
 revoke all on function public.record_htmall_worker_payment_v1(uuid,uuid,uuid,numeric,text,text,uuid) from public,anon,authenticated;
 grant execute on function public.record_htmall_worker_payment_v1(uuid,uuid,uuid,numeric,text,text,uuid) to service_role;
