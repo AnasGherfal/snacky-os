@@ -1002,6 +1002,7 @@ export async function GET(
     }));
 
     return NextResponse.json({
+      pickupViewerId: profile?.id ?? null,
       stopGroups: visibleStopGroups,
       items,
       routeTotals: items,
