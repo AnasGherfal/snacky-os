@@ -193,11 +193,59 @@ export function filterPickupItemsForDisplay<T extends {
   productCategory?: string | null;
   sku?: string | null;
 }>(items: readonly T[], query: string, remainingOnly: boolean, checkedIds: ReadonlySet<string>): T[] {
-  const searchText = (value: string) => normalizedText(value).replace(/[\u064b-\u065f\u0670\u0640]/g, "");
-  const terms = searchText(query).split(/\s+/).filter(Boolean);
+
+  const matches = productSearch(query);
   return items.filter(item => {
     if (remainingOnly && checkedIds.has(item.routeStopItemId)) return false;
-    const haystack = searchText(`${item.productName} ${item.productCategory ?? ""} ${item.sku ?? ""}`);
-    return terms.every(term => haystack.includes(term));
+    return matches([item.productName, item.productCategory, item.sku]);
   });
+}
+
+// Use the same forgiving search at the shelf, in storage and at the machine.
+// Keep SKU boundaries intact and never change the product IDs used for stock.
+function searchKey(value: string) {
+  return normalizedText(value)
+    .replace(/[ً-ٰٟـ]/g, "")
+    .replace(/[٠-٩]/g, digit => String(digit.charCodeAt(0) - 1632))
+    .replace(/[أإآ]/g, "ا")
+    .replace(/x[!i]r/g, "xir")
+    .replace(/اكس[ ]*ا?ير/g, "xir")
+    .replace(/زيرو/g, "zero")
+    .replace(/جو[ ]*اون/g, "goon");
+}
+
+export function productSearch(query: string) {
+  const terms = searchKey(query).trim().split(/\s+/).filter(Boolean);
+  return (fields: readonly (string | undefined | null)[]) => {
+    if (!terms.length) return true;
+    const text = searchKey(fields.join(" "));
+    return terms.every(term => text.includes(term));
+  };
+}
+
+type ShelfGroup = {
+  routeStopId: string;
+  machineName: string;
+  items: readonly { productId: string; productName: string; confirmedQty: number; routeStopItemId: string }[];
+};
+
+// Read-only rollup. Individual stop lines remain the only acknowledgement and write units.
+export function shelfTotals(groups: readonly ShelfGroup[], checked: ReadonlySet<string>) {
+  const totals = new Map<string, {
+    id: string; name: string; units: number; remaining: number; stops: Map<string, {name:string; units:number}>;
+  }>();
+  for (const group of groups) {
+    for (const item of group.items) {
+      const total = totals.get(item.productId) ?? {
+        id: item.productId, name: item.productName, units: 0, remaining: 0, stops: new Map(),
+      };
+      const stop = total.stops.get(group.routeStopId) ?? { name: group.machineName, units: 0 };
+      total.units += item.confirmedQty;
+      if (!checked.has(item.routeStopItemId)) total.remaining += item.confirmedQty;
+      stop.units += item.confirmedQty;
+      total.stops.set(group.routeStopId, stop);
+      totals.set(item.productId, total);
+    }
+  }
+  return [...totals.values()].filter(total => total.stops.size > 1);
 }

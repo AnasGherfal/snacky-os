@@ -199,7 +199,7 @@ test("route reservation queries do not send UI-only statuses into route_status e
   }
 });
 
-test("route pickup checklist prioritizes Mr Crunch, Doritos, Spuds, and keeps water last", () => {
+test("route pickup checklist prioritizes Doritos, Mr Crunch and Spuds before drinks", () => {
   const sorted = sortPickupProductRows([
     { productName: "Water 500ml" },
     { productName: "Spuds Onion" },
@@ -211,18 +211,19 @@ test("route pickup checklist prioritizes Mr Crunch, Doritos, Spuds, and keeps wa
   ]);
 
   assert.deepEqual(sorted.map((row) => row.productName), [
-    "Mr Crunch Tarboouch",
-    "طربوش Cheese",
     "Doritos Nacho",
     "دوريتوس Green Hot",
+    "Mr Crunch Tarboouch",
+    "طربوش Cheese",
     "Spuds Onion",
     "Chips Classic",
     "Water 500ml",
   ]);
-  assert.equal(pickupProductPriorityGroup("Tarboouch"), 1);
-  assert.equal(pickupProductPriorityGroup("Doritos Green Hot"), 2);
+  assert.equal(pickupProductPriorityGroup("Tarboouch"), 2);
+  assert.equal(pickupProductPriorityGroup("Doritos Green Hot"), 1);
   assert.equal(pickupProductPriorityGroup("Spuds Onion"), 3);
-  assert.equal(pickupProductPriorityGroup("Water"), 4);
+  assert.equal(pickupProductPriorityGroup("Popcorn"), 4);
+  assert.equal(pickupProductPriorityGroup("Water"), 5);
 });
 
 test("route product grouping keeps similar products together in the expected family order", () => {
@@ -246,16 +247,14 @@ test("route product grouping keeps similar products together in the expected fam
     "chips",
     "drinks",
     "chocolates",
-    "candy",
-    "almarai_dairy",
     "other",
-    "water",
   ]);
-  assert.deepEqual(grouped[0].items.map((item) => item.productName), ["Mr Crunch Tarboosh", "Doritos Nacho"]);
-  assert.deepEqual(grouped[1].items.map((item) => item.productName), ["Pepsi Cola", "X!R"]);
-  assert.deepEqual(grouped[2].items.map((item) => item.productName), ["Luppo", "Brioche Roll", "Galaxy Chocolate", "Snickers", "Twix"]);
+  assert.deepEqual(grouped[0].items.map((item) => item.productName), ["Doritos Nacho", "Mr Crunch Tarboosh"]);
+  assert.deepEqual(grouped[1].items.map((item) => item.productName), ["X!R", "Pepsi Cola", "Almarai Strawberry Milk", "Water 500ml"]);
+  assert.deepEqual(grouped[2].items.map((item) => item.productName), ["Brioche Roll", "Snickers", "Luppo", "Bebeto Gummies", "Galaxy Chocolate", "Twix"]);
   assert.equal(grouped[0].totalQuantity, 9);
   assert.equal(grouped[0].defaultExpanded, true);
-  assert.equal(grouped[4].defaultExpanded, false);
-  assert.equal(grouped.at(-1)?.groupKey, "water");
+  assert.equal(grouped[1].totalQuantity, 17);
+  assert.equal(grouped[3].defaultExpanded, false);
+  assert.equal(grouped.at(-1)?.groupKey, "other");
 });
