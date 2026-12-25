@@ -8,7 +8,7 @@ import { useLanguage } from "@/components/I18nProvider";
 import { confirmPickupDirect } from "@/lib/direct-pickup-actions";
 import { confirmSupplementalRoutePickup } from "@/lib/supplemental-route-pickup-actions";
 import { startRoute } from "@/lib/operator-actions";
-import { formatProductQuantity, splitProductQuantity, type ProductPackaging } from "@/lib/product-quantity";
+import { formatProductQuantity } from "@/lib/product-quantity";
 import { comparePickupProductRows } from "@/lib/route-pickup-checklist";
 import { shelfTotals, productSearch, compareCatalogProducts, filterPickupItemsForDisplay } from "@/lib/route-pickup-checklist";
 import { isFreshMorningRecommendation,matchingMorningRecommendations,manualPickupDraftNeedsReview,pickupPlanSignature,restorePickupDraft,type MorningRecommendation,type PickupDraft } from "@/lib/morning-pickup-refresh";
@@ -110,12 +110,7 @@ export default function PickListPage() {
   const searchParams = useSearchParams();
   const { locale } = useLanguage();
   const isArabic = locale === "ar";
-  function pickupQuantity(qty: number, packaging: ProductPackaging) {
-    if (!isArabic) return formatProductQuantity(qty, packaging, {compact:true});
-    const {totalUnits, boxes, looseUnits} = splitProductQuantity(qty, packaging);
-    if (!boxes) return totalUnits + " وحدة";
-    return boxes + " صندوق" + (looseUnits ? " + " + looseUnits + " وحدة" : "") + " (الإجمالي " + totalUnits + ")";
-  }
+  const quantityOptions = { compact: true, locale: isArabic ? "ar" : "en" } as const;
   const rawRouteId = params?.id;
   const routeId = Array.isArray(rawRouteId) ? rawRouteId[0] ?? "" : rawRouteId ?? "";
   const shouldStartRoute = searchParams.get("start") === "1";
@@ -1016,14 +1011,14 @@ export default function PickListPage() {
                         <div className="mt-1 space-y-1 text-xs text-slate-600">
                           {supplementalMode ? (
                             <>
-                              <div>{copy.alreadyPicked}: <b>{pickupQuantity(item.alreadyPickedQty, packaging)}</b></div>
-                              <div>{copy.newTotal}: <b>{pickupQuantity(item.totalPlannedQty, packaging)}</b></div>
-                              <div>{copy.planned}: <b>+{pickupQuantity(item.requestedQty, packaging)}</b></div>
+                              <div>{copy.alreadyPicked}: <b>{formatProductQuantity(item.alreadyPickedQty, packaging, quantityOptions)}</b></div>
+                              <div>{copy.newTotal}: <b>{formatProductQuantity(item.totalPlannedQty, packaging, quantityOptions)}</b></div>
+                              <div>{copy.planned}: <b>+{formatProductQuantity(item.requestedQty, packaging, quantityOptions)}</b></div>
                             </>
                           ) : (
-                            <div>{copy.planned}: <b>{pickupQuantity(item.requestedQty, packaging)}</b></div>
+                            <div>{copy.planned}: <b>{formatProductQuantity(item.requestedQty, packaging, quantityOptions)}</b></div>
                           )}
-                          <div>{copy.available}: <b>{stockKnown ? pickupQuantity(item.availableStorageQty, packaging) : "—"}</b></div>
+                          <div>{copy.available}: <b>{stockKnown ? formatProductQuantity(item.availableStorageQty, packaging, quantityOptions) : "—"}</b></div>
                           {item.source==="manual_admin_assignment"?<div className="rounded-md bg-blue-50 px-2 py-1 font-semibold text-blue-900">{isArabic?"تعيين الإدارة — لا يُخفض تلقائياً":"Management assignment — not automatically reduced"}{item.morning?.warehouseLimited?(isArabic?" · محدود بالمخزن":" · warehouse limited"):null}</div>:item.morning?<div className={`rounded-md px-2 py-1 font-semibold ${isFreshMorningRecommendation(item.morning.reason)&&!item.morning.warehouseLimited?"bg-emerald-50 text-emerald-800":"bg-amber-50 text-amber-900"}`}>
                             {isArabic?"اقتراح الصباح":"Morning suggestion"}: {item.morning.plannedQty} → {item.morning.pickupQty}
                             {item.morning.warehouseLimited?(isArabic?" · محدود بالمخزن":" · warehouse limited"):null}
@@ -1035,7 +1030,7 @@ export default function PickListPage() {
                       <div className="col-start-2 min-w-0 w-full max-w-48 sm:col-start-auto sm:max-w-none" dir="ltr">
                         <div className="mb-1 text-start text-xs font-semibold text-slate-700" dir={isArabic ? "rtl" : "ltr"}>{copy.pickup}</div>
                         <QuantityStepper value={item.confirmedQty} min={0} disabled={locked || confirmed || submitting || smartPlanning} onChange={(value) => updateItem(item.routeStopItemId, { confirmedQty: value })} inputLabel={item.productName} />
-                        <div className="mt-1 text-[11px] leading-4 text-slate-500">{pickupQuantity(item.confirmedQty, packaging)}</div>
+                        <div className="mt-1 text-[11px] leading-4 text-slate-500">{formatProductQuantity(item.confirmedQty, packaging, quantityOptions)}</div>
                       </div>
                     </div>
                     {item.confirmedQty < item.requestedQty ? (
@@ -1093,7 +1088,7 @@ export default function PickListPage() {
                       <option value="">—</option>
                       {productOptions.map((product) => <option key={product.id} value={product.id}>{product.name}{product.sku ? ` · ${product.sku}` : ""}</option>)}
                     </select>
-                    {selected ? <span className="mt-1 block text-xs text-slate-500">{copy.available}: {stockKnown ? pickupQuantity(selected.availableStorageQty, { caseQuantity: selected.caseQuantity, productName: selected.name, category: selected.category }) : "—"}</span> : null}
+                    {selected ? <span className="mt-1 block text-xs text-slate-500">{copy.available}: {stockKnown ? formatProductQuantity(selected.availableStorageQty, { caseQuantity: selected.caseQuantity, productName: selected.name, category: selected.category }, quantityOptions) : "—"}</span> : null}
                   </label>
 
                   <label>
@@ -1107,7 +1102,7 @@ export default function PickListPage() {
                   <label>
                     <span className="mb-1 block text-xs font-semibold text-slate-700">{copy.quantity}</span>
                     <QuantityStepper value={item.quantity} min={0} disabled={locked || confirmed || submitting || smartPlanning} onChange={(value) => updateExtra(item.id, { quantity: value })} inputLabel={copy.quantity} />
-                    {selected ? <span className="mt-1 block text-xs text-slate-500">{pickupQuantity(item.quantity, { caseQuantity: selected.caseQuantity, productName: selected.name, category: selected.category })}</span> : null}
+                    {selected ? <span className="mt-1 block text-xs text-slate-500">{formatProductQuantity(item.quantity, { caseQuantity: selected.caseQuantity, productName: selected.name, category: selected.category }, quantityOptions)}</span> : null}
                   </label>
                 </div>
 

@@ -6,6 +6,17 @@ import { productSearch, shelfTotals } from "../src/lib/route-pickup-checklist.ts
 import { readyCounts, confirmedBatch } from "../src/lib/xy-count-batch.ts";
 import { groupXyReview } from "../src/lib/xy-review.ts";
 import { isRouteScopeId } from "../src/lib/route-scope-id.ts";
+import { formatProductQuantity } from "../src/lib/product-quantity.ts";
+
+test("Arabic pickup shows packed and loose units using the same case size as English", () => {
+  const pack = { caseQuantity: 24 };
+  const options = { compact: true, locale: "ar" };
+  assert.equal(formatProductQuantity(0, pack, options), "0 وحدة");
+  assert.equal(formatProductQuantity(25, pack, options), "صندوق واحد + 1 وحدة (الإجمالي 25)");
+  assert.equal(formatProductQuantity(48, pack, options), "صندوقان (الإجمالي 48)");
+  assert.equal(formatProductQuantity(72, pack, { ...options, includeTotal: false }), "3 صناديق");
+  assert.equal(formatProductQuantity(25, pack, { compact: true }), "1 box + 1 unit (25 total)");
+});
 
 test("shelf summary preserves separate lines, checked IDs and zero counts", () => {
   const item = (id, qty) => ({ productId:"x", productName:"Water", confirmedQty:qty, routeStopItemId:id });
