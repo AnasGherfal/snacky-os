@@ -48,8 +48,12 @@ export async function retryPendingStopXyQuantities(onlyIds?: string[]) {
       .select("id").maybeSingle();
     if (claimError || !claimed) { summary.waiting++; continue; }
 
-    const settle = async (status: "pending" | "verified" | "conflict", details: string | null) => {
+    const settle = async (status: "pending" | "verified" | "conflict", details: string | null, offline = false) => {
       const { error: updateError } = await db.from("xy_stop_quantity_syncs").update({
+        // Back off explicit offline rejections only. Uncertain delivery still gets prompt readback.
+        ...(offline && row.attempt_count >= 2 ? {
+          next_attempt_at: new Date(Date.now() + Math.min(15, 2 ** Math.min(row.attempt_count, 4)) * 60_000).toISOString(),
+        } : {}),
         status, last_error: details?.slice(0, 750) ?? null,
         updated_at: new Date().toISOString(),
         ...(status === "verified" ? { verified_at: new Date().toISOString() } : {}),
@@ -173,7 +177,7 @@ export async function retryPendingStopXyQuantities(onlyIds?: string[]) {
           const offline=/设备不在线|offline|not online/i.test(result.message??"");
           if(offline && row.update_stock) await db.from("xy_stop_quantity_syncs").update({dispatch_started_at:null})
             .eq("id",row.id).eq("status","pending").eq("attempt_count",row.attempt_count+1);
-          await settle("pending", offline?"Machine is offline; will retry.":"XY delivery uncertain. Readback scheduled.");
+          await settle("pending", offline?"Machine is offline; will retry.":"XY delivery uncertain. Readback scheduled.", offline);
           summary.offline++;
         } else {
           await settle("conflict", `XY rejected stock update: ${result.message ?? result.code ?? "unknown"}`);

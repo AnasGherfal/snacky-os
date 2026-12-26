@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { OpenVisitReminder } from "@/components/operator/OpenVisitReminder";
+import { readyCounts, confirmedBatch } from "@/lib/xy-count-batch";
 import {visitLanes,type VisitStatus} from "@/lib/xy-visit";
 import { DraftRestoreBanner, DraftSaveStatus, useDraftKey, useLocalDraft } from "@/components/LocalDraft";
 import { CompressorSafetyProofCard } from "@/components/operator/CompressorSafetyProofCard";
@@ -238,6 +240,7 @@ interface StopData {
   machineCode: string;
   location: string;
   stopStatus: string;
+  arrivedAt?: string | null;
   routeStatus: string;
   refillItems: StopRefillItem[];
   machineLayout?: MachineLayoutSlot[];
@@ -1343,7 +1346,12 @@ export default function MachineStopPage() {
         setFullProductCatalog(stopPayload.productCatalogDeferred === false ? stopPayload.productOptions : null);
         if (stopPayload.stopStatus === ROUTE_STOP_PICKED_STATUS) {
           markStopInProgress(routeId, stopId).then((result) => {
-            if (result.success) setStopData((current) => current ? { ...current, stopStatus: ROUTE_STOP_IN_PROGRESS_STATUS } : current);
+            if (result.success) {
+              const opened = new Date().toISOString();
+              setStopData(current => current?.stopId === stopId && current.routeId === routeId && current.stopStatus === ROUTE_STOP_PICKED_STATUS
+                ? { ...current, stopStatus: ROUTE_STOP_IN_PROGRESS_STATUS, arrivedAt: opened }
+                : current);
+            }
           }).catch((err) => console.warn("[operator:stop] Could not mark stop in progress", err));
         }
         const initialQtys: Record<string, number> = {};
@@ -1551,6 +1559,7 @@ export default function MachineStopPage() {
   const selectionSaveInFlight = useRef(new Set<string>());
   const [remote,setRemote]=useState<ReturnType<typeof visitLanes>>([]);
   const [statusUnavailable,setStatusUnavailable]=useState(false);
+  const [batchMessage, setBatchMessage] = useState("");
   const [syncRevision,setSyncRevision]=useState(0);
   useEffect(()=>{
     if(!routeId||!stopId||!stopData?.machineId)return;
@@ -1733,6 +1742,58 @@ export default function MachineStopPage() {
   });
   const selectionCodes = new Set([...Object.keys(selectionFinalQtys), ...Object.keys(selectionPrices), ...pendingReplacementCodes]);
   const selectionEditsPending = pendingReplacementCodes.length > 0 || selectionCodes.size>0 || Object.values(selectionSaveStatuses).some(row => row.status === "saving");
+  const countBatch = readyCounts({
+    lanes: stopData?.machineLayout ?? [], baseline: baselines, quantities: selectionFinalQtys,
+    prices: selectionPrices, products: selectionProductIds, statuses: displayedStatuses,
+  });
+  const saveCounts = async () => {
+    if (!stopData || !routeId || !stopId || submitting || statusUnavailable || countBatch.length < 2
+        || selectionSaveInFlight.current.size || localDraft.pendingDraft || xyChangeSaving) return;
+    const codes = new Set(countBatch.map(row => row.slotCode));
+    for (const code of codes) selectionSaveInFlight.current.add(code);
+    setBatchMessage("");
+    setSelectionSaveStatuses(current => {
+      const next = {...current};
+      for (const code of codes) next[code] = {status:"saving"};
+      return next;
+    });
+    try {
+      const response = await fetchWithTimeout(`/api/operator/routes/${routeId}/stops/${stopId}/xy-final-quantities`, {
+        method:"POST", headers:{"content-type":"application/json"},
+        body: JSON.stringify({selections:countBatch, applyImmediately:true, liveCountsOnly:true}),
+      }, 60000);
+      const result = await response.json();
+      if (!response.ok || !confirmedBatch(result, codes.size)) throw new Error("Unconfirmed batch");
+      setSelectionFinalQtys(current => {
+        const next = {...current};
+        for (const row of countBatch) if (next[row.slotCode] === row.finalQty) delete next[row.slotCode];
+        return next;
+      });
+      setSelectionSaveStatuses(current => {
+        const next = {...current};
+        for (const row of countBatch) next[row.slotCode] = {
+          status:"pending", requested:{finalQty:row.finalQty}, message:tr("Saved · XY pending","محفوظ · بانتظار XY"),
+        };
+        return next;
+      });
+      setRemote(current => current.filter(row => !codes.has(row.code)));
+      setSyncRevision(n => n + 1);
+      setBatchMessage(tr(`${codes.size} counts saved in Snacky. Check XY status by lane.`, `حُفظت كميات ${codes.size} خانات في سناكي. راجع حالة كل خانة في XY.`));
+      window.setTimeout(()=>localDraft.saveNow(),0);
+    } catch {
+      const warning = tr("Save not confirmed. Drafts kept. Refresh XY and check each lane before retrying.",
+        "لم يتأكد الحفظ. التعديلات محفوظة كمسودة. حدّث XY وراجع كل خانة قبل إعادة المحاولة.");
+      setBatchMessage(warning);
+      setSelectionSaveStatuses(current => {
+        const next = {...current};
+        for (const code of codes) next[code] = {status:"error",message:warning};
+        return next;
+      });
+      setSyncRevision(n => n + 1);
+    } finally {
+      for (const code of codes) selectionSaveInFlight.current.delete(code);
+    }
+  };
   const discardSelectionDraft = (slotCode: string) => {
     if (selectionSaveInFlight.current.has(slotCode)) return;
     if (!window.confirm(tr("Discard this local edit only? First check that the physical lane and XY are correct. This does not undo any already submitted XY command.", "إلغاء هذا التعديل المحلي فقط؟ تحقق أولاً من الخانة الفعلية وXY. لا يلغي ذلك أي أمر أُرسل سابقاً."))) return;
@@ -2181,6 +2242,22 @@ export default function MachineStopPage() {
                   </div>
                 </section>
                 {xyLayoutEvidence?.routeId===routeId && xyLayoutEvidence.stopId===stopId ? <MachineLayoutEvidence evidence={xyLayoutEvidence.evidence} ar={locale==="ar"}/> : null}
+                {countBatch.length >= 2 && !statusUnavailable && !localDraft.pendingDraft && (
+                  <section className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+                    <p className="text-sm font-semibold text-emerald-950">{tr("Final lane counts only · save product and price changes separately", "الكميات النهائية فقط · احفظ تغييرات الصنف والسعر بشكل منفصل")}</p>
+                    <ul dir="ltr" className="flex flex-wrap gap-2 font-mono text-sm">
+                      {countBatch.map(row => <li key={row.slotCode} className="rounded-md bg-white px-2 py-1">
+                        {row.slotCode} · {row.observedQty} → <strong>{row.finalQty}</strong>
+                      </li>)}
+                    </ul>
+                    <button type="button" className="btn-primary min-h-12 w-full"
+                      disabled={submitting || xyChangeSaving || Object.values(selectionSaveStatuses).some(row => row.status === "saving")}
+                      onClick={() => void saveCounts()}>
+                      {tr(`Save these ${countBatch.length} counts`, `حفظ كميات هذه الخانات (${countBatch.length})`)}
+                    </button>
+                  </section>
+                )}
+                {batchMessage && <p role="status" className="rounded-xl border bg-white p-3 text-sm font-semibold">{batchMessage}</p>}
                 <MachineStockQuickEditor
           rows={machineLayoutRows}
           focusRequest={selectionFocus}
@@ -3316,6 +3393,7 @@ export default function MachineStopPage() {
           <p role="status" className={selfReviewReady?"text-sm font-semibold text-emerald-700":"text-sm font-semibold text-amber-800"}>{selfReviewReady?tr("Personal review confirmed. You are responsible for the accuracy of the submitted work.","تم تأكيد المراجعة الشخصية. أنت مسؤول عن دقة العمل المرسل."):tr(`${selfReviewChecks.length}/${OPERATOR_SELF_REVIEW_CHECKS.length} checks confirmed`,`تم تأكيد ${selfReviewChecks.length}/${OPERATOR_SELF_REVIEW_CHECKS.length} من البنود`)}</p>
         </section>
         <div className="sticky bottom-0 z-20 min-w-0 rounded-t-xl border border-slate-200 bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg">
+          {!submitting && <OpenVisitReminder status={stopData.stopStatus} arrival={stopData.arrivedAt} ar={locale === "ar"} ready={canSubmitStop} />}
           {remote.some(r=>r.state!=="verified")?<p className="text-xs font-semibold text-amber-900">{tr("XY checks continue after completion. Keep mismatched lanes disabled. Technical delays are not operator errors.","يستمر التحقق بعد الإنهاء. أبقِ الخانات غير المطابقة معطلة. تأخر المزامنة ليس خطأً على المشغّل.")}</p>:null}
           <p aria-live="polite" className={stopReadiness.remainingCount > 0 ? "text-sm font-semibold text-amber-900" : "text-sm font-semibold text-emerald-800"}>
             {submitting ? tr("Saving actual stock and completing stop…", "جارٍ حفظ المخزون الفعلي وإنهاء الموقع…")

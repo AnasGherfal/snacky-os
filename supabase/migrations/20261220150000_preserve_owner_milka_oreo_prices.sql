@@ -8,7 +8,7 @@ begin
  new.selling_price:=old.selling_price; new.current_selling_price_lyd:=old.current_selling_price_lyd; new.selling_price_source:=old.selling_price_source; new.price_updated_at:=old.price_updated_at;
  end if;
  return new;
-end $function$
+end $function$;
 
 drop trigger if exists snacky_preserve_owner_milka_oreo_prices_v1 on public.products;
 create trigger snacky_preserve_owner_milka_oreo_prices_v1 before update of selling_price,current_selling_price_lyd,selling_price_source on public.products for each row execute function public.snacky_preserve_owner_milka_oreo_prices_v1();

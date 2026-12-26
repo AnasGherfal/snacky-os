@@ -207,22 +207,6 @@ if(issueIds.length&&db){
   <CrmRefresh/>
   <div id={section==='work'?'crm-work-queue':undefined} className="scroll-mt-4"><PageHeader title={title} subtitle={row?tr('Ownership, next action and complete relationship history.','المسؤول والخطوة القادمة وسجل العلاقة.'):machineReport?tr('Report the fault. Active operators will see a shared alert and can claim it. They record what happened and close a machine-only issue when fixed.','سجّل العطل. يظهر البلاغ للمشغّلين النشطين ليستلمه أحدهم، ويسجّل ما حدث ويغلق بلاغ الماكينة بعد إصلاحها.'):create&&section==='issue'?tr('Record only the essentials now. After saving, open the case to assign field work, follow up with the customer, record compensation and close it.','سجّل الأساسيات فقط الآن. بعد الحفظ افتح البلاغ لتعيين العمل الميداني ومتابعة العميل وتسجيل التعويض ثم إغلاقه.'):tr('External conversations happen by phone, WhatsApp and visits. The outcome and next action live here.','التواصل الخارجي بالمكالمات وواتساب والزيارات. النتيجة والخطوة القادمة تُسجّلان هنا.')} action={row||create?<Link className="btn-secondary" href={listHref}>{tr('Back to list','العودة للقائمة')}</Link>:canCreate?<Link className="btn-primary" href={section==='obligation'&&filters.location_id?`${listHref}/new?${new URLSearchParams({location_id:filters.location_id})}`:`${listHref}/new`}>+ {section==='issue'?tr('Quick customer issue','بلاغ عميل سريع'):section==='lead'?tr('Add lead','إضافة جهة'):section==='obligation'?tr('Add rent obligation','إضافة استحقاق إيجار'):tr('Add record','إضافة سجل')}</Link>:null}/></div>
   {section==='work'&&context.staff?<CrmWelcome userId={profile.id}/>:null}
-  {!row&&!create&&section==='work'?<>
-   <p className="text-xs text-slate-600">{filters.scope==='mine'&&crmTeamView?tr('Summary of shared CRM team records. Individual ownership remains visible on each record.','ملخص سجلات فريق علاقات العملاء المشتركة. تبقى المسؤولية الفردية ظاهرة في كل سجل.'):tr('Summary for the selected ownership scope, independent of the date and search filters below.','ملخص لنطاق المسؤولية المحدد، مستقل عن مرشحات التاريخ والبحث أدناه.')}</p>
-   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{workMetrics.slice(0,4).map(([key,en,arabic,href])=>
-    <Link key={key} href={`${href}&scope=${filters.scope??'mine'}`} className={`block min-w-0 rounded-xl border bg-white p-3 shadow-sm ${key==='leads_overdue'&&Number(context.counts?.[key])>0?'border-rose-200':'border-slate-200'}`}>
-      <span className="text-xs font-medium text-slate-600">{tr(en,arabic)}</span><strong className="mt-1 block text-2xl text-slate-950">{context.counts?.[key]??'—'}</strong>
-    </Link>)}</div>
-   {workMetrics.length>4?<details className="rounded-xl border border-slate-200 bg-white p-3">
-    <summary className="cursor-pointer text-sm font-semibold text-slate-700">{tr('More work metrics','مؤشرات العمل الأخرى')} ({workMetrics.length-4})</summary>
-    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{workMetrics.slice(4).map(([key,en,arabic,href])=>
-      <Link key={key} href={`${href}&scope=${filters.scope??'mine'}`} className="block min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
-        <span className="text-xs font-medium text-slate-600">{tr(en,arabic)}</span><strong className="mt-1 block text-xl text-slate-950">{context.counts?.[key]??'—'}</strong>
-      </Link>)}</div>
-   </details>:null}
-   <div className="flex flex-wrap gap-2">{context.staff?<><a className="btn-secondary" href="#crm-support-queue">{tr('Support queue','قائمة دعم العملاء')}</a><Link className="btn-secondary" href="/locations-pipeline/new">+ {tr('Add lead','إضافة جهة')}</Link><Link className="btn-secondary" href="/follow-ups/new">+ {tr('Follow-up','متابعة')}</Link></>:null}{context.manager?<Link className="btn-secondary" href="/my-work/team">{tr('Management view','عرض الإدارة')}</Link>:null}</div>
-   {priorityContent}
-  </>:null}
   {create?canCreate?<section className="surface-card"><CrmRecordForm kind={kind} context={context} userId={profile.id} ar={ar} machineReport={machineReport} defaultLocationId={section==='obligation'?filters.location_id:undefined}/></section>:<ErrorState title={tr('Not permitted','غير مسموح')} body={tr('Your role cannot create this record.','دورك لا يسمح بإنشاء هذا السجل.')}/>:null}
   {!row&&!create?<>
    {section==='location'&&context.staff?<div className="flex flex-wrap gap-2" aria-label={tr('Location shortcuts','اختصارات المواقع')}><Link className="btn-secondary" href="/relationships?scope=all&window=all">{tr('All locations','كل المواقع')}</Link><Link className="btn-secondary" href="/relationships?scope=mine&window=all">{tr('My locations','مواقعي')}</Link><Link className="btn-secondary" href="/relationships?open_issues=true">{tr('Open issues','مشاكل مفتوحة')}</Link><Link className="btn-secondary" href="/relationships/obligations">{tr('Rent & payments','الإيجار والدفعات')}</Link></div>:null}
@@ -233,6 +217,11 @@ if(issueIds.length&&db){
     <div className="flex flex-wrap gap-2">{[['','all','All records','كل السجلات'],['open','all','Unpaid','غير المدفوع'],['open','overdue','Overdue','المتأخر'],['paid','all','Paid history','سجل المدفوعات']].map(([status,window,en,arabic])=>{const params=new URLSearchParams({...filters,scope:filters.scope||'all',window});params.delete('offset');if(status)params.set('status',status);else params.delete('status');const selected=(filters.status??'')===status&&(filters.window??'all')===window;return <Link key={en} aria-current={selected?'page':undefined} className={selected?'btn-primary':'btn-secondary'} href={`${listHref}?${params}`}>{tr(en,arabic)}</Link>})}
     {context.owner_admin?<Link className="btn-secondary" href="/finance/rent">{tr('Finance rent ledger','سجل الإيجار المالي')}</Link>:null}</div>
    </section>:null}
+   {section==='work'&&context.staff?<div className="flex flex-wrap gap-2">
+    <a href="#crm-support-queue" className="btn-secondary">{tr("Customer support","دعم العملاء")}</a>
+    <a href="#crm-day-summary" className="btn-secondary">{tr("Day summary","ملخص اليوم")}</a>
+    <Link href="/locations-pipeline?window=overdue" className="btn-secondary">{tr("Overdue leads","جهات متأخرة")}</Link>
+   </div>:null}
    <form method="get" action={listHref} className="surface-card grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
     <label className="text-sm">{tr('Search name, phone or notes','البحث بالاسم أو الهاتف أو الملاحظات')}<input name="q" defaultValue={filters.q} className="field-input mt-1" placeholder={tr('Search…','بحث…')}/></label>
     <label className="text-sm">{tr('Ownership','المسؤولية')}<select name="scope" defaultValue={filters.scope??'all'} className="field-input mt-1"><option value="mine">{crmTeamView?tr('CRM team work','عمل فريق علاقات العملاء'):tr('Mine','المسند إليّ')}</option><option value="all">{tr('All permitted records','كل السجلات المسموح بها')}</option></select></label>
@@ -261,6 +250,22 @@ if(issueIds.length&&db){
    {rows.length?section==='obligation'?<RentPaymentRows rows={rows} ar={ar}/>:section==='location'&&context.staff?<LocationRows rows={rows} ar={ar}/>:<RecordRows rows={rows} ar={ar} staff={context.staff}/>:<EmptyState title={tr('No matching records','لا توجد سجلات مطابقة')} body={tr('No records match these filters. Resolved and completed records remain available through the status and date filters.','لا توجد سجلات بهذه المرشحات. تبقى السجلات المحلولة والمكتملة متاحة من مرشحات الحالة والتاريخ.')}/>}
    <div className="flex justify-between gap-2">{context.offset>0?<Link className="btn-secondary" href={`${listHref}?${new URLSearchParams({...filters,offset:String(Math.max(0,context.offset-40))})}`}>{tr('Previous','السابق')}</Link>:<span/>}{context.offset+40<context.total?<Link className="btn-secondary" href={`${listHref}?${new URLSearchParams({...filters,offset:String(context.offset+40)})}`}>{tr('Next','التالي')}</Link>:null}</div>
    <p className="text-xs text-slate-500">{tr('Refreshes while this page is open. No messages or payments are sent automatically.','تتحدّث البيانات أثناء فتح الصفحة. لا تُرسل رسائل أو دفعات تلقائياً.')}</p>
+   {section==='work'?<div id="crm-lead-focus" className="scroll-mt-4">{priorityContent}</div>:null}
+   {section==='work'?<div id="crm-day-summary" className="scroll-mt-4 space-y-3">
+   <p className="text-xs text-slate-600">{filters.scope==='mine'&&crmTeamView?tr('Summary of shared CRM team records. Individual ownership remains visible on each record.','ملخص سجلات فريق علاقات العملاء المشتركة. تبقى المسؤولية الفردية ظاهرة في كل سجل.'):tr('Summary for the selected ownership scope, independent of the date and search filters below.','ملخص لنطاق المسؤولية المحدد، مستقل عن مرشحات التاريخ والبحث أدناه.')}</p>
+   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{workMetrics.slice(0,4).map(([key,en,arabic,href])=>
+    <Link key={key} href={`${href}&scope=${filters.scope??'mine'}`} className={`block min-w-0 rounded-xl border bg-white p-3 shadow-sm ${key==='leads_overdue'&&Number(context.counts?.[key])>0?'border-rose-200':'border-slate-200'}`}>
+      <span className="text-xs font-medium text-slate-600">{tr(en,arabic)}</span><strong className="mt-1 block text-2xl text-slate-950">{context.counts?.[key]??'—'}</strong>
+    </Link>)}</div>
+   {workMetrics.length>4?<details className="rounded-xl border border-slate-200 bg-white p-3">
+    <summary className="cursor-pointer text-sm font-semibold text-slate-700">{tr('More work metrics','مؤشرات العمل الأخرى')} ({workMetrics.length-4})</summary>
+    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">{workMetrics.slice(4).map(([key,en,arabic,href])=>
+      <Link key={key} href={`${href}&scope=${filters.scope??'mine'}`} className="block min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <span className="text-xs font-medium text-slate-600">{tr(en,arabic)}</span><strong className="mt-1 block text-xl text-slate-950">{context.counts?.[key]??'—'}</strong>
+      </Link>)}</div>
+   </details>:null}
+   <div className="flex flex-wrap gap-2">{context.staff?<><a className="btn-secondary" href="#crm-support-queue">{tr('Support queue','قائمة دعم العملاء')}</a><Link className="btn-secondary" href="/locations-pipeline/new">+ {tr('Add lead','إضافة جهة')}</Link><Link className="btn-secondary" href="/follow-ups/new">+ {tr('Follow-up','متابعة')}</Link></>:null}{context.manager?<Link className="btn-secondary" href="/my-work/team">{tr('Management view','عرض الإدارة')}</Link>:null}</div>
+   </div>:null}
    {section==='work'&&context.staff?<section id="crm-support-queue" className="scroll-mt-4">{support?<CustomerSupportPanel data={support} ar={ar}/>:<p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">{tr('Support summary could not be loaded. Open Customer Issues to check cases.','تعذر تحميل ملخص الدعم. افتح بلاغات العملاء لمراجعة الحالات.')} <Link className="link-secondary" href="/issues">{tr('Open cases','فتح البلاغات')}</Link></p>}</section>:null}
   </>:null}
   {row&&!create?<>

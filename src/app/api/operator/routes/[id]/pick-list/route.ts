@@ -1002,9 +1002,11 @@ export async function GET(
     }));
 
     return NextResponse.json({
+      pickupViewerId: profile?.id ?? null,
       stopGroups: visibleStopGroups,
       items,
       routeTotals: items,
+      storageAvailabilityLoaded,
       productOptions,
       // Existing extras belong to an earlier confirmed pickup batch. Do not
       // preload them while the operator is continuing the original route pickup.

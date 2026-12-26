@@ -1,7 +1,7 @@
 import {
   nextOperatorRouteHref,
   isRouteStopDoneStatus,
-} from "@/lib/route-workflow";
+} from "./route-workflow.ts";
 
 type RouteFocusStop = {
   id: string;

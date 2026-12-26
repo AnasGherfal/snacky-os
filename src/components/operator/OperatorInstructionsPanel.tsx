@@ -154,6 +154,7 @@ export default function OperatorInstructionsPanel({
         return;
       }
 
+      setSetupRequired(false);
       setSnapshot(payload);
       setOperatorId(payload.operatorId);
       setMessage("");
@@ -174,9 +175,9 @@ export default function OperatorInstructionsPanel({
   useEffect(() => {
     const interval = window.setInterval(() => {
       if (!document.hidden) void load(operatorId, true);
-    }, 30_000);
+    }, setupRequired ? 300_000 : 30_000);
     return () => window.clearInterval(interval);
-  }, [load, operatorId]);
+  }, [load, operatorId, setupRequired]);
 
   const products = snapshot?.products ?? [];
   const selectedProduct = products.find((row) => clean(row.id) === productId) ?? null;
@@ -323,6 +324,12 @@ export default function OperatorInstructionsPanel({
   }
 
   if (!snapshot && setupRequired && hideSetupWarning) return null;
+  if (!snapshot && hideSetupWarning) return (
+    <section id="operator-instructions" role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 text-sm text-amber-950">
+      <span>{t("Instructions unavailable. Check with your supervisor.", "التعليمات غير متاحة. راجع المشرف.")}</span>
+      <button type="button" className="min-h-11 font-bold underline" onClick={() => void load(operatorId)}>{t("Retry", "إعادة المحاولة")}</button>
+    </section>
+  );
 
   if (!snapshot) {
     return (

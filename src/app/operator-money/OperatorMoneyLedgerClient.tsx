@@ -987,7 +987,7 @@ function PurchasePanel({
           className="input mt-5"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder={t("Search any product (GoOn, X!R Zero)…", "ابحث عن أي منتج (GoOn، X!R Zero)…")}
+          placeholder={t("Search by product or brand (GoOn, X!R Zero)…", "ابحث عن المنتج أو العلامة التجارية (GoOn، X!R Zero)…")}
         />
         <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
           {categories.map((item) => (

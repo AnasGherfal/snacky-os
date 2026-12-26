@@ -78,3 +78,13 @@ test("stop status refuses expired sessions before loading any route",()=>{
  assert.ok(api.indexOf("canAccessOperatorRoute(")<api.indexOf('get("xyStatus")'));
  assert.match(api,/status:401/);
 });
+
+test("a repeatedly offline lane waits longer without losing its queued count",async()=>{
+ const f=fixture({attempt_count:8});
+ f.xy.send=async()=>({accepted:false,httpStatus:200,message:"设备不在线"});
+ const before=Date.now();
+ await f.run();
+ assert.equal(f.row.status,"pending");
+ assert.equal(f.row.dispatch_started_at,null);
+ assert.ok(Date.parse(f.row.next_attempt_at) >= before+15*60_000);
+});

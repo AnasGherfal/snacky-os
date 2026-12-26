@@ -1,3 +1,4 @@
+import { XyReview } from "@/components/XyReview";
 import {WorkspaceDisclosure} from "@/components/ui";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DataTable, EmptyState, ErrorState, PageHeader, SecondaryButton, SectionCard, StatusBadge } from "@/components/ui";
@@ -125,9 +126,9 @@ function routeIssueTypeLabel(locale: "ar" | "en", issueType: string | null | und
   return value.replaceAll("_", " ");
 }
 
-export default async function RouteDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; success?: string }> }) {
+export default async function RouteDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; success?: string; correction?: string }> }) {
   const { id } = await params;
-  const { error = "", success = "" } = await searchParams;
+  const { error = "", success = "", correction } = await searchParams;
   const { locale } = await getServerI18n();
   const profile = await getCurrentProfile();
   if (!profile || !canAccessPath({ id: profile.id, role: profile.role, roles: profile.roles, canAddProducts: profile.can_add_products, teamMemberId: profile.team_member_id, activeStatus: profile.active_status }, "/routes")) {
@@ -325,6 +326,8 @@ export default async function RouteDetailPage({ params, searchParams }: { params
     adjustmentsResult,
     quantityConfirmationsResult,
     smartXyEventsResult,
+    { data: queuedXyChanges, error: queuedXyError },
+    { data: xyQuantityRows, error: xyQuantityError },
     photoInspectionEventsResult,
   ] = await Promise.all([
     machineIds.length ? supabase.from("machines").select("id, name, machine_code, location:locations(id, name)").in("id", machineIds) : Promise.resolve({ data: [] }),
@@ -383,6 +386,16 @@ export default async function RouteDetailPage({ params, searchParams }: { params
       .contains("metadata", { route_id: id })
       .in("action", ["xy_slot_product_change", "xy_slot_product_change_unverified", "xy_slot_product_change_rejected"])
       .order("created_at", { ascending: true }),
+    supportClient
+      .from("xy_pending_slot_changes")
+      .select("id,route_id,machine_id,slot_code,target_product_id,target_stock_qty,status,last_error,attempt_count,verified_at,created_at")
+      .eq("route_id", id)
+      .order("created_at", { ascending: false })
+      .limit(50),
+    supportClient
+      .from("xy_stop_quantity_syncs")
+      .select("id,route_id,machine_id,slot_code,expected_xy_qty,target_qty,expected_price_lyd,target_price_lyd,update_stock,status,attempt_count,last_error,verified_at,created_at")
+      .eq("route_id", id).order("slot_code", { ascending: true }).limit(150),
     supportClient.from("system_activity_logs").select("id,action,entity_id,entity_type,actor_user_id,actor_team_member_id,actor_role,before_data,metadata,summary,after_data,actor_name,created_at").contains("metadata",{route_id:id,source:"photo_inspector"}).order("created_at",{ascending:false}).limit(300),
   ]);
   if (routePayError) console.error("[routes:detail] Failed to load route pay breakdown", { id, error: routePayError });
@@ -405,20 +418,12 @@ export default async function RouteDetailPage({ params, searchParams }: { params
   const routeQuantityConfirmations = quantityConfirmationsResult.error ? [] : (quantityConfirmationsResult.data ?? []);
   const smartXyEvents = smartXyEventsResult.error ? [] : (smartXyEventsResult.data ?? []);
   const photoInspectionEvents=photoInspectionEventsResult.error?[]:(photoInspectionEventsResult.data??[]).filter(event=>isSignedPhotoAuditEvent(event));
-  const { data: queuedXyChanges, error: queuedXyError } = await supportClient
-    .from("xy_pending_slot_changes")
-    .select("id,machine_id,slot_code,target_product_id,target_stock_qty,status,last_error,attempt_count,verified_at,created_at")
-    .eq("route_id", id)
-    .order("created_at", { ascending: false })
-    .limit(50);
+
   if (queuedXyError && !isMissingTable(queuedXyError, "xy_pending_slot_changes")) {
     console.warn("[routes:detail] Pending XY changes unavailable", { id, error: queuedXyError });
   }
   const xyQueueRows = queuedXyError ? [] : (queuedXyChanges ?? []);
-  const { data: xyQuantityRows, error: xyQuantityError } = await supportClient
-    .from("xy_stop_quantity_syncs")
-    .select("id,machine_id,slot_code,expected_xy_qty,target_qty,expected_price_lyd,target_price_lyd,update_stock,status,attempt_count,last_error,verified_at,created_at")
-    .eq("route_id", id).order("slot_code", { ascending: true }).limit(150);
+
   if (xyQuantityError && !isMissingTable(xyQuantityError, "xy_stop_quantity_syncs")) {
     console.warn("[routes:detail] XY selection syncs unavailable", { id, error: xyQuantityError });
   }
@@ -463,7 +468,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
   let missedPickupStorages: MissedPickupStorageOption[] = [];
   let missedPickupProducts: MissedPickupProductOption[] = [];
   let missedPickupDataError = "";
-  if (canRecordMissedPickup) {
+  if (canRecordMissedPickup && correction === "pickup") {
     const [storageResult, catalogResult] = await Promise.all([
       supabase
         .from("storage_locations")
@@ -744,6 +749,9 @@ export default async function RouteDetailPage({ params, searchParams }: { params
         />
         {error ? <div className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm font-medium text-rose-800">{error}</div> : null}
         {success ? <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm font-medium text-emerald-900">{success}</div> : null}
+        <XyReview ar={locale === "ar"} rows={[...xyQueueRows, ...xyFinalQtyRows]}
+          names={new Map([...machineById].map(([key, machine]) => [String(key),formatMachineDisplayName(machine, {includeArea:true})]))}
+          partial={Boolean(queuedXyError || xyQuantityError || xyQueueRows.length >= 50 || xyFinalQtyRows.length >= 150)} />
         {pendingStopInventoryCommitResult.error && !isMissingRouteInventoryReviewSchema(pendingStopInventoryCommitResult.error) ? (
           <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-950">
             <div className="font-semibold">{tr(locale, "Stop inventory recovery could not be checked", "تعذر التحقق من استعادة مخزون الموقع")}</div>
@@ -880,7 +888,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
           ) : (
             <DataTable headers={[tr(locale, "Order", "الترتيب"), tr(locale, "Machine", "الجهاز"), tr(locale, "Code", "الرمز"), tr(locale, "Stop status", "حالة الموقع")]}>
               {routeStops.map((stop: any) => (
-                <tr key={stop.id}>
+                <tr key={stop.id} id={`visit-${stop.id}`} className="scroll-mt-24 target:bg-amber-50">
                   <td>{stop.stop_order}</td>
                   <td><Link href={`/machines/${stop.machine_id}`} className="link-secondary">{formatMachineDisplayName(machineById.get(stop.machine_id) ?? null, { includeArea: true })}</Link></td>
                   <td>{machineById.get(stop.machine_id)?.machine_code ?? "-"}</td>
@@ -980,8 +988,13 @@ export default async function RouteDetailPage({ params, searchParams }: { params
           )}
         </section>
 
+        <div id="pickup-correction" className="scroll-mt-20">
         {canRecordMissedPickup ? (
-          missedPickupDataError || !missedPickupStorages.length ? (
+          correction !== "pickup" ? (
+            <Link prefetch={false} className="btn-secondary" href={`/routes/${id}?correction=pickup#pickup-correction`}>
+              {tr(locale, "Record a missed pickup", "تسجيل منتجات استلمها المشغّل ولم يسجلها")}
+            </Link>
+          ) : missedPickupDataError || !missedPickupStorages.length ? (
             <section className="surface-card border-amber-200 bg-amber-50 p-4">
               <h2 className="text-lg font-semibold text-amber-950">{tr(locale, "Missed pickup correction unavailable", "تصحيح الكمية المنسية غير متاح")}</h2>
               <p className="mt-1 text-sm text-amber-900">{missedPickupDataError || tr(locale, "Add or activate a storage location before recording products taken by the operator.", "أضف موقع تخزين أو فعّله قبل تسجيل المنتجات التي أخذها المشغّل.")}</p>
@@ -995,6 +1008,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
             />
           )
         ) : null}
+        </div>
 
         <section className="surface-card p-4">
           <h2 className="text-lg font-semibold">{tr(locale, "Machine-level planned items", "عناصر التخطيط حسب الجهاز")}</h2>
