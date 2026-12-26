@@ -888,7 +888,7 @@ export default async function RouteDetailPage({ params, searchParams }: { params
           ) : (
             <DataTable headers={[tr(locale, "Order", "الترتيب"), tr(locale, "Machine", "الجهاز"), tr(locale, "Code", "الرمز"), tr(locale, "Stop status", "حالة الموقع")]}>
               {routeStops.map((stop: any) => (
-                <tr key={stop.id}>
+                <tr key={stop.id} id={`visit-${stop.id}`} className="scroll-mt-24 target:bg-amber-50">
                   <td>{stop.stop_order}</td>
                   <td><Link href={`/machines/${stop.machine_id}`} className="link-secondary">{formatMachineDisplayName(machineById.get(stop.machine_id) ?? null, { includeArea: true })}</Link></td>
                   <td>{machineById.get(stop.machine_id)?.machine_code ?? "-"}</td>

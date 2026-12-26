@@ -507,7 +507,7 @@ export default async function OperatorRouteDetailPage({
                 const machine = stop.machine_id ? machineById.get(stop.machine_id) ?? null : null;
 
                 return (
-                <div key={stop.id} className={nextFocus?.stopId === stop.id
+                <div key={stop.id} id={`visit-${stop.id}`} style={{scrollMarginTop:"6rem"}} className={nextFocus?.stopId === stop.id
                   ? "border-s-4 border-s-emerald-600 bg-emerald-50/50 p-4 transition hover:bg-emerald-50 md:p-6"
                   : "p-4 transition hover:bg-slate-50 md:p-6"}>
                   <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">

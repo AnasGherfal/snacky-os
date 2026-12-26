@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { OpenVisitReminder } from "@/components/operator/OpenVisitReminder";
 import { readyCounts, confirmedBatch } from "@/lib/xy-count-batch";
 import {visitLanes,type VisitStatus} from "@/lib/xy-visit";
 import { DraftRestoreBanner, DraftSaveStatus, useDraftKey, useLocalDraft } from "@/components/LocalDraft";
@@ -239,6 +240,7 @@ interface StopData {
   machineCode: string;
   location: string;
   stopStatus: string;
+  arrivedAt?: string | null;
   routeStatus: string;
   refillItems: StopRefillItem[];
   machineLayout?: MachineLayoutSlot[];
@@ -1344,7 +1346,12 @@ export default function MachineStopPage() {
         setFullProductCatalog(stopPayload.productCatalogDeferred === false ? stopPayload.productOptions : null);
         if (stopPayload.stopStatus === ROUTE_STOP_PICKED_STATUS) {
           markStopInProgress(routeId, stopId).then((result) => {
-            if (result.success) setStopData((current) => current ? { ...current, stopStatus: ROUTE_STOP_IN_PROGRESS_STATUS } : current);
+            if (result.success) {
+              const opened = new Date().toISOString();
+              setStopData(current => current?.stopId === stopId && current.routeId === routeId && current.stopStatus === ROUTE_STOP_PICKED_STATUS
+                ? { ...current, stopStatus: ROUTE_STOP_IN_PROGRESS_STATUS, arrivedAt: opened }
+                : current);
+            }
           }).catch((err) => console.warn("[operator:stop] Could not mark stop in progress", err));
         }
         const initialQtys: Record<string, number> = {};
@@ -3386,6 +3393,7 @@ export default function MachineStopPage() {
           <p role="status" className={selfReviewReady?"text-sm font-semibold text-emerald-700":"text-sm font-semibold text-amber-800"}>{selfReviewReady?tr("Personal review confirmed. You are responsible for the accuracy of the submitted work.","تم تأكيد المراجعة الشخصية. أنت مسؤول عن دقة العمل المرسل."):tr(`${selfReviewChecks.length}/${OPERATOR_SELF_REVIEW_CHECKS.length} checks confirmed`,`تم تأكيد ${selfReviewChecks.length}/${OPERATOR_SELF_REVIEW_CHECKS.length} من البنود`)}</p>
         </section>
         <div className="sticky bottom-0 z-20 min-w-0 rounded-t-xl border border-slate-200 bg-white p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg">
+          {!submitting && <OpenVisitReminder status={stopData.stopStatus} arrival={stopData.arrivedAt} ar={locale === "ar"} ready={canSubmitStop} />}
           {remote.some(r=>r.state!=="verified")?<p className="text-xs font-semibold text-amber-900">{tr("XY checks continue after completion. Keep mismatched lanes disabled. Technical delays are not operator errors.","يستمر التحقق بعد الإنهاء. أبقِ الخانات غير المطابقة معطلة. تأخر المزامنة ليس خطأً على المشغّل.")}</p>:null}
           <p aria-live="polite" className={stopReadiness.remainingCount > 0 ? "text-sm font-semibold text-amber-900" : "text-sm font-semibold text-emerald-800"}>
             {submitting ? tr("Saving actual stock and completing stop…", "جارٍ حفظ المخزون الفعلي وإنهاء الموقع…")

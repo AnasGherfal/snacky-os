@@ -1,3 +1,4 @@
+import { VisitReminders } from "@/components/VisitReminders";
 import Link from "next/link";
 import { prioritizeAssignedOperatorRoutes, routeQueueItem, type RouteQueueUrgency } from "@/lib/operator-route-list-focus";
 import { redirect } from "next/navigation";
@@ -301,7 +302,7 @@ export default async function OperatorRoutesPage({ searchParams }: {
   const { data: stopRows, error: stopsError, count: stopCount } = routeIds.length
     ? await routeReadClient
         .from("route_stops")
-        .select("id, route_id, status, stop_order, machine_id", { count: "exact" })
+        .select("id, route_id, status, stop_order, machine_id, arrived_at", { count: "exact" })
         .in("route_id", routeIds)
         .order("stop_order", { ascending: true })
     : { data: [], error: null, count: 0 };
@@ -398,6 +399,9 @@ export default async function OperatorRoutesPage({ searchParams }: {
         </Link>
       </nav>
 
+      {!availableView && !assignedRoutesError && stopsVerified && !assignedRoutesIncomplete && (
+        <VisitReminders routes={assignedOpenRoutes} ar={locale === "ar"} today={tripoliToday} now={new Date().getTime()} />
+      )}
       {!availableView && !assignedRoutesError && priorityRoute && priorityRouteSummary ? (
         <section aria-labelledby="operator-route-focus-title" className="overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-4 bg-emerald-950 p-4 text-white sm:p-5">
