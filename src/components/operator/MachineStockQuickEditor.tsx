@@ -1,7 +1,9 @@
 "use client";
 
 import { productSearch } from "@/lib/route-pickup-checklist";
-import { useEffect, useRef, useState } from "react";
+import { MachineLaneFinder } from "./MachineLaneFinder";
+import { indexMachineLanes } from "@/lib/machine-lane-search";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLanguage } from "@/components/I18nProvider";
 import { ProductThumbnail } from "@/components/ProductThumbnail";
 import { machineSelectionVisibility, selectionDisplayCode } from "@/lib/xy-machine-layout-groups";
@@ -185,13 +187,22 @@ export function MachineStockQuickEditor({
   const displayRows = machineSelectionVisibility(rows, layoutEvidence?.review ?? [], hiddenSelections.map(row => row.slot_code));
   const actualReplacementCodes = new Set(Object.keys(productSelections).filter(code => { const slot = rows.flatMap(row => row.slots).find(s => s.slotCode === code); return !slot || productSelections[code] !== slot.productId; }));
   const editedCodes = new Set([...Object.keys(values), ...Object.keys(prices), ...actualReplacementCodes]);
-  const changedCount = editedCodes.size;
+  const catalog = useMemo(() => new Map(productOptions.map(product => [product.id, product])), [productOptions]);
+  const lanes = indexMachineLanes(rows, hiddenSelections, catalog, productSelections, saveStatuses);
   const errorCodes = Object.keys(saveStatuses).filter(code => saveStatuses[code].status === "error");
   const pendingCodes = Object.keys(saveStatuses).filter(code => saveStatuses[code].status === "pending");
   const focusLane = (code: string) => {
     setActiveSlot(code); setPriceEditorSlot(null); setOpenProductSearchSlot(null); setError("");
     const row = rows.find(r => r.slots.some(slot => slot.slotCode === code));
     if (row) setExpanded(previous => ({...previous, [row.rowIndex]: true}));
+  };
+  const jumpToLane = (code: string) => {
+    focusLane(code);
+    requestAnimationFrame(() => {
+      const card = document.getElementById(`machine-selection-${code}`);
+      card?.querySelector("button")?.focus({preventScroll:true});
+      card?.scrollIntoView({block:"center", behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+    });
   };
   return (
     <section id="machine-selections" className="min-w-0 scroll-mt-24 rounded-2xl border border-emerald-200 bg-white p-3 shadow-sm sm:p-5" aria-label={tr("Machine lane inventory", "مخزون خانات الجهاز")}>
@@ -201,8 +212,17 @@ export function MachineStockQuickEditor({
           "Enter the FINAL quantity physically inside each selection. Set a whole row with one number, then change any selection individually. These numbers are for XY only, not the number taken from storage.",
           "سجّل العدد النهائي الموجود فعلياً داخل كل خانة. يمكنك ضبط صف كامل برقم واحد ثم تعديل أي خانة وحدها. هذه أرقام XY ولا تمثل الكمية المسحوبة من المخزن.",
         )}</p>
-        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium text-slate-600"><span>{changedCount} {tr("unsaved","غير محفوظة")}</span><span>{pendingCodes.length} {tr("sync pending","بانتظار المزامنة")}</span>{errorCodes.length ? <span className="text-rose-700">{errorCodes.length} {tr("need attention","تحتاج مراجعة")}</span> : null}</div>
-        {errorCodes.length ? <div className="mt-3 flex flex-wrap gap-2">{errorCodes.map(code => <button key={code} type="button" onClick={() => { focusLane(code); requestAnimationFrame(() => document.getElementById(`machine-selection-${code}`)?.scrollIntoView({block:"center",behavior:"smooth"})); }} className="min-h-11 rounded-lg border border-rose-300 px-3 text-sm font-semibold text-rose-800">{tr("Fix lane","راجع الخانة")} {selectionDisplayCode(code)}</button>)}</div> : null}
+        <MachineLaneFinder ar={ar} lanes={lanes} edits={editedCodes} pending={pendingCodes} errors={errorCodes} onOpen={jumpToLane} />
+        {errorCodes.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
+          {errorCodes.map(code => lanes.some(lane => lane.code === code)
+            ? <button key={code} type="button" onClick={() => jumpToLane(code)}
+                className="min-h-11 rounded-lg border border-rose-300 px-3 text-sm font-semibold text-rose-800">
+                {tr("Fix lane","راجع الخانة")} <bdi>{selectionDisplayCode(code)}</bdi>
+              </button>
+            : <p key={code} className="text-sm text-rose-800">
+                {tr("Check missing lane in XY", "راجع الخانة المفقودة في XY")} <bdi>{selectionDisplayCode(code)}</bdi>
+              </p>)}
+        </div>}
       </div>
 
       {feedback ? <p role="status" aria-live="polite" className="mb-2 text-xs text-slate-600">✓ {feedback}</p> : null}
@@ -236,7 +256,7 @@ export function MachineStockQuickEditor({
                   <div className="mt-2 flex max-w-full gap-1.5 overflow-x-auto pb-1" dir="ltr" aria-hidden="true">
                     {usable.map((slot) => {
                       const pendingId = actualReplacementCodes.has(slot.slotCode) ? productSelections[slot.slotCode] : saveStatuses[slot.slotCode]?.status==="pending"?saveStatuses[slot.slotCode].requested?.productId:undefined;
-                      const pendingProduct = pendingId ? productOptions.find((item) => item.id === pendingId) : null;
+                      const pendingProduct = pendingId ? catalog.get(pendingId) : null;
                       const visibleName = pendingId ? pendingProduct?.name ?? slot.productName : slot.productName;
                       const visibleImage = pendingId ? pendingProduct?.imageUrl ?? null : slot.imageUrl;
                       return (
@@ -279,7 +299,7 @@ export function MachineStockQuickEditor({
                     const actionStatus = saveStatuses[slot.slotCode];
                     const intent=actionStatus?.status==="pending" || actionStatus?.status==="error" ? actionStatus.requested : undefined;
                     const selectedProductId = productSelections[slot.slotCode] ?? intent?.productId ?? slot.productId ?? "";
-                    const selectedProduct = productOptions.find((p) => p.id === selectedProductId);
+                    const selectedProduct = catalog.get(selectedProductId);
                     const selectedName = selectedProduct?.name ?? intent?.productName ?? slot.productName;
                     const replacementSelected = actualReplacementCodes.has(slot.slotCode);
                     const catalogPrice = Number(selectedProduct?.currentSellingPriceLyd ?? intent?.catalog ?? 0);
