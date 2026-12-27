@@ -6,6 +6,8 @@ import { getServerI18n } from "@/lib/i18n/server";
 import { isActiveRouteStatus, isPickupConfirmedStatus, isRouteItemsEditableStatus } from "@/lib/route-workflow";
 import { RouteItemEditor } from "./RouteItemEditor";
 import { redirect } from "next/navigation";
+import { getSupabaseAdminClient } from "@/lib/supabase-server";
+import { ROUTE_RESERVATION_STATUSES } from "@/lib/route-workflow";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +16,7 @@ type ProductOptionRow = {
   name: string;
   sku?: string | null;
   category?: string | null;
+  image_url?: string | null;
 };
 
 function isMissingColumn(error: unknown, columns: string[]) {
@@ -86,7 +89,10 @@ export default async function RouteEditPage({ params, searchParams }: { params: 
 
   let products: ProductOptionRow[] = [];
   let productsError: unknown = null;
-  let productQuery: { data: ProductOptionRow[] | null; error: unknown } = await supabase.from("products").select("id, name, sku, category").eq("active", true).order("name");
+  let productQuery: { data: ProductOptionRow[] | null; error: unknown } = await supabase.from("products").select("id, name, sku, category, image_url").eq("active", true).order("name");
+  if (productQuery.error && isMissingColumn(productQuery.error, ["image_url"])) {
+    productQuery = await supabase.from("products").select("id, name, sku, category").eq("active", true).order("name");
+  }
   if (productQuery.error && isMissingColumn(productQuery.error, ["category"])) {
     productQuery = await supabase.from("products").select("id, name, sku").eq("active", true).order("name");
   }
@@ -98,6 +104,41 @@ export default async function RouteEditPage({ params, searchParams }: { params: 
     console.error("[routes:edit] Failed to load products", { id, error: productsError });
   } else {
     products = productQuery.data ?? [];
+  }
+
+  // Use the same inventory sources as the create-route workspace. Never treat an
+  // unavailable read as zero stock; these values are planning guidance only.
+  const planningClient = getSupabaseAdminClient() ?? supabase;
+  const [warehouseResult, reservedResult, laneResult] = await Promise.all([
+    planningClient.from("route_storage_stock_by_product").select("product_id, quantity_on_hand"),
+    planningClient.from("route_stock_lines").select("route_id, product_id, planned_qty, picked_qty, route:routes!inner(status)")
+      .in("route.status", [...ROUTE_RESERVATION_STATUSES]).neq("route_id", id),
+    machineIds.length
+      ? planningClient.from("latest_vms_stock_by_slot").select("machine_id, slot_code, product_id, current_qty, capacity, captured_at").in("machine_id", machineIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  const stockAvailable = !warehouseResult.error && !reservedResult.error;
+  const reserved = new Map<string, number>();
+  for (const row of reservedResult.data ?? []) {
+    const key = String(row.product_id);
+    reserved.set(key, (reserved.get(key) ?? 0) + Math.max(0, Number(row.planned_qty ?? 0) - Number(row.picked_qty ?? 0)));
+  }
+  const warehouse = new Map<string, number>();
+  for (const row of warehouseResult.data ?? []) {
+    const key = String(row.product_id);
+    warehouse.set(key, (warehouse.get(key) ?? 0) + Number(row.quantity_on_hand ?? 0));
+  }
+  const availableStock = stockAvailable ? Object.fromEntries(products.map(product => [
+    product.id, Math.max(0, (warehouse.get(product.id) ?? 0) - (reserved.get(product.id) ?? 0)),
+  ])) : null;
+  const laneRows = laneResult.error ? null : (laneResult.data ?? []).map(row => ({
+    machineId: String(row.machine_id), productId: row.product_id ? String(row.product_id) : null,
+    code: String(row.slot_code), current: row.current_qty == null ? null : Number(row.current_qty),
+    capacity: row.capacity == null ? null : Number(row.capacity), capturedAt: row.captured_at ?? null,
+  }));
+
+  if (stopsError || machinesError || stopItemsError || productsError) {
+    return <ErrorState title={locale === "ar" ? "تعذر تحميل بيانات الجولة" : "Route planning data unavailable"} body={locale === "ar" ? "أعد المحاولة قبل تعديل العناصر لتجنب حفظ بيانات غير مكتملة." : "Retry before editing to avoid saving an incomplete route."} action={<SecondaryButton href={`/routes/${id}/edit`}>{locale === "ar" ? "إعادة المحاولة" : "Retry"}</SecondaryButton>} />;
   }
 
   const machineById = new Map((machines ?? []).map((machine: any) => [machine.id, machine]));
@@ -155,7 +196,9 @@ export default async function RouteEditPage({ params, searchParams }: { params: 
         routeStartedAt={route.started_at ?? null}
         readOnly={readOnly}
         stops={stopOptions}
-        products={products.map((product) => ({ id: product.id, name: product.name, sku: product.sku ?? null, category: product.category ?? null }))}
+        products={products.map((product) => ({ id: product.id, name: product.name, sku: product.sku ?? null, category: product.category ?? null, imageUrl: product.image_url ?? null }))}
+        availableStock={availableStock}
+        laneRows={laneRows}
         initialRows={initialRows}
         warningMessage={warningMessage}
         preparationMode={preparationMode}
