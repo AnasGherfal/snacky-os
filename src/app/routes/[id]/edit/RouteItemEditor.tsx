@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { useLanguage } from "@/components/I18nProvider";
+import { ProductThumbnail } from "@/components/ProductThumbnail";
 import { saveRouteItemEdits } from "@/lib/route-item-edit-actions";
 
 function newClientId() {
@@ -32,6 +33,7 @@ type ProductOption = {
   name: string;
   sku?: string | null;
   category?: string | null;
+  imageUrl?: string | null;
 };
 
 type RouteItemRow = {
@@ -48,6 +50,8 @@ type RouteItemRow = {
   isChecked: boolean;
 };
 
+type PlanningLane = { machineId: string; productId: string | null; code: string; current: number | null; capacity: number | null; capturedAt: string | null };
+
 type RouteItemEditorProps = {
   routeId: string;
   routeStatus: string;
@@ -56,6 +60,8 @@ type RouteItemEditorProps = {
   stops: RouteStopOption[];
   products: ProductOption[];
   initialRows: RouteItemRow[];
+  availableStock?: Record<string, number> | null;
+  laneRows?: PlanningLane[] | null;
   warningMessage?: string | null;
   preparationMode?: boolean;
 };
@@ -268,11 +274,17 @@ export function RouteItemEditor({
   stops,
   products,
   initialRows,
+  availableStock = null,
+  laneRows = null,
   warningMessage,
   preparationMode = false,
 }: RouteItemEditorProps) {
   const { locale } = useLanguage();
   const [rows, setRows] = useState<RouteItemRow[]>(initialRows);
+  const [focusedStopId, setFocusedStopId] = useState(stops[0]?.id ?? "");
+  const [search, setSearch] = useState("");
+  const [catalogScope, setCatalogScope] = useState<"machine" | "all">("machine");
+  const selectedStop = stops.find(stop => stop.id === focusedStopId) ?? stops[0];
 
   const productById = useMemo(() => new Map(products.map((product) => [product.id, product])), [products]);
   const groupedRows = useMemo(() => {
@@ -291,6 +303,18 @@ export function RouteItemEditor({
     });
   }, [productById, rows, stops]);
 
+  const selectedLanes = (laneRows ?? []).filter(lane => lane.machineId === selectedStop?.machineId);
+  const laneProducts = new Set(selectedLanes.map(lane => lane.productId).filter(Boolean));
+  const selectedRows = rows.filter(row => row.routeStopId === selectedStop?.id && row.quantity > 0);
+  const selectedProductIds = new Set(selectedRows.map(row => row.productId));
+  const totalUnits = rows.reduce((sum, row) => sum + Math.max(0, row.quantity), 0);
+  const additionalNeeded = (productId: string) => rows.filter(row => row.productId === productId).reduce((sum, row) => sum + Math.max(0, row.quantity - row.pickedQuantity), 0);
+  const filteredCatalog = products.filter(product => {
+    const q = normalizeSearch(search);
+    return (catalogScope === "all" || q || laneProducts.has(product.id) || selectedProductIds.has(product.id))
+      && (!q || normalizeSearch(`${product.name} ${product.sku ?? ""} ${product.category ?? ""}`).includes(q));
+  }).sort((a,b) => Number(laneProducts.has(b.id)) - Number(laneProducts.has(a.id)) || a.name.localeCompare(b.name));
+  const catalogProducts = filteredCatalog.slice(0, 150);
   const payload = useMemo(() => serializeRows(routeId, rows), [routeId, rows]);
   const initialPayload = useMemo(() => serializeRows(routeId, initialRows), [initialRows, routeId]);
   const hasChanges = payload !== initialPayload;
@@ -370,8 +394,61 @@ export function RouteItemEditor({
         </div>
       </div>
 
+      <div className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-sm font-semibold text-slate-900">{tr(locale, "Choose a machine", "اختر الجهاز")}</div>
+          <span className="text-sm font-medium tabular-nums text-slate-600">{totalUnits} {tr(locale, "total units", "إجمالي الوحدات")}</span>
+        </div>
+        <div className="mt-3 flex gap-2 overflow-x-auto pb-1" role="group" aria-label={tr(locale, "Machine stops", "مواقع الأجهزة")}>
+          {groupedRows.map(({stop, rows: stopRows}) => {
+            const units = stopRows.reduce((sum, row) => sum + row.quantity, 0);
+            return <button key={stop.id} type="button" aria-pressed={selectedStop?.id === stop.id} onClick={() => { setFocusedStopId(stop.id); setSearch(""); setCatalogScope("machine"); }} className={`min-w-36 shrink-0 rounded-xl border p-3 text-start ${selectedStop?.id === stop.id ? "border-emerald-600 bg-emerald-50 text-emerald-950" : "border-slate-200 bg-white text-slate-700"}`}>
+              <span className="block text-xs font-semibold">{stop.stopOrder}. {stop.label}</span>
+              <span className="mt-1 block text-xs tabular-nums">{units} {tr(locale, "units planned", "وحدة مخططة")}</span>
+            </button>;
+          })}
+        </div>
+      </div>
+      {!readOnly && selectedStop ? <section className="rounded-2xl border border-slate-200 bg-white p-3 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold text-slate-900">{tr(locale, "Product catalog", "كتالوج المنتجات")} · {selectedStop.label}</h2>
+          <div className="flex gap-1 rounded-lg bg-slate-100 p-1">
+            {(["machine", "all"] as const).map(scope => <button key={scope} type="button" aria-pressed={catalogScope === scope} onClick={() => setCatalogScope(scope)} className={`rounded-md px-3 py-2 text-xs font-semibold ${catalogScope === scope ? "bg-white text-emerald-800 shadow-sm" : "text-slate-600"}`}>{scope === "machine" ? tr(locale,"In machine","في الجهاز") : tr(locale,"All products","كل المنتجات")}</button>)}
+          </div>
+        </div>
+        <input type="search" value={search} onChange={event => setSearch(event.target.value)} className="field-input mt-3 w-full" placeholder={tr(locale,"Search any product, SKU, or category…","ابحث عن أي منتج أو رمز أو تصنيف…")} aria-label={tr(locale,"Search catalog","بحث في الكتالوج")} />
+        {availableStock === null || laneRows === null ? <p className="mt-2 text-xs text-amber-800">{tr(locale,"Some stock readings are unavailable. Verify quantities manually before saving.","بعض قراءات المخزون غير متاحة. تحقق من الكميات يدويًا قبل الحفظ.")}</p> : null}
+        <p className="mt-2 text-xs text-slate-500">{tr(locale,"XY readings are the latest saved readings, not a live guarantee. Warehouse availability excludes other route reservations and this draft's remaining pickup.","قراءات XY هي آخر القراءات المحفوظة وليست ضمانًا لحظيًا. المتاح من المخزن يستثني حجوزات الجولات الأخرى والكميات المتبقية لهذه الجولة.")}</p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {catalogProducts.map(product => {
+            const lanes = selectedLanes.filter(lane => lane.productId === product.id);
+            const known = lanes.length > 0 && lanes.every(lane => lane.current !== null && lane.capacity !== null);
+            const current = known ? lanes.reduce((sum,lane) => sum + (lane.current ?? 0),0) : null;
+            const capacity = known ? lanes.reduce((sum,lane) => sum + (lane.capacity ?? 0),0) : null;
+            const planned = selectedRows.filter(row => row.productId === product.id).reduce((sum,row) => sum + row.quantity,0);
+            const available = availableStock === null ? null : (availableStock[product.id] ?? 0) - additionalNeeded(product.id);
+            return <div key={product.id} className="rounded-xl border border-slate-200 p-3">
+              <div className="flex items-start gap-2">
+                <ProductThumbnail imageUrl={product.imageUrl} name={product.name} size="md"/>
+                <div className="min-w-0 flex-1">
+                  <div className="break-words text-sm font-semibold text-slate-900">{product.name}</div>
+                  <div className="text-xs text-slate-500">{product.category ?? ""}{product.sku ? ` · ${product.sku}` : ""}</div>
+                  {lanes.length ? <div className="mt-1 text-xs text-slate-600">{tr(locale,"Lanes","الخانات")}: {lanes.map(lane => lane.code).join(", ")} · {current === null ? tr(locale,"Unknown XY stock","مخزون XY غير معروف") : `${current}/${capacity}`}</div> : null}
+                  <div className={`mt-1 text-xs font-medium ${available !== null && available <= 0 ? "text-amber-800" : "text-slate-600"}`}>{tr(locale,"Warehouse remaining","المتبقي في المخزن")}: {available === null ? "—" : available}</div>
+                </div>
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <span className="text-xs text-slate-600">{planned} {tr(locale,"planned","مخطط")}</span>
+                <button type="button" disabled={planned > 0} onClick={() => addProductToStop(selectedStop.id, product.id)} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 disabled:opacity-50">{planned > 0 ? tr(locale,"Added","مضاف") : tr(locale,"+ Add","＋ إضافة")}</button>
+              </div>
+            </div>;
+          })}
+        </div>
+        {!catalogProducts.length ? <p className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">{tr(locale,"No matching machine products. Switch to All products or search by name.","لا توجد منتجات مطابقة. اختر كل المنتجات أو ابحث بالاسم.")}</p> : null}
+        {filteredCatalog.length > catalogProducts.length ? <p className="mt-2 text-xs text-slate-500">{tr(locale,"Search to narrow the catalog.","ابحث لتضييق نتائج الكتالوج.")}</p> : null}
+      </section> : null}
       <div className="space-y-4">
-        {groupedRows.map(({ stop, rows: stopRows }) => {
+        {groupedRows.filter(({stop}) => stop.id === selectedStop?.id).map(({ stop, rows: stopRows }) => {
           const activeProductIds = new Set(stopRows.filter((row) => row.quantity > 0).map((row) => row.productId));
           const addableProducts = products.filter((product) => !activeProductIds.has(product.id));
           const activeRows = stopRows.filter((row) => row.quantity > 0);
@@ -423,6 +500,7 @@ export function RouteItemEditor({
                     const carriedSurplusQty = stopAlreadyPicked ? Math.max(row.pickedQuantity - row.quantity, 0) : 0;
                     return (
                       <article key={row.clientKey} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                        <div className="mb-2 flex items-center gap-2"><ProductThumbnail imageUrl={currentProduct?.imageUrl} name={currentProduct?.name}/><span className="text-sm font-semibold text-slate-900">{currentProduct?.name ?? tr(locale,"Unknown product","منتج غير معروف")}</span></div>
                         <div className="grid gap-3 lg:grid-cols-[minmax(240px,1.4fr)_minmax(230px,1fr)_auto] lg:items-end">
                           <label className="block">
                             <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">{tr(locale, "Product", "المنتج")}</span>
@@ -501,7 +579,9 @@ export function RouteItemEditor({
                           </div>
                         ) : null}
 
-                        <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(220px,0.55fr)]">
+                        <details className="mt-2 rounded-lg border border-slate-200 bg-white p-2" open={Boolean(row.notes)}>
+                          <summary className="cursor-pointer text-xs font-medium text-slate-600">{tr(locale,"Notes and machine assignment","الملاحظات وتعيين الجهاز")}</summary>
+                          <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(220px,0.55fr)]">
                           <label className="block">
                             <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">{tr(locale, "Notes", "الملاحظات")}</span>
                             <input
@@ -529,6 +609,7 @@ export function RouteItemEditor({
                           </label>
                         </div>
 
+                        </details>
                         <div className="mt-3 flex flex-wrap gap-2 text-xs font-medium">
                           <span className="rounded-full bg-slate-200 px-2.5 py-1 text-slate-700">
                             {row.source === "manual_admin_assignment" ? tr(locale, "Manual assignment", "تعيين يدوي") : tr(locale, "Refill recommendation", "توصية تعبئة")}
