@@ -425,7 +425,9 @@ export function RouteItemEditor({
             const known = lanes.length > 0 && lanes.every(lane => lane.current !== null && lane.capacity !== null);
             const current = known ? lanes.reduce((sum,lane) => sum + (lane.current ?? 0),0) : null;
             const capacity = known ? lanes.reduce((sum,lane) => sum + (lane.capacity ?? 0),0) : null;
-            const planned = selectedRows.filter(row => row.productId === product.id).reduce((sum,row) => sum + row.quantity,0);
+            const matchingRows = selectedRows.filter(row => row.productId === product.id);
+            const planned = matchingRows.reduce((sum,row) => sum + row.quantity,0);
+            const editableRow = matchingRows.length === 1 ? matchingRows[0] : null;
             const available = availableStock === null ? null : (availableStock[product.id] ?? 0) - additionalNeeded(product.id);
             return <div key={product.id} className="rounded-xl border border-slate-200 p-3">
               <div className="flex items-start gap-2">
@@ -439,7 +441,11 @@ export function RouteItemEditor({
               </div>
               <div className="mt-2 flex items-center justify-between gap-2">
                 <span className="text-xs text-slate-600">{planned} {tr(locale,"planned","مخطط")}</span>
-                <button type="button" disabled={planned > 0} onClick={() => addProductToStop(selectedStop.id, product.id)} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 disabled:opacity-50">{planned > 0 ? tr(locale,"Added","مضاف") : tr(locale,"+ Add","＋ إضافة")}</button>
+                {editableRow ? <div className="flex items-center overflow-hidden rounded-lg border border-slate-300">
+                  <button type="button" className="h-10 w-9 border-e border-slate-200 font-semibold" onClick={() => changeQuantity(editableRow.clientKey, editableRow.quantity - 1)} aria-label={tr(locale,"Decrease quantity","تقليل الكمية")}>−</button>
+                  <input type="number" min="0" step="1" value={editableRow.quantity} onChange={event => changeQuantity(editableRow.clientKey, event.target.value)} className="h-10 w-14 border-0 bg-white p-0 text-center text-sm font-semibold tabular-nums" aria-label={`${product.name} · ${tr(locale,"Quantity","الكمية")}`}/>
+                  <button type="button" className="h-10 w-9 border-s border-slate-200 font-semibold" onClick={() => changeQuantity(editableRow.clientKey, editableRow.quantity + 1)} aria-label={tr(locale,"Increase quantity","زيادة الكمية")}>+</button>
+                </div> : <button type="button" disabled={planned > 0} onClick={() => addProductToStop(selectedStop.id, product.id)} className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 disabled:opacity-50">{planned > 0 ? tr(locale,"Edit in assigned items below","عدل العناصر أدناه") : tr(locale,"+ Add","＋ إضافة")}</button>}
               </div>
             </div>;
           })}
