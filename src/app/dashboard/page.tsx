@@ -1,3 +1,7 @@
+import { VisitReminders } from "@/components/VisitReminders";
+import type { VisitStop } from "@/lib/visit-reminders";
+import { Suspense } from "react";
+import { PendingXyReview } from "@/components/XyReview";
 import { WorkspaceDisclosure } from "@/components/ui";
 import Link from "next/link";
 import { DashboardPriorityFocus } from "@/components/DashboardPriorityFocus";
@@ -75,6 +79,8 @@ type IssueRow = {
 };
 
 type RouteRow = {
+  operator_id?: string | null;
+  route_stops?: VisitStop[] | null;
   id: string;
   route_date: string | null;
   status: string | null;
@@ -316,10 +322,8 @@ function dashboardStatusLabel(status: string | null | undefined, t: DashboardI18
   }
 }
 
-function routeIsBroken(route: RouteRow, today: string) {
-  if (!routeIsPending(route)) return false;
-  if (textValue(route.last_completion_error)) return true;
-  return Boolean(route.route_date && route.route_date < today);
+function routeHasCompletionError(route: RouteRow) {
+  return routeIsPending(route) && Boolean(textValue(route.last_completion_error));
 }
 
 function importNeedsAttention(batch: VmsDashboardBatch) {
@@ -500,17 +504,19 @@ async function loadRouteRows(
 ) {
   const withError = await supabase
     .from("routes")
-    .select("id, route_date, status, started_at, completed_at, last_completion_error, operator:team_members!routes_operator_id_fkey(full_name)")
+    .select("id, route_date, status, operator_id, route_stops(id, status, stop_order, arrived_at, machine:machines(name)), last_completion_error, operator:team_members!routes_operator_id_fkey(full_name)", { count: "exact" })
+    .in("status", [...ROUTE_PENDING_STATUSES])
     .order("route_date", { ascending: true })
-    .limit(80);
+    .order("id", { ascending: true });
 
   if (!withError.error || !isMissingColumn(withError.error, ["last_completion_error"])) return withError;
 
   return supabase
     .from("routes")
-    .select("id, route_date, status, started_at, completed_at, operator:team_members!routes_operator_id_fkey(full_name)")
+    .select("id, route_date, status, operator_id, route_stops(id, status, stop_order, arrived_at, machine:machines(name)), operator:team_members!routes_operator_id_fkey(full_name)", { count: "exact" })
+    .in("status", [...ROUTE_PENDING_STATUSES])
     .order("route_date", { ascending: true })
-    .limit(80);
+    .order("id", { ascending: true });
 }
 
 async function loadIssueRows(
@@ -667,7 +673,7 @@ async function getDashboardData() {
     }),
     safeDashboardQuery<RouteRow[]>({
       key: "routes",
-      label: "routes open and recent",
+      label: "open routes",
       promise: loadRouteRows(supabase),
       fallback: [],
       errors,
@@ -800,6 +806,9 @@ async function getDashboardData() {
   const xyRefillRows = latestXyBatchIds.size > 0
     ? refillRows.data.filter((row) => row.import_batch_id && latestXyBatchIds.has(row.import_batch_id))
     : [];
+  if (!errors.routes && routeRows.count !== routeRows.data.length) {
+    errors.routes = "The open route list is incomplete.";
+  }
   const storageCoverageByMachine = new Map<string, { machineId: string; requestedUnits: number; fillableUnits: number }>();
   xyRefillRows.forEach((row) => {
     const machineId = textValue(row.machine_id);
@@ -876,7 +885,7 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
   const recentIssues = data.recentIssues;
   const routeRows = data.routeRows;
   const pendingRoutes = routeRows.filter(routeIsPending);
-  const brokenRouteCount = routeRows.filter((route) => routeIsBroken(route, data.today)).length;
+  const completionErrorCount = routeRows.filter(routeHasCompletionError).length;
   const overdueRouteCount = pendingRoutes.filter((route) => route.route_date && route.route_date < data.today).length;
   const recentRefillRows = sortRefillRows(data.refillRows.filter(machineNeedsRefill)).slice(0, 8);
   const machinesNeedingRefillCount = new Set(
@@ -1023,7 +1032,7 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
       cta: t("Create route"),
     });
   }
-  if (pendingRoutes.length > 0) {
+  if (!errors.routes && pendingRoutes.length > 0) {
     actionItems.push({
       key: "pending-routes",
       title: t("Close open routes"),
@@ -1066,6 +1075,12 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
         )}
       />
 
+      {data.canManageMachineQuantityUpdates && !routesUnavailable && (
+        <VisitReminders routes={pendingRoutes} admin today={data.today} ar={isArabic} now={new Date().getTime()} />
+      )}
+      {data.canManageMachineQuantityUpdates && (
+        <Suspense fallback={null}><PendingXyReview ar={locale === "ar"} /></Suspense>
+      )}
       <DashboardPriorityFocus
         actions={priorityActions}
         remainingCount={remainingActions.length}
@@ -1087,7 +1102,7 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
           <StatCard
             label={t("Routes still open")}
             value={routesUnavailable ? "-" : pendingRoutes.length.toLocaleString("en-US")}
-            note={routesUnavailable ? t("Route queue unavailable") : localize(`${overdueRouteCount} overdue · ${brokenRouteCount} with errors`, `${overdueRouteCount} متأخرة · ${brokenRouteCount} بها أخطاء`)}
+            note={routesUnavailable ? t("Route queue unavailable") : localize(`${overdueRouteCount} overdue · ${completionErrorCount} with errors`, `${overdueRouteCount} متأخرة · ${completionErrorCount} بها أخطاء`)}
           />
           <StatCard
             label={t("Critical machine issues")}
@@ -1277,8 +1292,8 @@ function DashboardPageContent({ data, t, locale }: { data: DashboardData; t: Das
                 <div className="mt-1 text-xs text-slate-500">{t("Warnings")}: {errors.financeHealth ? "-" : financeWarningCount}</div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("Broken routes")}</div>
-                <div className="mt-2 text-2xl font-semibold text-slate-950">{errors.routes ? "-" : brokenRouteCount}</div>
+                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{localize("Route completion errors", "أخطاء إغلاق الجولات")}</div>
+                <div className="mt-2 text-2xl font-semibold text-slate-950">{errors.routes ? "-" : completionErrorCount}</div>
                 <div className="mt-1 text-xs text-slate-500">{t("Overdue open routes")}: {errors.routes ? "-" : overdueRouteCount}</div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">

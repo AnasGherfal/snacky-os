@@ -60,10 +60,18 @@ export function splitProductQuantity(quantity: unknown, packaging: ProductPackag
 export function formatProductQuantity(
   quantity: unknown,
   packaging: ProductPackaging = {},
-  options: { includeTotal?: boolean; compact?: boolean } = {},
+  options: { includeTotal?: boolean; compact?: boolean; locale?: "ar" | "en" } = {},
 ) {
   const { includeTotal = true, compact = false } = options;
   const value = splitProductQuantity(quantity, packaging);
+
+  if (options.locale === "ar") {
+    const { totalUnits, boxes, looseUnits } = value;
+    if (!boxes) return totalUnits + " وحدة";
+    const cases = boxes === 1 ? "صندوق واحد" : boxes === 2 ? "صندوقان" : boxes + (boxes <= 10 ? " صناديق" : " صندوق");
+    const loose = looseUnits ? (compact ? " + " : " و") + looseUnits + " وحدة" : "";
+    return cases + loose + (includeTotal ? " (الإجمالي " + totalUnits + ")" : "");
+  }
 
   if (value.caseQuantity <= 1) {
     return `${value.totalUnits.toLocaleString("en-US")} ${pluralize(value.unitLabel, value.totalUnits)}`;

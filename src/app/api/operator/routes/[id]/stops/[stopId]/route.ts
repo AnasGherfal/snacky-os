@@ -297,7 +297,7 @@ export async function GET(
   }
 
   let route: { id: string; operator_id: string | null; status?: string | null; started_at?: string | null } | null = null;
-  let stop: { id: string; route_id: string; machine_id: string; stop_order: number; status: string } | null = null;
+  let stop: { arrived_at?: string | null; id: string; route_id: string; machine_id: string; stop_order: number; status: string } | null = null;
 
   try {
     const { data: routeRow, error: routeError } = await supabase
@@ -321,7 +321,7 @@ export async function GET(
 
     const { data: stopRow, error: stopError } = await supabase
       .from("route_stops")
-      .select("id, route_id, machine_id, stop_order, status")
+      .select("id, route_id, machine_id, stop_order, status, arrived_at")
       .eq("id", stopId)
       .maybeSingle();
     if (stopError) throw stopError;
@@ -1110,6 +1110,7 @@ export async function GET(
       machineCode: machine?.machine_code ?? "-",
       location: locationName,
       stopStatus: stop.status,
+      arrivedAt: stop.arrived_at ?? null,
       routeStatus: route.status,
       refillItems,
       machineLayout,

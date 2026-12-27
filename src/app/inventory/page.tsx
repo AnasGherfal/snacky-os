@@ -8,7 +8,7 @@ import { getAuthAccessToken, getCurrentProfile } from "@/lib/auth";
 import { getServerI18n } from "@/lib/i18n/server";
 import { canAccessPath, isOwnerAdminRole } from "@/lib/authz";
 import { formatSignedProductQuantity } from "@/lib/product-quantity";
-import { comparePickupProductRows, routeProductGroupLabel } from "@/lib/route-pickup-checklist";
+import { productSearch, comparePickupProductRows, routeProductGroupLabel } from "@/lib/route-pickup-checklist";
 import { cleanSearchParams, getPagination, SearchParamsRecord } from "@/lib/pagination";
 import { loadPhysicalStorageData } from "@/lib/storage-inventory-data";
 import { parseRouteReservationUnits, physicalStockStatus } from "@/lib/storage-inventory-model";
@@ -85,15 +85,10 @@ function packagedQuantity(quantity: unknown, row: { productName?: string | null;
   }, { compact: true });
 }
 
-function matchesText(values: Array<string | null | undefined>, query: string) {
-  const normalizedQuery = query.trim().toLowerCase();
-  if (!normalizedQuery) return true;
-  return values.some((value) => String(value ?? "").toLowerCase().includes(normalizedQuery));
-}
-
 function filterInventoryRows(rows: InventoryRow[], filter: InventoryFilter, query: string) {
+  const matches = productSearch(query);
   return rows.filter((row) => {
-    const matchesQuery = matchesText([row.productName, row.sku, row.category, row.brand, ...row.reservations.flatMap((reservation) => [reservation.routeId, reservation.routeDate, reservation.status])], query);
+    const matchesQuery = matches([row.productName, row.sku, row.category, row.brand, ...row.reservations.flatMap((reservation) => [reservation.routeId, reservation.routeDate, reservation.status])]);
     if (!matchesQuery) return false;
     if (filter === "stocked") return row.currentQty !== 0;
     if (filter === "out") return row.status === "out_of_stock";

@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { PendingXyReview } from "@/components/XyReview";
 import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -9,7 +11,7 @@ import { lyd } from "@/lib/format";
 import { getAuthenticatedSupabaseServerClient, getCurrentProfile } from "@/lib/auth";
 import { canAccessOperatorRoute, canExecuteRoutes } from "@/lib/authz";
 import { getServerI18n } from "@/lib/i18n/server";
-import { buildOperatorRouteAccessContext, loadAccessibleOperatorIds } from "@/lib/operator-route-access";
+import { buildOperatorRouteAccessContext } from "@/lib/operator-route-access";
 import { type OperatorRoutePreviewRow, type OperatorRoutePreviewStopRow } from "@/lib/operator-route-types";
 import { sortPickupProductRows } from "@/lib/route-pickup-checklist";
 import { operatorRouteNextFocus } from "@/lib/operator-route-next-focus";
@@ -174,7 +176,7 @@ export default async function OperatorRouteDetailPage({
 
   const routeDiagnosticClient = getSupabaseAdminClient() ?? supabase;
   const routeAccessProfile = await buildOperatorRouteAccessContext(supabase, profile);
-  const accessibleOperatorIds = await loadAccessibleOperatorIds(supabase, profile);
+  const accessibleOperatorIds = routeAccessProfile?.linkedTeamMemberIds ?? [];
 
   const [baseRouteResult, visibleRouteResult] = await Promise.all([
     readOperatorRouteBaseById(routeDiagnosticClient, routeId),
@@ -400,7 +402,7 @@ export default async function OperatorRouteDetailPage({
   const primaryAction = continueHref
     ? {
         href: continueHref,
-        label: isAvailableRouteStatus(routeRow.status)
+        label: continueHref.endsWith("/leftovers") ? tr("Count returns & finish route", "عدّ المتبقي وإنهاء الجولة") : isAvailableRouteStatus(routeRow.status)
           ? (routeRow.operator_id ? t("Start Route") : t("Claim & Start"))
           : t("Continue Route"),
       }
@@ -438,7 +440,7 @@ export default async function OperatorRouteDetailPage({
           subtitle={`${operator?.full_name ?? t("Available to claim")} - ${totalStops} ${t("machine stops")}`}
           action={<SecondaryButton href="/operator/routes">{t("Back to routes")}</SecondaryButton>}
         />
-        {translatedSuccess ? <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm font-medium text-emerald-900">{translatedSuccess}</div> : null}
+        {translatedSuccess ? <div role="status" className="rounded-lg border border-slate-200 bg-white p-4 text-sm font-medium text-slate-900">{translatedSuccess}</div> : null}
         {translatedError ? <div className="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm font-medium text-rose-800">{translatedError}</div> : null}
         {!routeProductsPrepared && totalStops > 0 ? (
           <div className="rounded-2xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-950">
@@ -462,6 +464,12 @@ export default async function OperatorRouteDetailPage({
           />
         ) : null}
 
+        {routeRow.operator_id && machineIds.length > 0 ? (
+          <Suspense fallback={<p role="status" className="text-sm text-slate-600">{tr("Checking XY…", "جارٍ التحقق من الماكينات…")}</p>}>
+            <PendingXyReview routeId={routeId} ar={locale === "ar"}
+              names={new Map([...machineById].map(([key, machine]) => [key, formatMachineDisplayName(machine, {includeArea:true})]))} />
+          </Suspense>
+        ) : null}
         {/* Route Status Cards */}
         <section aria-label={tr("Route overview", "ملخص الجولة")} className="surface-card flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -499,7 +507,7 @@ export default async function OperatorRouteDetailPage({
                 const machine = stop.machine_id ? machineById.get(stop.machine_id) ?? null : null;
 
                 return (
-                <div key={stop.id} className={nextFocus?.stopId === stop.id
+                <div key={stop.id} id={`visit-${stop.id}`} style={{scrollMarginTop:"6rem"}} className={nextFocus?.stopId === stop.id
                   ? "border-s-4 border-s-emerald-600 bg-emerald-50/50 p-4 transition hover:bg-emerald-50 md:p-6"
                   : "p-4 transition hover:bg-slate-50 md:p-6"}>
                   <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">

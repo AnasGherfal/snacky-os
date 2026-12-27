@@ -679,10 +679,11 @@ export default function LeftoversPage() {
   const heldExcessPreview = displayItems.reduce((total, item) => (
     total + Math.max(0, Number(countedQtys[custodyKey(item)] ?? 0) - Math.max(0, Number(item.signedQuantity ?? 0)))
   ), 0);
-  const hasPhysicalVariance = displayItems.some((item) => (
+  const differences = displayItems.filter((item) => (
     Object.hasOwn(countedQtys, custodyKey(item))
     && Math.max(0, Number(countedQtys[custodyKey(item)] ?? 0)) !== Number(item.signedQuantity ?? 0)
   ));
+  const hasPhysicalVariance = differences.length > 0;
   const returnReadiness = operatorReturnReadiness({
     rows: displayItems.map((item) => ({
       key: custodyKey(item),
@@ -737,6 +738,24 @@ export default function LeftoversPage() {
         />
 
 
+        {hasPhysicalVariance ? (
+          <details open className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
+            <summary className="cursor-pointer font-bold">{tr("Recheck bag counts", "راجع عدّ الحقيبة")} ({differences.length})</summary>
+            <p className="mt-2 text-sm">{tr("Tap a product to check its count. Confirm what you physically found.", "اضغط على الصنف لمراجعته. أكّد العدد الموجود فعلياً.")}</p>
+            <ul className="mt-2 divide-y divide-amber-200">
+              {differences.map(item => {
+                const key = custodyKey(item);
+                const index = displayItems.findIndex(row => custodyKey(row) === key);
+                return <li key={key}>
+                  <a href={"#bag-count-" + index} className="flex min-h-12 flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                    <bdi className="font-semibold underline">{item.productName}</bdi>
+                    <span>{tr("Expected", "المسجل")} {item.signedQuantity} · {tr("Counted", "الفعلي")} {countedQtys[key]}</span>
+                  </a>
+                </li>;
+              })}
+            </ul>
+          </details>
+        ) : null}
         <SectionCard>
           <div className="space-y-4 p-4">
             <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">

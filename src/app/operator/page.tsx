@@ -1,3 +1,4 @@
+import { VisitReminders } from "@/components/VisitReminders";
 import { WorkspaceDisclosure } from "@/components/ui";
 ﻿import Link from "next/link";
 import { EmptyState, ErrorState, PageHeader, PrimaryButton, SecondaryButton, SectionCard, StatusBadge } from "@/components/ui";
@@ -37,7 +38,7 @@ export default async function OperatorPage() {
 
   const canManageAllRoutes = canManageOperations(profile);
   const accessibleOperatorIds = await loadAccessibleOperatorIds(supabase, profile);
-  const routeSelect = "id, route_date, status, operator_id, route_stops(id, status, stop_order, machine_id)";
+  const routeSelect = "id, route_date, status, operator_id, route_stops(id, status, stop_order, machine_id, arrived_at)";
   const [assignedResult, availableResult] = await Promise.all([
     canManageAllRoutes
       ? supabase
@@ -93,6 +94,7 @@ export default async function OperatorPage() {
         />
 
         <div className="flex flex-wrap gap-2"><SecondaryButton href="/operator/performance">{tr("Performance & deductions","الأداء والخصومات")}</SecondaryButton><SecondaryButton href="/operator/money">{tr("My finances","حسابي المالي")}</SecondaryButton></div>
+        <VisitReminders routes={activeAssignedRoutes} ar={locale === "ar"} today={todayTripoli} now={new Date().getTime()} />
         {featuredRoute && featuredSummary ? (
           <section aria-labelledby="operator-home-next-route-title"
             className="overflow-hidden rounded-2xl border border-emerald-200 bg-white shadow-sm">
