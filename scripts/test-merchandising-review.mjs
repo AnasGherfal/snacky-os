@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {buildProductEconomics,reviewLaneMix} from "../src/lib/merchandising-review.ts";
+import {buildProductEconomics,reviewLaneMix,justifiesExtraLane} from "../src/lib/merchandising-review.ts";
 const lane=(slotCode,overrides={})=>({machineId:"m",machineName:"Khalij",slotCode,productId:"slow",productName:"Slow",currentQty:4,capacity:7,productLaneCount:3,originalAvailable:20,remainingCapacity:14,protectedTarget:7,...overrides});
 const candidate=(slotCode,productId="fast",overrides={})=>({machineId:"m",slotCode,productId,productName:productId,available:20,observations:3,explicitAllowed:false,localDailyRate:8,...overrides});
 const economy=new Map([["m:slow",{dailyUnits:1,dailyProfit:2,reportDays:27}],["m:fast",{dailyUnits:8,dailyProfit:12,reportDays:27}],["m:return",{dailyUnits:3,dailyProfit:5,reportDays:27}]]);
@@ -33,4 +33,25 @@ test("monthly report weights normalize missing months and skip insufficient evid
  const result=buildProductEconomics(rows,"2026-12-01");
  assert.deepEqual(result.get("m:fast"),{dailyUnits:14,dailyProfit:21,reportDays:50});
  assert.equal(result.has("m:new"),false);
+});
+
+test("one missing unit never justifies changing another lane",()=>{
+ for(const capacity of [7,8,16])assert.equal(justifiesExtraLane(28,29,capacity),false);
+});
+test("mixed physical lanes are considered by their actual capacity",()=>{
+ const total=7+8+16;
+ assert.equal(total,31);
+ assert.equal(justifiesExtraLane(total,35,7),true);
+ assert.equal(justifiesExtraLane(total,35,8),true);
+ assert.equal(justifiesExtraLane(total,35,16),false);
+});
+test("recommend whole candidate lane using verified product-specific capacity",()=>{
+ const review=reviewLaneMix(lanes,[candidate("01","fast",{verifiedCapacity:8})],economy,intervals,[]);
+ assert.equal(review[0].quantity,8);
+ assert.equal(review[0].currentProductCapacity,7);
+ assert.equal(review[0].proposedProductCapacity,15);
+ assert.equal(review[0].forecastTarget,20);
+});
+test("do not recommend an extra lane with insufficient warehouse stock",()=>{
+ assert.deepEqual(reviewLaneMix(lanes,[candidate("01","fast",{verifiedCapacity:8,available:7})],economy,intervals,[]),[]);
 });
