@@ -101,7 +101,7 @@ export async function POST(request: Request) {
       const chosen = machineIds.filter(id=>withProducts.has(id));
       if (!chosen.length) return jsonError("No safe product quantities could be allocated. No route was created.");
       const warnings = [...plan.warnings, ...(!commercialAvailable?["Historical sales signals unavailable: selection used stock urgency only."]:[]), ...excluded.map(row=>`${row.name}: ${row.reason}`), ...machineIds.filter(id=>!withProducts.has(id)).map(id=>`Machine ${id}: no safe available product quantities`), "Pilot: verify location access, actual car payload and XY evidence before assigning. No route or stock has been changed."];
-      return NextResponse.json({...plan,warnings,autoMachineIds:chosen,autoOperatorId:operatorId,autoRanking:ranking});
+      return NextResponse.json({...plan,warnings,autoMachineIds:chosen,autoOperatorId:operatorId,autoRanking:ranking.map(({machineId,name,score})=>({machineId,name,score}))});
     }
     return NextResponse.json(plan);
   } catch (error) {
