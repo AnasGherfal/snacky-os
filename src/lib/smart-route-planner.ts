@@ -78,6 +78,7 @@ type SlotRuleRow = {
   machine_slot_id: string;
   product_id: string;
   rule: "allowed" | "prohibited";
+  verified_capacity?: number | string | null;
 };
 
 type LocationRuleRow = {
@@ -942,7 +943,7 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     supabase.from("routes").select("id, status").in("status", [...ROUTE_RESERVATION_STATUSES]),
     supabase.from("smart_route_product_profiles").select("product_id, fit_profile, substitution_group"),
     supabase.from("smart_route_machine_context").select("machine_id, location_type, location_label").in("machine_id", machineIds),
-    supabase.from("smart_route_slot_product_rules").select("machine_slot_id, product_id, rule"),
+    supabase.from("smart_route_slot_product_rules").select("machine_slot_id, product_id, rule, verified_capacity"),
     supabase.from("smart_route_location_product_rules").select("machine_id, location_id, location_type, product_id, rule, score_adjustment"),
     supabase.rpc("snacky_smart_route_demand_signals", { p_days: 21 }),
     supabase.rpc("snacky_smart_route_sales_signals", { p_days: 21 }),
@@ -1148,7 +1149,8 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
       for(const [id,proof] of evidence){
         const candidate=productById.get(id);
         if(!candidate||rules.some(r=>r.product_id===id&&r.rule==="prohibited")||locationRuleFor(locationRules,machine.id,locationId,locationType,id)?.rule==="prohibited")continue;
-        const option={machineId:row.machine_id,slotCode:row.slot_code,productId:id,productName:candidate.name,available:availableByProduct.get(id)??0,observations:proof.observations,explicitAllowed:proof.allowed,localDailyRate:historicalRates.get(`${row.machine_id}:${id}`)??0};
+        const verifiedCapacity=units(rules.find(r=>r.product_id===id&&r.rule==="allowed")?.verified_capacity)||undefined;
+        const option={machineId:row.machine_id,slotCode:row.slot_code,productId:id,productName:candidate.name,available:availableByProduct.get(id)??0,observations:proof.observations,explicitAllowed:proof.allowed,localDailyRate:historicalRates.get(`${row.machine_id}:${id}`)??0,verifiedCapacity};
         if(!seenConfigured.has(`${row.machine_id}:${id}`))assortmentCandidates.push(option);
         // Do not treat a stale configured lane as a confirmed absent SKU.
         if(!seenConfigured.has(`${row.machine_id}:${id}`)||laneCounts.has(`${row.machine_id}:${id}`))merchandisingCandidates.push(option);
@@ -1245,6 +1247,9 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
         const historicallySeen = fitSeen.has(`${machine.id}:${stock.slot_code}:${candidate.id}`);
 
         if (!original) {
+          // A known capacity change must be reviewed, not silently dispatched.
+          const verifiedCapacity=units(explicitRulesForSlot.find(r=>r.product_id===candidate.id&&r.rule==="allowed")?.verified_capacity);
+          if(input.demandBasedTargets&&verifiedCapacity>0&&verifiedCapacity!==capacity)return null;
           if (!preliminaryAllowSubstitution) return null;
           // Names, categories and AI guesses are not physical fit evidence.
           // Only owner-approved slot rules or a recorded previous fit in this
