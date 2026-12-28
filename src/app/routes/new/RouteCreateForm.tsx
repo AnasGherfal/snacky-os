@@ -162,6 +162,7 @@ type SmartPlanResponse = {
   demandSource: "xy_live_sales" | "xy_live_sales_plus_stock_depletion" | "xy_stock_depletion";
   manualStopItems: ManualStopItem[];
   substitutions: SmartPlanSubstitution[];
+  assortmentOpportunities?: Array<{machineId:string;machineName:string;slotCode:string;fromProductName:string;toProductName:string;currentQty:number;quantity:number;mode:"empty_lane"|"owner_review";reason:string}>;
   warnings: string[];
   freshness: {
     xyOutcome: string;
@@ -1808,6 +1809,17 @@ export function RouteCreateForm({
                     <div className="mt-0.5 text-xs text-slate-600">{item.reason}</div>
                   </div>
                 ))}
+              </div>
+            ) : null}
+            {smartPlan.assortmentOpportunities?.length ? (
+              <div className="mt-3 space-y-2 rounded-xl border border-emerald-200 bg-white p-3">
+                <div className="font-semibold text-emerald-900">{tr(locale,"Available products missing from this machine","منتجات متوفرة غير موجودة في الماكينة")}</div>
+                <p className="text-xs text-slate-600">{tr(locale,"Lane-fit history and warehouse stock identify these opportunities. Only changes listed in the actual substitutions above are included in the draft. Other suggestions require review; quantities are not reserved.","هذه فرص مبنية على تاريخ ملاءمة الفتحات والمخزون. التغييرات المدرجة في البدائل أعلاه فقط ضمن المسودة. باقي المقترحات تحتاج مراجعة والكميات غير محجوزة.")}</p>
+                {smartPlan.assortmentOpportunities.map(item=><div key={`${item.machineId}:${item.slotCode}`} className="border-t border-slate-200 pt-2 text-xs text-slate-700">
+                  <div className="font-semibold">{item.machineName} · {tr(locale,"Slot","الفتحة")} {item.slotCode}: {item.fromProductName} → {item.toProductName}</div>
+                  <div>{item.mode==="owner_review"?tr(locale,"Owner review only","مراجعة المالك فقط"):tr(locale,"Empty-lane opportunity","فرصة فتحة فارغة")} · {tr(locale,"Up to","حتى")} {item.quantity} · {tr(locale,"Current units","الكمية الحالية")}: {item.currentQty}</div>
+                  <div>{item.reason}</div>
+                </div>)}
               </div>
             ) : null}
             {smartPlan.warnings.length ? (
