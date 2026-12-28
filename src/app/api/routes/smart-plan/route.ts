@@ -5,6 +5,7 @@ import { canAccessPath } from "@/lib/authz";
 import { generateSmartRoutePlan } from "@/lib/smart-route-planner";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { ROUTE_RESERVATION_STATUSES } from "@/lib/route-workflow";
+import { loadCommercialSignals, type CommercialSignal } from "@/lib/auto-refill-commercial";
 import { selectAutoRefillMachines, type AutoRefillCandidate } from "@/lib/auto-refill-candidates";
 
 type SmartPlanPayload = {
@@ -47,6 +48,8 @@ export async function POST(request: Request) {
 
   try {
     let excluded: {machineId:string;name:string;reason:string}[] = [];
+    let ranking: ReturnType<typeof selectAutoRefillMachines>["ranking"] = [];
+    let commercialAvailable = false;
     if (payload.autoSelect === true) {
       const db = getSupabaseAdminClient();
       if (!db) return jsonError("Route planning database unavailable.", 503);
@@ -71,13 +74,18 @@ export async function POST(request: Request) {
       const last = new Map<string,string>();
       for(const row of recentStops.data??[]) if(!last.has(String(row.machine_id)) && row.completed_at) last.set(String(row.machine_id),String(row.completed_at));
       const machineMap = new Map((machines.data??[]).map(m=>[String(m.id),m]));
+      let commercial = new Map<string,CommercialSignal>();
+      try { commercial = await loadCommercialSignals((queue.data??[]).map(q=>String(q.machine_id)),localDate(now),now); }
+      catch(error) { console.warn("[auto-refill] Historical sales unavailable, using stock urgency",error); }
       const candidates: AutoRefillCandidate[] = (queue.data??[]).map(q=>{
         const m = machineMap.get(String(q.machine_id));
-        return {machineId:String(q.machine_id),name:m?.name??String(q.machine_id),status:m?.status??null,online:m?.vms_online_status??null,openDays:m?.refill_open_days??null,urgency:q.urgency,actionDate:q.action_date,snapshotAt:q.latest_snapshot_at,stockPercent:q.stock_percent==null?null:Number(q.stock_percent),lastCompletedAt:last.get(String(q.machine_id))??null,blocked:blocked.has(String(q.machine_id))};
+        return {machineId:String(q.machine_id),name:m?.name??String(q.machine_id),status:m?.status??null,online:m?.vms_online_status??null,openDays:m?.refill_open_days??null,urgency:q.urgency,actionDate:q.action_date,snapshotAt:q.latest_snapshot_at,stockPercent:q.stock_percent==null?null:Number(q.stock_percent),lastCompletedAt:last.get(String(q.machine_id))??null,blocked:blocked.has(String(q.machine_id)),commercial:commercial.get(String(q.machine_id))};
       });
       const selection = selectAutoRefillMachines(candidates,routeDate,now.getTime(),Number(settings.data.max_batch_stops));
       machineIds=selection.machineIds;
       excluded=selection.excluded;
+      ranking=selection.ranking;
+      commercialAvailable=selection.commercialAvailable;
       if(!machineIds.length) return jsonError("No eligible machines with fresh stock and an open schedule. Check the refill queue; no route was created.");
     }
     const plan = await generateSmartRoutePlan({
@@ -91,8 +99,8 @@ export async function POST(request: Request) {
       const withProducts = new Set(plan.manualStopItems.filter(item=>item.quantity>0).map(item=>item.machineId));
       const chosen = machineIds.filter(id=>withProducts.has(id));
       if (!chosen.length) return jsonError("No safe product quantities could be allocated. No route was created.");
-      const warnings = [...plan.warnings, ...excluded.map(row=>`${row.name}: ${row.reason}`), ...machineIds.filter(id=>!withProducts.has(id)).map(id=>`Machine ${id}: no safe available product quantities`), "Pilot: verify location access, actual car payload and XY evidence before assigning. No route or stock has been changed."];
-      return NextResponse.json({...plan,warnings,autoMachineIds:chosen,autoOperatorId:operatorId});
+      const warnings = [...plan.warnings, ...(!commercialAvailable?["Historical sales signals unavailable: selection used stock urgency only."]:[]), ...excluded.map(row=>`${row.name}: ${row.reason}`), ...machineIds.filter(id=>!withProducts.has(id)).map(id=>`Machine ${id}: no safe available product quantities`), "Pilot: verify location access, actual car payload and XY evidence before assigning. No route or stock has been changed."];
+      return NextResponse.json({...plan,warnings,autoMachineIds:chosen,autoOperatorId:operatorId,autoRanking:ranking});
     }
     return NextResponse.json(plan);
   } catch (error) {
