@@ -40,10 +40,18 @@ export function findAssortmentOpportunities(lanes:AssortmentLane[], candidates:A
   }
   opportunities.sort((a,b)=>b.score-a.score||a.machineId.localeCompare(b.machineId)||a.slotCode.localeCompare(b.slotCode)||a.toProductId.localeCompare(b.toProductId));
   const usedLanes=new Set<string>(),usedProducts=new Set<string>();
+  const removedCapacity=new Map<string,number>();
   const result:AssortmentOpportunity[]=[];
   for(const {score,...o} of opportunities){
     const lane=o.machineId+":"+o.slotCode,product=o.machineId+":"+o.toProductId;
     if(usedLanes.has(lane)||usedProducts.has(product))continue;
+    const source=byLane.get(lane)!;
+    const sourceKey=o.machineId+":"+source.productId;
+    const alreadyRemoved=removedCapacity.get(sourceKey)??0;
+    if(o.mode==="empty_lane"&&source.originalAvailable>0){
+      if(source.protectedTarget===null||source.remainingCapacity-alreadyRemoved<source.protectedTarget)continue;
+      removedCapacity.set(sourceKey,alreadyRemoved+source.capacity);
+    }
     usedLanes.add(lane);usedProducts.add(product);result.push(o);
   }
   return result;
