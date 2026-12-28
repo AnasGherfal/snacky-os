@@ -722,7 +722,8 @@ function validateDecisions(tasks: PlanTask[], proposed: AiDecision[], startingAv
     // Small trial quantities for compatible automatic-preview substitutions.
     // Manual smart plans keep the existing quantity policy.
     const substitutionCap = task.automaticPreview && !candidate.original ? (candidate.reintroductionQuantity ?? 3) : task.neededQty;
-    const quantity = Math.min(task.neededQty, requested || task.neededQty, available, substitutionCap);
+    const stockLimitedQuantity = Math.min(task.neededQty, requested || task.neededQty, available);
+    const quantity = Math.min(stockLimitedQuantity, substitutionCap);
     if (quantity <= 0) {
       warnings.push(
         `HARD NO-EMPTY-LANE EXCEPTION: all compatible candidates were exhausted before ${task.machineName} slot ${task.slotCode} could be covered.`,
