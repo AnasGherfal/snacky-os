@@ -6,6 +6,7 @@ import { ensureFreshXyRoutePlanningData } from "@/lib/xy-vms-sync";
 import { ensureFreshXyLiveSales } from "@/lib/xy-live-sales-sync";
 import { loadHistoricalProductDemand } from "@/lib/auto-refill-commercial";
 import { demandRefillTargets, historicalProductRates, type DemandLane } from "@/lib/demand-refill-targets";
+import { findAssortmentOpportunities, type AssortmentLane, type AssortmentCandidate, type AssortmentOpportunity } from "@/lib/assortment-opportunities";
 
 type SmartPlanInput = {
   machineIds: string[];
@@ -140,6 +141,7 @@ type Candidate = {
   networkSalesUnits: number;
   salesTransactions: number;
   original: boolean;
+  reintroductionQuantity?: number;
 };
 
 type PlanTask = {
@@ -243,6 +245,7 @@ export type SmartRoutePlanResult = {
     projectedQtyAtNextService: number;
     transitionFloorQty: number;
   }>;
+  assortmentOpportunities?: AssortmentOpportunity[];
   warnings: string[];
   freshness: {
     xyOutcome: string;
@@ -715,7 +718,7 @@ function validateDecisions(tasks: PlanTask[], proposed: AiDecision[], startingAv
     const requested = units(decision.quantity);
     // Small trial quantities for compatible automatic-preview substitutions.
     // Manual smart plans keep the existing quantity policy.
-    const substitutionCap = task.automaticPreview && !candidate.original ? 3 : task.neededQty;
+    const substitutionCap = task.automaticPreview && !candidate.original ? (candidate.reintroductionQuantity ?? 3) : task.neededQty;
     const quantity = Math.min(task.neededQty, requested || task.neededQty, available, substitutionCap);
     if (quantity <= 0) {
       warnings.push(
@@ -1059,10 +1062,13 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
   const SLOT_STALE_LAG_MS = 30 * 60 * 1000;
   const automaticMaxAgeMs = 2 * 60 * 60 * 1000;
   const demandTargets = new Map<string,{take:number;rate:number;coverageRisk:number}>();
+  const productTargets = new Map<string,number>();
+  let historicalRates = new Map<string,number>();
   if (input.demandBasedTargets) {
     try {
       const history = await loadHistoricalProductDemand(machineIds,tripoliServiceDate(now.toISOString()) ?? input.routeDate);
-      const rates = historicalProductRates(history.demand,history.currentMonth);
+      historicalRates = historicalProductRates(history.demand,history.currentMonth);
+      const rates = historicalRates;
       const groups = new Map<string,{machineId:string;lanes:DemandLane[]}>();
       for (const stock of stockRows) {
         if (!stock.machine_id || !stock.slot_code || !stock.product_id || !productById.has(stock.product_id) || stock.current_qty == null) continue;
@@ -1077,7 +1083,6 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
         if (!group.lanes.some(lane=>lane.key===laneKey)) group.lanes.push({key:laneKey,current:units(stock.current_qty),capacity});
         groups.set(key,group);
       }
-      let saved=0;
       let known=0;
       for (const [key,group] of groups) {
         const historicalRate=rates.get(key);
@@ -1087,17 +1092,63 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
         const rate=Math.max(historicalRate,(demand.machine.get(key)??0)/21,(sales.machine.get(key)??0)/21);
         const interval=serviceIntervals.get(group.machineId)??3;
         const target=demandRefillTargets(group.lanes,rate,interval);
+        productTargets.set(key,target.target);
         const current=group.lanes.reduce((sum,lane)=>sum+lane.current,0);
         const coverageRisk=rate/Math.max(1,current);
         for(const [laneKey,take] of target.take) demandTargets.set(laneKey,{take,rate,coverageRisk});
-        saved+=target.fullNeed-target.budget;known++;
+        known++;
       }
-      warnings.push(`DEMAND TARGETS: ${known} machine-product groups have sufficient historical demand; ${saved} units of theoretical full-capacity top-ups are unnecessary. Unknown-demand products retain conservative full-refill targets.`);
+      // Demand is used to rank scarce stock, not to leave ordinary top-ups behind.
+      warnings.push(`FULL REFILL POLICY: ${known} machine-product groups have demand history for prioritization. Normal refills use physical lane capacity and verified storage.`);
     } catch(error) {
       console.warn("[smart-route] Demand targets unavailable; retaining conservative capacity targets",error);
       warnings.push("Historical product demand unavailable; automatic preview retains conservative full-refill quantities. Review load before assigning.");
     }
   }
+
+  const assortmentLanes: AssortmentLane[] = [];
+  const assortmentCandidates: AssortmentCandidate[] = [];
+  const freshLaneKeys = new Set<string>();
+  const laneCounts = new Map<string,{count:number;capacity:number}>();
+  if (input.demandBasedTargets) {
+    for (const row of stockRows) {
+      if (!row.machine_id || !row.slot_code || !row.product_id || row.current_qty == null) continue;
+      const laneKey=`${row.machine_id}:${row.slot_code}`;
+      const captured=Date.parse(row.captured_at??"");
+      if(!Number.isFinite(captured)||now.getTime()-captured>automaticMaxAgeMs||captured>now.getTime()+60000||(latestCaptureByMachine.get(row.machine_id)??0)-captured>SLOT_STALE_LAG_MS||freshLaneKeys.has(laneKey))continue;
+      const cap=units(row.capacity)||units(slotByKey.get(laneKey)?.capacity);
+      if(cap<=0)continue;
+      freshLaneKeys.add(laneKey);
+      const key=`${row.machine_id}:${row.product_id}`;
+      const group=laneCounts.get(key)??{count:0,capacity:0};group.count++;group.capacity+=cap;laneCounts.set(key,group);
+    }
+    const seenConfigured=new Set(stockRows.filter(row=>row.machine_id&&row.product_id).map(row=>`${row.machine_id}:${row.product_id}`));
+    for(const row of stockRows){
+      if(!row.machine_id||!row.slot_code||!row.product_id||!freshLaneKeys.has(`${row.machine_id}:${row.slot_code}`))continue;
+      const machine=machineById.get(row.machine_id),product=productById.get(row.product_id);
+      if(!machine||!product)continue;
+      const laneKey=`${row.machine_id}:${row.slot_code}`,key=`${row.machine_id}:${row.product_id}`;
+      const slot=slotByKey.get(laneKey);
+      const cap=units(row.capacity)||units(slot?.capacity);
+      const group=laneCounts.get(key);
+      if(!group)continue;
+      assortmentLanes.push({machineId:row.machine_id,machineName:machine.name??machine.id,slotCode:row.slot_code,productId:row.product_id,productName:product.name,currentQty:units(row.current_qty),capacity:cap,productLaneCount:group.count,remainingCapacity:group.capacity-cap,originalAvailable:availableByProduct.get(row.product_id)??0,protectedTarget:productTargets.get(key)??null});
+      const relation=firstRelation(machine.location),ctx=contextByMachine.get(machine.id);
+      const locationId=String(relation?.id??machine.location_id??"")||null;
+      const locationType=String(ctx?.location_type??relation?.location_type??"")||null;
+      const rules=slot?slotRules.filter(r=>r.machine_slot_id===slot.id):[];
+      const evidence=new Map<string,{observations:number;allowed:boolean}>();
+      for(const h of fitHistory)if(h.machine_id===row.machine_id&&h.slot_code===row.slot_code)evidence.set(h.product_id,{observations:units(h.observations),allowed:false});
+      for(const r of rules)if(r.rule==="allowed")evidence.set(r.product_id,{observations:evidence.get(r.product_id)?.observations??0,allowed:true});
+      for(const [id,proof] of evidence){
+        const candidate=productById.get(id);
+        if(!candidate||seenConfigured.has(`${row.machine_id}:${id}`)||rules.some(r=>r.product_id===id&&r.rule==="prohibited")||locationRuleFor(locationRules,machine.id,locationId,locationType,id)?.rule==="prohibited")continue;
+        assortmentCandidates.push({machineId:row.machine_id,slotCode:row.slot_code,productId:id,productName:candidate.name,available:availableByProduct.get(id)??0,observations:proof.observations,explicitAllowed:proof.allowed,localDailyRate:historicalRates.get(`${row.machine_id}:${id}`)??0});
+      }
+    }
+  }
+  const assortmentOpportunities=findAssortmentOpportunities(assortmentLanes,assortmentCandidates);
+  const reintroductionByLane=new Map(assortmentOpportunities.filter(o=>o.mode==="empty_lane").map(o=>[`${o.machineId}:${o.slotCode}`,o]));
 
   for (const stock of stockRows) {
     if (!stock.machine_id || !stock.slot_code || !stock.product_id) continue;
@@ -1120,7 +1171,8 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     const capacity = units(stock.capacity) || units(slotByKey.get(`${stock.machine_id}:${stock.slot_code}`)?.capacity);
     const fullRefillNeededQty = Math.max(0, capacity - currentQty);
     const demandTarget = demandTargets.get(`${stock.machine_id}:${stock.slot_code}`);
-    const refillNeededQty = Math.min(fullRefillNeededQty,demandTarget?.take ?? fullRefillNeededQty);
+    const refillNeededQty = fullRefillNeededQty;
+    const reintroduction = reintroductionByLane.get(`${stock.machine_id}:${stock.slot_code}`);
     if (capacity <= 0) continue;
     if (stock.captured_at && (!latestStockAt || Date.parse(stock.captured_at) > Date.parse(latestStockAt))) latestStockAt = stock.captured_at;
 
@@ -1243,13 +1295,18 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
           networkSalesUnits: networkSales,
           salesTransactions,
           original,
+          reintroductionQuantity: reintroduction?.toProductId===candidate.id ? reintroduction.quantity : undefined,
         };
       })
       .filter((row): row is Candidate => Boolean(row))
       .sort((a, b) => {
         // Preserve the current SKU when available in the automatic pilot; do not
         // re-merchandise merely because a different product scores better.
-        if (input.demandBasedTargets && a.original !== b.original) return a.original ? -1 : 1;
+        if (input.demandBasedTargets) {
+          const aPreferred=Boolean(a.reintroductionQuantity),bPreferred=Boolean(b.reintroductionQuantity);
+          if(aPreferred!==bPreferred)return aPreferred?-1:1;
+          if(a.original!==b.original)return a.original?-1:1;
+        }
         const aCoverage = Math.min(1, a.availableUnits / Math.max(1, candidateCoverageTarget));
         const bCoverage = Math.min(1, b.availableUnits / Math.max(1, candidateCoverageTarget));
         const aEffectiveScore = a.score + aCoverage * 20;
@@ -1313,7 +1370,7 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
       projectedQtyAtNextService,
       transitionFloorQty,
       candidates: taskCandidates,
-      demandLimited: Boolean(demandTarget),
+      demandLimited: false,
       automaticPreview: input.demandBasedTargets,
       coverageRisk: demandTarget?.coverageRisk,
     });
@@ -1352,6 +1409,7 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
       manualStopItems: [],
       slotAssignments: [],
       substitutions: [],
+      assortmentOpportunities,
       warnings: compactPlanWarnings(warnings),
       freshness: {
         xyOutcome: xyRefresh.outcome,
@@ -1431,6 +1489,7 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     manualStopItems,
     slotAssignments,
     substitutions,
+    assortmentOpportunities,
   };
   const { error: auditError } = await supabase.from("smart_route_plan_audits").insert({
     requested_by: input.requestedBy ?? null,
@@ -1460,6 +1519,7 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     manualStopItems,
     slotAssignments,
     substitutions,
+    assortmentOpportunities,
     warnings: compactPlanWarnings(warnings),
     freshness: {
       xyOutcome: xyRefresh.outcome,
