@@ -8,6 +8,7 @@ export type AssortmentLane = {
 export type AssortmentCandidate = {
   machineId:string; slotCode:string; productId:string; productName:string;
   available:number; observations:number; explicitAllowed:boolean; localDailyRate:number;
+  verifiedCapacity?:number;
 };
 export type AssortmentOpportunity = {
   machineId:string; machineName:string; slotCode:string; fromProductId:string;
@@ -26,15 +27,21 @@ export function findAssortmentOpportunities(lanes:AssortmentLane[], candidates:A
     // Keep the existing SKU if this is its only lane and it is available.
     const spare=l.productLaneCount>1&&(l.protectedTarget!==null&&l.remainingCapacity>=l.protectedTarget);
     const unavailable=l.originalAvailable<=0;
-    const mode=l.currentQty===0&&(spare||unavailable)?"empty_lane":"owner_review";
+    const capacity=c.verifiedCapacity??l.capacity;
+    if(!Number.isInteger(capacity)||capacity<=0)continue;
+    const capacityChanged=capacity!==l.capacity;
+    // A different SKU-specific capacity needs physical/XY review before pickup.
+    const mode=l.currentQty===0&&(spare||unavailable)&&!capacityChanged?"empty_lane":"owner_review";
     if(mode==="owner_review"&&!spare&&!unavailable&&l.productLaneCount<2)continue;
-    const quantity=Math.min(l.capacity,Math.floor(c.available),c.localDailyRate>0?l.capacity:3);
+    // Known sellers deserve a complete lane when stock permits. Unknown sellers
+    // may use a deliberate trial; shortages may prevent a full lane.
+    const quantity=Math.min(capacity,Math.floor(c.available),c.localDailyRate>0?capacity:3);
     if(quantity<=0)continue;
     opportunities.push({
       machineId:l.machineId,machineName:l.machineName,slotCode:l.slotCode,
       fromProductId:l.productId,fromProductName:l.productName,toProductId:c.productId,toProductName:c.productName,
       currentQty:l.currentQty,quantity,mode,
-      reason:mode==="empty_lane"?(unavailable?"Current SKU unavailable; returning compatible product is in storage.":"Returning compatible product; other lanes retain the current SKU's demand coverage."):"Available product previously fitted here or explicitly approved; review assortment before changing existing stock.",
+      reason:mode==="empty_lane"?(unavailable?"Current SKU unavailable; returning compatible product is in storage.":"Returning compatible product; other lanes retain the current SKU's demand coverage."):capacityChanged?"Product-specific lane capacity differs from the existing XY capacity; confirm the configuration before changing.":"Available product previously fitted here or explicitly approved; review assortment before changing existing stock.",
       score:(mode==="empty_lane"?10000:0)+(unavailable?1000:0)+(spare?500:0)+Math.min(100,c.observations)*2+Math.min(100,c.localDailyRate)*5-l.currentQty
     });
   }
