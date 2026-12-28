@@ -4,6 +4,8 @@ import { ROUTE_RESERVATION_STATUSES } from "@/lib/route-workflow";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { ensureFreshXyRoutePlanningData } from "@/lib/xy-vms-sync";
 import { ensureFreshXyLiveSales } from "@/lib/xy-live-sales-sync";
+import { loadHistoricalProductDemand } from "@/lib/auto-refill-commercial";
+import { demandRefillTargets, historicalProductRates, type DemandLane } from "@/lib/demand-refill-targets";
 
 type SmartPlanInput = {
   machineIds: string[];
@@ -12,6 +14,7 @@ type SmartPlanInput = {
   requestedBy?: string | null;
   excludeRouteId?: string | null;
   deterministicOnly?: boolean;
+  demandBasedTargets?: boolean;
 };
 
 type ProductRow = {
@@ -160,6 +163,9 @@ type PlanTask = {
   projectedQtyAtNextService: number;
   transitionFloorQty: number;
   candidates: Candidate[];
+  demandLimited?: boolean;
+  automaticPreview?: boolean;
+  coverageRisk?: number;
 };
 
 type AiDecision = {
@@ -632,7 +638,9 @@ function fallbackDecision(task: PlanTask): AiDecision | null {
     selectedProductId: selected.productId,
     quantity: Math.min(task.neededQty, selected.availableUnits),
     reason: selected.original
-      ? "Kept the current product and limited the quantity to verified unreserved storage."
+      ? task.demandLimited
+        ? "Demand-based quantity covers the expected service interval plus safety buffer, limited to verified unreserved storage."
+        : "Kept the current product and limited the quantity to verified unreserved storage."
       : task.transitionMode === "replace_now"
         ? "Smart Route marked this lane for a product change because stock availability or verified local sales favor a stronger compatible SKU; use the highest-ranked substitute and do not mix products."
         : "Used the highest-ranked compatible in-stock substitute for the empty lane.",
@@ -705,7 +713,10 @@ function validateDecisions(tasks: PlanTask[], proposed: AiDecision[], startingAv
 
     const available = Math.max(0, remaining.get(candidate.productId) ?? 0);
     const requested = units(decision.quantity);
-    const quantity = Math.min(task.neededQty, requested || task.neededQty, available);
+    // Small trial quantities for compatible automatic-preview substitutions.
+    // Manual smart plans keep the existing quantity policy.
+    const substitutionCap = task.automaticPreview && !candidate.original ? 3 : task.neededQty;
+    const quantity = Math.min(task.neededQty, requested || task.neededQty, available, substitutionCap);
     if (quantity <= 0) {
       warnings.push(
         `HARD NO-EMPTY-LANE EXCEPTION: all compatible candidates were exhausted before ${task.machineName} slot ${task.slotCode} could be covered.`,
@@ -1046,6 +1057,47 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
   const tasks: PlanTask[] = [];
   let latestStockAt: string | null = null;
   const SLOT_STALE_LAG_MS = 30 * 60 * 1000;
+  const automaticMaxAgeMs = 2 * 60 * 60 * 1000;
+  const demandTargets = new Map<string,{take:number;rate:number;coverageRisk:number}>();
+  if (input.demandBasedTargets) {
+    try {
+      const history = await loadHistoricalProductDemand(machineIds,tripoliServiceDate(now.toISOString()) ?? input.routeDate);
+      const rates = historicalProductRates(history.demand,history.currentMonth);
+      const groups = new Map<string,{machineId:string;lanes:DemandLane[]}>();
+      for (const stock of stockRows) {
+        if (!stock.machine_id || !stock.slot_code || !stock.product_id || !productById.has(stock.product_id) || stock.current_qty == null) continue;
+        const captured = Date.parse(stock.captured_at ?? "");
+        const machineLatestAt = latestCaptureByMachine.get(stock.machine_id) ?? 0;
+        if (!Number.isFinite(captured) || now.getTime()-captured>automaticMaxAgeMs || captured>now.getTime()+60000 || machineLatestAt-captured>SLOT_STALE_LAG_MS) continue;
+        const laneKey = `${stock.machine_id}:${stock.slot_code}`;
+        const capacity = units(stock.capacity) || units(slotByKey.get(laneKey)?.capacity);
+        if (capacity<=0) continue;
+        const key = `${stock.machine_id}:${stock.product_id}`;
+        const group=groups.get(key)??{machineId:stock.machine_id,lanes:[]};
+        if (!group.lanes.some(lane=>lane.key===laneKey)) group.lanes.push({key:laneKey,current:units(stock.current_qty),capacity});
+        groups.set(key,group);
+      }
+      let saved=0;
+      let known=0;
+      for (const [key,group] of groups) {
+        const historicalRate=rates.get(key);
+        if (historicalRate===undefined) continue;
+        // Recent positive depletion or sales may indicate a spike. Do not lower a
+        // historically observed rate using incomplete live transaction coverage.
+        const rate=Math.max(historicalRate,(demand.machine.get(key)??0)/21,(sales.machine.get(key)??0)/21);
+        const interval=serviceIntervals.get(group.machineId)??3;
+        const target=demandRefillTargets(group.lanes,rate,interval);
+        const current=group.lanes.reduce((sum,lane)=>sum+lane.current,0);
+        const coverageRisk=rate/Math.max(1,current);
+        for(const [laneKey,take] of target.take) demandTargets.set(laneKey,{take,rate,coverageRisk});
+        saved+=target.fullNeed-target.budget;known++;
+      }
+      warnings.push(`DEMAND TARGETS: ${known} machine-product groups have sufficient historical demand; ${saved} units of theoretical full-capacity top-ups are unnecessary. Unknown-demand products retain conservative full-refill targets.`);
+    } catch(error) {
+      console.warn("[smart-route] Demand targets unavailable; retaining conservative capacity targets",error);
+      warnings.push("Historical product demand unavailable; automatic preview retains conservative full-refill quantities. Review load before assigning.");
+    }
+  }
 
   for (const stock of stockRows) {
     if (!stock.machine_id || !stock.slot_code || !stock.product_id) continue;
@@ -1060,9 +1112,15 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
       continue;
     }
 
+    if (input.demandBasedTargets && (stock.current_qty == null || now.getTime()-rowCapturedAt>automaticMaxAgeMs || rowCapturedAt>now.getTime()+60000)) {
+      warnings.push(`Skipped unverified or older-than-two-hour automatic lane ${stock.slot_code} on ${machine.name ?? machine.id}.`);
+      continue;
+    }
     const currentQty = units(stock.current_qty);
     const capacity = units(stock.capacity) || units(slotByKey.get(`${stock.machine_id}:${stock.slot_code}`)?.capacity);
-    const refillNeededQty = Math.max(0, capacity - currentQty);
+    const fullRefillNeededQty = Math.max(0, capacity - currentQty);
+    const demandTarget = demandTargets.get(`${stock.machine_id}:${stock.slot_code}`);
+    const refillNeededQty = Math.min(fullRefillNeededQty,demandTarget?.take ?? fullRefillNeededQty);
     if (capacity <= 0) continue;
     if (stock.captured_at && (!latestStockAt || Date.parse(stock.captured_at) > Date.parse(latestStockAt))) latestStockAt = stock.captured_at;
 
@@ -1080,7 +1138,7 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     const exactMachineSales = sales.machine.get(`${machine.id}:${product.id}`) ?? 0;
     const exactMachineDemand = demand.machine.get(`${machine.id}:${product.id}`) ?? 0;
     const velocityUnits21d = useTransactionSales && exactMachineSales > 0 ? exactMachineSales : exactMachineDemand;
-    const dailyVelocity = velocityUnits21d / 21;
+    const dailyVelocity = demandTarget?.rate ?? velocityUnits21d / 21;
     const expectedDepletionBeforeNextService = Math.max(0, Math.ceil(dailyVelocity * serviceIntervalDays));
     const transitionFloorQty = Math.max(2, Math.ceil(capacity * 0.5));
     const projectedQtyAtNextService = Math.max(0, currentQty - expectedDepletionBeforeNextService);
@@ -1189,6 +1247,9 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
       })
       .filter((row): row is Candidate => Boolean(row))
       .sort((a, b) => {
+        // Preserve the current SKU when available in the automatic pilot; do not
+        // re-merchandise merely because a different product scores better.
+        if (input.demandBasedTargets && a.original !== b.original) return a.original ? -1 : 1;
         const aCoverage = Math.min(1, a.availableUnits / Math.max(1, candidateCoverageTarget));
         const bCoverage = Math.min(1, b.availableUnits / Math.max(1, candidateCoverageTarget));
         const aEffectiveScore = a.score + aCoverage * 20;
@@ -1252,6 +1313,9 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
       projectedQtyAtNextService,
       transitionFloorQty,
       candidates: taskCandidates,
+      demandLimited: Boolean(demandTarget),
+      automaticPreview: input.demandBasedTargets,
+      coverageRisk: demandTarget?.coverageRisk,
     });
   }
 
@@ -1259,6 +1323,12 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
   // lanes first so available substitutes cover sellable space before topping up lanes that
   // already contain product. Within the same urgency class, prioritize stronger local demand.
   tasks.sort((a, b) => {
+    // For a scarce SKU, actual machine-level days of coverage can outweigh an
+    // empty duplicate lane that already has plenty of the product elsewhere.
+    if (input.demandBasedTargets && a.currentProductId===b.currentProductId && a.coverageRisk!==undefined && b.coverageRisk!==undefined) {
+      const risk=b.coverageRisk-a.coverageRisk;
+      if (risk!==0) return risk;
+    }
     const priority = { empty_lane: 3, replace_now: 2, none: 1 } as const;
     const urgency = priority[b.transitionMode] - priority[a.transitionMode];
     if (urgency !== 0) return urgency;
