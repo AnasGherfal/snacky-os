@@ -1226,9 +1226,10 @@ export function RouteCreateForm({
     }
   };
 
-  const generateSmartPlan = async () => {
-    if (!machineIds.length) return showStepError(tr(locale, "Choose at least one machine before generating a smart plan.", "اختر جهازًا واحدًا على الأقل قبل إنشاء الخطة الذكية."));
-    if (creationMode !== "full") return showStepError(tr(locale, "Smart planning requires a full route.", "التخطيط الذكي يتطلب جولة كاملة."));
+  const generateSmartPlan = async (autoSelect = false) => {
+    if (autoSelect && (machineIds.length || manualStopItems.length) && !window.confirm(tr(locale,"Replace the current draft with the automatic preview?","هل تريد استبدال المسودة الحالية بالمعاينة التلقائية؟"))) return;
+    if (!machineIds.length && !autoSelect) return showStepError(tr(locale, "Choose at least one machine before generating a smart plan.", "اختر جهازًا واحدًا على الأقل قبل إنشاء الخطة الذكية."));
+    if (creationMode !== "full" && !autoSelect) return showStepError(tr(locale, "Smart planning requires a full route.", "التخطيط الذكي يتطلب جولة كاملة."));
 
     setSmartPlanning(true);
     setError("");
@@ -1241,6 +1242,7 @@ export function RouteCreateForm({
         body: JSON.stringify({
           machineIds,
           routeDate,
+          autoSelect,
           operatorId: assignmentMode === "assigned" ? operatorId : null,
         }),
       });
@@ -1248,10 +1250,20 @@ export function RouteCreateForm({
       if (!response.ok) throw new Error(result.error || "Could not generate the smart route plan.");
 
       const plan = result as SmartPlanResponse;
+      const plannedMachines: string[] = autoSelect && Array.isArray(result.autoMachineIds) ? result.autoMachineIds.filter((id:unknown):id is string=>typeof id==="string" && machines.some(m=>m.id===id)) : machineIds;
+      if (autoSelect && (!plannedMachines.length || !operators.some(o=>o.id===result.autoOperatorId))) throw new Error("Automatic selection is not available in the current route catalog. Refresh and retry.");
       const safeItems = Array.isArray(plan.manualStopItems)
-        ? plan.manualStopItems.filter((item) => machineIds.includes(String(item.machineId ?? "")) && unitQuantity(item.quantity) > 0)
+        ? plan.manualStopItems.filter((item) => plannedMachines.includes(String(item.machineId ?? "")) && unitQuantity(item.quantity) > 0)
         : [];
 
+      if (autoSelect) {
+        if (!safeItems.length) throw new Error("No safe refill quantities found.");
+        setMachineIds(plannedMachines);
+        setOperatorId(result.autoOperatorId);
+        setAssignmentMode("assigned");
+        setCreationMode("full");
+        setManualMachineId(plannedMachines[0]);
+      }
       setManualStopItems(safeItems);
       setRecommendationKeys([]);
       setFinalTakeByRecommendationGroup({});
@@ -1652,10 +1664,13 @@ export function RouteCreateForm({
 
       {builderStep === "details" ? (
       <>
+      <FormSection title={tr(locale,"Automatic route preview","معاينة الجولة التلقائية")} description={tr(locale,"Select a date below. Snacky chooses up to three eligible machines, the default operator and exact products using current XY stock and available storage. You review before assigning.","اختر التاريخ أدناه. يحدد سناكي حتى ثلاث ماكينات مؤهلة والمشغل الافتراضي والمنتجات والكميات بناءً على مخزون XY والمخزن المتاح. راجع قبل الإسناد.")}>
+        <button type="button" className="btn-primary" disabled={saving || smartPlanning || uncertainRouteSave || !fullRouteAvailable || xyRefreshStatus==="refreshing"} onClick={()=>void generateSmartPlan(true)}>{smartPlanning?tr(locale,"Calculating…","جارٍ الحساب…"):tr(locale,"Plan machines and products automatically","خطط الماكينات والمنتجات تلقائيًا")}</button>
+      </FormSection>
       <FormSection title="Route overview">
         <div className="grid gap-4 md:grid-cols-2">
           <FormField label="Route date" required>
-            <input type="date" value={routeDate} onChange={(event) => setRouteDate(event.target.value)} className="field-input" required disabled={saving} />
+            <input type="date" value={routeDate} onChange={(event) => setRouteDate(event.target.value)} className="field-input" required disabled={saving || smartPlanning} />
           </FormField>
           <FormField label="Assignment">
             <div className="grid gap-2 sm:grid-cols-2">

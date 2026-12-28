@@ -11,6 +11,7 @@ type SmartPlanInput = {
   operatorId?: string | null;
   requestedBy?: string | null;
   excludeRouteId?: string | null;
+  deterministicOnly?: boolean;
 };
 
 type ProductRow = {
@@ -1296,7 +1297,7 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
   const AI_TASK_BATCH_SIZE = 40;
   const MAX_AI_BATCHES = 2;
   const aiBatches: PlanTask[][] = [];
-  for (let offset = 0; offset < tasks.length && aiBatches.length < MAX_AI_BATCHES; offset += AI_TASK_BATCH_SIZE) {
+  for (let offset = 0; !input.deterministicOnly && offset < tasks.length && aiBatches.length < MAX_AI_BATCHES; offset += AI_TASK_BATCH_SIZE) {
     aiBatches.push(tasks.slice(offset, offset + AI_TASK_BATCH_SIZE));
   }
   // AI may explain up to 80 top-priority lanes in parallel; all other lanes
