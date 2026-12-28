@@ -1,0 +1,50 @@
+// Warehouse-backed reintroduction suggestions. This does not allocate stock
+// or authorize a lane change: the route planner must still validate both.
+export type AssortmentLane = {
+  machineId:string; machineName:string; slotCode:string; productId:string;
+  productName:string; currentQty:number; capacity:number; productLaneCount:number;
+  originalAvailable:number; remainingCapacity:number; protectedTarget:number|null;
+};
+export type AssortmentCandidate = {
+  machineId:string; slotCode:string; productId:string; productName:string;
+  available:number; observations:number; explicitAllowed:boolean; localDailyRate:number;
+};
+export type AssortmentOpportunity = {
+  machineId:string; machineName:string; slotCode:string; fromProductId:string;
+  fromProductName:string; toProductId:string; toProductName:string;
+  currentQty:number; quantity:number; mode:"empty_lane"|"owner_review";
+  reason:string;
+};
+export function findAssortmentOpportunities(lanes:AssortmentLane[], candidates:AssortmentCandidate[]){
+  const configured=new Set(lanes.map(l=>l.machineId+":"+l.productId));
+  const byLane=new Map(lanes.map(l=>[l.machineId+":"+l.slotCode,l]));
+  const opportunities: Array<AssortmentOpportunity & {score:number}>=[];
+  for(const c of candidates){
+    const l=byLane.get(c.machineId+":"+c.slotCode);
+    if(!l||c.productId===l.productId||configured.has(c.machineId+":"+c.productId)||c.available<=0||l.capacity<=0)continue;
+    if(!c.explicitAllowed&&c.observations<=0)continue;
+    // Keep the existing SKU if this is its only lane and it is available.
+    const spare=l.productLaneCount>1&&(l.protectedTarget!==null&&l.remainingCapacity>=l.protectedTarget);
+    const unavailable=l.originalAvailable<=0;
+    const mode=l.currentQty===0&&(spare||unavailable)?"empty_lane":"owner_review";
+    if(mode==="owner_review"&&!spare&&!unavailable&&l.productLaneCount<2)continue;
+    const quantity=Math.min(l.capacity,Math.floor(c.available),c.localDailyRate>0?l.capacity:3);
+    if(quantity<=0)continue;
+    opportunities.push({
+      machineId:l.machineId,machineName:l.machineName,slotCode:l.slotCode,
+      fromProductId:l.productId,fromProductName:l.productName,toProductId:c.productId,toProductName:c.productName,
+      currentQty:l.currentQty,quantity,mode,
+      reason:mode==="empty_lane"?(unavailable?"Current SKU unavailable; returning compatible product is in storage.":"Returning compatible product; other lanes retain the current SKU's demand coverage."):"Available product previously fitted here or explicitly approved; review assortment before changing existing stock.",
+      score:(mode==="empty_lane"?10000:0)+(unavailable?1000:0)+(spare?500:0)+Math.min(100,c.observations)*2+Math.min(100,c.localDailyRate)*5-l.currentQty
+    });
+  }
+  opportunities.sort((a,b)=>b.score-a.score||a.machineId.localeCompare(b.machineId)||a.slotCode.localeCompare(b.slotCode)||a.toProductId.localeCompare(b.toProductId));
+  const usedLanes=new Set<string>(),usedProducts=new Set<string>();
+  const result:AssortmentOpportunity[]=[];
+  for(const {score,...o} of opportunities){
+    const lane=o.machineId+":"+o.slotCode,product=o.machineId+":"+o.toProductId;
+    if(usedLanes.has(lane)||usedProducts.has(product))continue;
+    usedLanes.add(lane);usedProducts.add(product);result.push(o);
+  }
+  return result;
+}
