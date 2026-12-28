@@ -6,6 +6,7 @@ export type MerchandisingReview = {
   machineId:string; machineName:string; slotCode:string;
   fromProductName:string; toProductName:string; currentQty:number;
   quantity:number; kind:"expand_seller"|"return_product"; reason:string;
+  laneCapacity:number; currentProductCapacity:number; proposedProductCapacity:number; forecastTarget:number;
 };
 
 // Monthly reports do not measure in-stock exposure per lane. These are
@@ -32,6 +33,14 @@ export function buildProductEconomics(rows:DemandHistoryRow[],currentMonth:strin
   return result;
 }
 
+// Expand only if a real additional lane is justified: a forecast shortfall must
+// occupy at least half of its capacity, not merely one or two extra units.
+export function justifiesExtraLane(currentCapacity:number,forecastTarget:number,laneCapacity:number){
+  if(!Number.isFinite(currentCapacity)||!Number.isFinite(forecastTarget)||!Number.isFinite(laneCapacity)||laneCapacity<=0)return false;
+  const shortfall=forecastTarget-currentCapacity;
+  return shortfall>=Math.max(2,Math.ceil(laneCapacity/2));
+}
+
 // Advisory only: no stock reservations, no price changes, no actual lane edits.
 // Protect the source SKU's remaining capacity even across multiple suggestions.
 export function reviewLaneMix(lanes:AssortmentLane[],candidates:AssortmentCandidate[],economics:Map<string,ProductEconomics>,serviceIntervals:Map<string,number>,automaticChanges:AssortmentOpportunity[]):MerchandisingReview[]{
@@ -53,7 +62,9 @@ export function reviewLaneMix(lanes:AssortmentLane[],candidates:AssortmentCandid
   const scored:Array<MerchandisingReview&{score:number;sourceKey:string;targetKey:string;sourceCapacity:number;protectedTarget:number}>=[];
   for(const c of candidates){
     const key=laneKey(c.machineId,c.slotCode),l=byLane.get(key);
-    if(!l||usedLanes.has(key)||l.productId===c.productId||(!c.explicitAllowed&&c.observations<=0)||c.available<Math.min(l.capacity,3)||l.capacity<=0)continue;
+    if(!l||usedLanes.has(key)||l.productId===c.productId||(!c.explicitAllowed&&c.observations<=0)||l.capacity<=0)continue;
+    const laneCapacity=c.verifiedCapacity??l.capacity;
+    if(!Number.isInteger(laneCapacity)||laneCapacity<=0||c.available<laneCapacity)continue;
     const sourceKey=skuKey(l.machineId,l.productId),targetKey=skuKey(l.machineId,c.productId);
     const source=economics.get(sourceKey),target=economics.get(targetKey);
     if(!source||!target||target.dailyProfit<=0||l.productLaneCount<2||l.protectedTarget===null)continue;
@@ -64,14 +75,16 @@ export function reviewLaneMix(lanes:AssortmentLane[],candidates:AssortmentCandid
     const desired=Math.ceil(target.dailyUnits*(interval+1)*1.25);
     const sourceProfitPerLane=Math.max(0,source.dailyProfit)/l.productLaneCount;
     const shortfall=desired-targetCapacity;
-    const expansion=targetCapacity>0&&shortfall>=Math.max(2,Math.ceil(targetCapacity*.15));
+    const expansion=targetCapacity>0&&justifiesExtraLane(targetCapacity,desired,laneCapacity);
     const returning=targetCapacity===0&&target.dailyProfit>=Math.max(0.5,sourceProfitPerLane*1.5);
     if(!expansion&&!returning)continue;
-    const quantity=Math.min(l.capacity,Math.floor(c.available));
+    // A merchandising change allocates a whole lane, unlike a regular top-up.
+    const quantity=laneCapacity;
     const kind=expansion?"expand_seller":"return_product";
     scored.push({machineId:l.machineId,machineName:l.machineName,slotCode:l.slotCode,fromProductName:l.productName,toProductName:c.productName,currentQty:l.currentQty,quantity,kind,
+      laneCapacity,currentProductCapacity:targetCapacity,proposedProductCapacity:targetCapacity+laneCapacity,forecastTarget:desired,
       reason:expansion?"Historical demand suggests additional capacity may prevent stockouts. Other lanes retain the current product's buffered demand coverage. Review physical fit, stock and price before changing.":"Previously sold product has a stronger recorded gross-profit signal than the current product's average per configured lane. Other lanes retain buffered coverage. This is a review hypothesis, not a proven profit increase.",
-      score:expansion?Math.min(l.capacity,shortfall)*target.dailyProfit/Math.max(1,target.dailyUnits):target.dailyProfit-sourceProfitPerLane,
+      score:expansion?Math.min(laneCapacity,shortfall)*target.dailyProfit/Math.max(1,target.dailyUnits)*Math.min(1,shortfall/laneCapacity):target.dailyProfit-sourceProfitPerLane,
       sourceKey,targetKey,sourceCapacity:l.capacity,protectedTarget});
   }
   scored.sort((a,b)=>b.score-a.score||a.machineId.localeCompare(b.machineId)||a.slotCode.localeCompare(b.slotCode));
