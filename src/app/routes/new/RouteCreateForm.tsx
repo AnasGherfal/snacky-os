@@ -162,6 +162,7 @@ type SmartPlanResponse = {
   demandSource: "xy_live_sales" | "xy_live_sales_plus_stock_depletion" | "xy_stock_depletion";
   manualStopItems: ManualStopItem[];
   substitutions: SmartPlanSubstitution[];
+  merchandisingReview?: Array<{machineId:string;machineName:string;slotCode:string;fromProductName:string;toProductName:string;currentQty:number;quantity:number;kind:"expand_seller"|"return_product";reason:string}>;
   assortmentOpportunities?: Array<{machineId:string;machineName:string;slotCode:string;fromProductName:string;toProductName:string;currentQty:number;quantity:number;mode:"empty_lane"|"owner_review";reason:string}>;
   warnings: string[];
   freshness: {
@@ -1818,6 +1819,17 @@ export function RouteCreateForm({
                 {smartPlan.assortmentOpportunities.map(item=><div key={`${item.machineId}:${item.slotCode}`} className="border-t border-slate-200 pt-2 text-xs text-slate-700">
                   <div className="font-semibold">{item.machineName} · {tr(locale,"Slot","الفتحة")} {item.slotCode}: {item.fromProductName} → {item.toProductName}</div>
                   <div>{item.mode==="owner_review"?tr(locale,"Owner review only","مراجعة المالك فقط"):tr(locale,"Empty-lane opportunity","فرصة فتحة فارغة")} · {tr(locale,"Up to","حتى")} {item.quantity} · {tr(locale,"Current units","الكمية الحالية")}: {item.currentQty}</div>
+                  <div>{item.reason}</div>
+                </div>)}
+              </div>
+            ) : null}
+            {smartPlan.merchandisingReview?.length ? (
+              <div className="mt-3 space-y-2 rounded-xl border border-blue-200 bg-white p-3">
+                <div className="font-semibold text-blue-950">{tr(locale,"Product mix review","مراجعة تشكيلة المنتجات")}</div>
+                <p className="text-xs text-slate-600">{tr(locale,"Suggestions only — not included in pickup or machine changes. Historical sales and profit are estimates, not measured per-lane performance.","مقترحات فقط — غير مدرجة في التحميل أو تغييرات الماكينة. المبيعات والأرباح التاريخية تقديرية وليست قياساً لكل فتحة.")}</p>
+                {smartPlan.merchandisingReview.map(item=><div key={`${item.machineId}:${item.slotCode}`} className="border-t border-slate-200 pt-2 text-xs text-slate-700">
+                  <div className="font-semibold">{item.machineName} · {tr(locale,"Slot","الفتحة")} {item.slotCode}: {item.fromProductName} → {item.toProductName}</div>
+                  <div>{item.kind==="expand_seller"?tr(locale,"Consider an extra lane","اقتراح فتحة إضافية"):tr(locale,"Consider returning product","اقتراح إعادة المنتج")} · {tr(locale,"Up to","حتى")} {item.quantity} · {tr(locale,"Current units","الكمية الحالية")}: {item.currentQty}</div>
                   <div>{item.reason}</div>
                 </div>)}
               </div>
