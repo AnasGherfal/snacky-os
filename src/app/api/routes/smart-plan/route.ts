@@ -94,6 +94,7 @@ export async function POST(request: Request) {
       operatorId,
       requestedBy: profile.team_member_id ?? null,
       deterministicOnly: payload.autoSelect === true,
+      demandBasedTargets: payload.autoSelect === true,
     });
     if (payload.autoSelect === true) {
       const withProducts = new Set(plan.manualStopItems.filter(item=>item.quantity>0).map(item=>item.machineId));
