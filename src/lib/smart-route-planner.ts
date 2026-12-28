@@ -1325,9 +1325,10 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
   tasks.sort((a, b) => {
     // For a scarce SKU, actual machine-level days of coverage can outweigh an
     // empty duplicate lane that already has plenty of the product elsewhere.
-    if (input.demandBasedTargets && a.currentProductId===b.currentProductId && a.coverageRisk!==undefined && b.coverageRisk!==undefined) {
-      const risk=b.coverageRisk-a.coverageRisk;
-      if (risk!==0) return risk;
+    if (input.demandBasedTargets) {
+      const riskScore = (task: PlanTask) => task.coverageRisk ?? (task.transitionMode === "empty_lane" ? 1 : 0);
+      const risk = riskScore(b) - riskScore(a);
+      if (risk !== 0) return risk;
     }
     const priority = { empty_lane: 3, replace_now: 2, none: 1 } as const;
     const urgency = priority[b.transitionMode] - priority[a.transitionMode];
