@@ -44,6 +44,24 @@ export function buildCommercialSignals(demand: Demand[], stock: Stock[], current
 export async function loadCommercialSignals(machineIds:string[],today:string,now:Date):Promise<Map<string,CommercialSignal>>{
   const db=getSupabaseAdminClient();
   if(!db||!machineIds.length)return new Map();
+  const {demand,currentMonth}=await loadHistoricalProductDemand(machineIds,today);
+  const stock:Stock[]=[];
+  for(let offset=0;;offset+=500){
+    const page=await db.from("latest_vms_stock_by_slot").select("id,machine_id,product_id,current_qty")
+      .eq("source_provider","xy").in("machine_id",machineIds).gte("captured_at",new Date(now.getTime()-7200000).toISOString()).order("id").range(offset,offset+499);
+    if(page.error)throw page.error;
+    for(const r of page.data??[])if(r.machine_id&&r.product_id&&r.current_qty!=null)stock.push({machineId:String(r.machine_id),productId:String(r.product_id),units:Number(r.current_qty)});
+    if((page.data??[]).length<500)break;
+  }
+  return buildCommercialSignals(demand,stock,currentMonth);
+}
+
+
+// Shared report reader: machine priority and per-SKU pickup use the same source.
+export async function loadHistoricalProductDemand(machineIds:string[],today:string):Promise<{demand:Demand[];currentMonth:string}>{
+  const db=getSupabaseAdminClient();
+  const fallbackMonth=today.slice(0,7)+"-01";
+  if(!db||!machineIds.length)return {demand:[],currentMonth:fallbackMonth};
   const currentMonth=today.slice(0,7)+"-01";
   const previousMonth=new Date(Date.parse(currentMonth+"T00:00:00Z")-86400000).toISOString().slice(0,7)+"-01";
   const reports=await db.from("vms_import_batches").select("id,report_start_date,report_end_date,imported_at")
@@ -68,13 +86,5 @@ export async function loadCommercialSignals(machineIds:string[],today:string,now
       if((page.data??[]).length<500)break;
     }
   }
-  const stock:Stock[]=[];
-  for(let offset=0;;offset+=500){
-    const page=await db.from("latest_vms_stock_by_slot").select("id,machine_id,product_id,current_qty")
-      .eq("source_provider","xy").in("machine_id",machineIds).gte("captured_at",new Date(now.getTime()-7200000).toISOString()).order("id").range(offset,offset+499);
-    if(page.error)throw page.error;
-    for(const r of page.data??[])if(r.machine_id&&r.product_id&&r.current_qty!=null)stock.push({machineId:String(r.machine_id),productId:String(r.product_id),units:Number(r.current_qty)});
-    if((page.data??[]).length<500)break;
-  }
-  return buildCommercialSignals(demand,stock,currentMonth);
+  return {demand,currentMonth};
 }
