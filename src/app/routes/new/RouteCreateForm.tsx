@@ -1664,7 +1664,7 @@ export function RouteCreateForm({
 
       {builderStep === "details" ? (
       <>
-      <FormSection title={tr(locale,"Automatic route preview","معاينة الجولة التلقائية")} description={tr(locale,"Select a date below. Snacky chooses up to three eligible machines, the default operator and exact products using current XY stock and available storage. You review before assigning.","اختر التاريخ أدناه. يحدد سناكي حتى ثلاث ماكينات مؤهلة والمشغل الافتراضي والمنتجات والكميات بناءً على مخزون XY والمخزن المتاح. راجع قبل الإسناد.")}>
+      <FormSection title={tr(locale,"Automatic route preview","معاينة الجولة التلقائية")} description={tr(locale,"Select a date below. Snacky ranks eligible machines by demand, estimated profit at risk and current stock, using the configured stop limit. It selects the default operator and available products. Check vehicle capacity before assigning.","اختر التاريخ أدناه. يرتب سناكي الماكينات المؤهلة حسب الطلب والربح المعرض للفقد والمخزون والحد المحدد للجولة، ويختار المشغل الافتراضي والمنتجات المتوفرة. تحقق من حمولة السيارة قبل الإسناد.")}>
         <button type="button" className="btn-primary" disabled={saving || smartPlanning || uncertainRouteSave || !fullRouteAvailable || xyRefreshStatus==="refreshing"} onClick={()=>void generateSmartPlan(true)}>{smartPlanning?tr(locale,"Calculating…","جارٍ الحساب…"):tr(locale,"Plan machines and products automatically","خطط الماكينات والمنتجات تلقائيًا")}</button>
       </FormSection>
       <FormSection title="Route overview">
