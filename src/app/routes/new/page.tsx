@@ -17,6 +17,7 @@ import type {
   RouteRecommendationMachineDiagnostic,
 } from "@/app/routes/new/types";
 import { redirect } from "next/navigation";
+import { tripoliRouteDate } from "@/lib/tripoli-route-date";
 
 export const dynamic = "force-dynamic";
 
@@ -442,7 +443,7 @@ export default async function NewRoutePage() {
     : { data: [] as MachineStockAuditRow[], count: 0, error: null as string | null };
   const batchAuditRows = (batchAuditResult.data ?? []) as MachineStockAuditRow[];
   const stockSnapshotIsStale = isStaleStockSnapshot(batchTimestamp(latestActiveStockBatch));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = tripoliRouteDate();
   const productRows = (products ?? []) as ProductRow[];
   const productById = new Map(productRows.map((product) => [product.id, product]));
   const activeProductIds = new Set(productRows.map((product) => product.id));

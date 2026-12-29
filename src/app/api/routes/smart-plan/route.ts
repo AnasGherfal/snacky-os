@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { tripoliRouteDate } from "@/lib/tripoli-route-date";
 
 import { getCurrentProfile } from "@/lib/auth";
 import { canAccessPath } from "@/lib/authz";
@@ -54,8 +55,8 @@ export async function POST(request: Request) {
       const db = getSupabaseAdminClient();
       if (!db) return jsonError("Route planning database unavailable.", 503);
       const now = new Date();
-      const localDate = (date: Date) => new Intl.DateTimeFormat("en-CA", {timeZone:"Africa/Tripoli",year:"numeric",month:"2-digit",day:"2-digit"}).format(date);
-      if (![localDate(now), localDate(new Date(now.getTime()+86400000))].includes(routeDate)) return jsonError("Automatic preview supports today or tomorrow only.");
+      const today = tripoliRouteDate(now), tomorrow = tripoliRouteDate(now, 1);
+      if (![today, tomorrow].includes(routeDate)) return jsonError(`Choose ${today} or ${tomorrow} (Tripoli time) for automatic planning. The selected date was ${routeDate}.`);
       const [settings, queue, machines, activeRoutes, dayRoutes, recentStops, siteContexts] = await Promise.all([
         db.from("refill_route_automation_settings").select("enabled,default_operator_id,max_batch_stops").eq("id",1).single(),
         db.from("refill_service_queue").select("machine_id,urgency,action_date,latest_snapshot_at,stock_percent").eq("state","pending").lte("action_date",routeDate),
@@ -77,7 +78,7 @@ export async function POST(request: Request) {
       const machineMap = new Map((machines.data??[]).map(m=>[String(m.id),m]));
       const siteTypes = new Map((siteContexts.data??[]).map(row=>[String(row.machine_id),String(row.location_type??"")]));
       let commercial = new Map<string,CommercialSignal>();
-      try { commercial = await loadCommercialSignals((queue.data??[]).map(q=>String(q.machine_id)),localDate(now),now); }
+      try { commercial = await loadCommercialSignals((queue.data??[]).map(q=>String(q.machine_id)),today,now); }
       catch(error) { console.warn("[auto-refill] Historical sales unavailable, using stock urgency",error); }
       const candidates: AutoRefillCandidate[] = (queue.data??[]).map(q=>{
         const m = machineMap.get(String(q.machine_id));

@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, FormEvent, KeyboardEvent, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { tripoliRouteDate } from "@/lib/tripoli-route-date";
 import { DraftRestoreBanner, DraftSaveStatus, useDraftKey, useLocalDraft } from "@/components/LocalDraft";
 import { ProductThumbnail } from "@/components/ProductThumbnail";
 import Link from "next/link";
@@ -1229,6 +1230,7 @@ export function RouteCreateForm({
   };
 
   const generateSmartPlan = async (autoSelect = false) => {
+    if (autoSelect && ![tripoliRouteDate(),tripoliRouteDate(new Date(),1)].includes(routeDate)) return showStepError(tr(locale,`Choose ${tripoliRouteDate()} or ${tripoliRouteDate(new Date(),1)} (Tripoli time) before automatic planning.`,`اختر ${tripoliRouteDate()} أو ${tripoliRouteDate(new Date(),1)} بتوقيت طرابلس قبل التخطيط التلقائي.`));
     if (autoSelect && (machineIds.length || manualStopItems.length) && !window.confirm(tr(locale,"Replace the current draft with the automatic preview?","هل تريد استبدال المسودة الحالية بالمعاينة التلقائية؟"))) return;
     if (!machineIds.length && !autoSelect) return showStepError(tr(locale, "Choose at least one machine before generating a smart plan.", "اختر جهازًا واحدًا على الأقل قبل إنشاء الخطة الذكية."));
     if (creationMode !== "full" && !autoSelect) return showStepError(tr(locale, "Smart planning requires a full route.", "التخطيط الذكي يتطلب جولة كاملة."));
