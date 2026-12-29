@@ -53,3 +53,21 @@ test("invalid calendar record fails closed, expired opening does not confirm",()
  const result=selectAutoRefillMachines([row("invalid",{openingNotes:"@closed 2026-02-30"}),row("expired",{siteType:"school",openingNotes:"@open 2026-12-28"}),row("hospital")],"2026-12-29",now);
  assert.deepEqual(result.machineIds,["hospital"]);
 });
+
+test("owner-confirmed school and university weekly schedules permit regular open days",()=>{
+ const university=row("university",{siteType:"university",openDays:[1,2,3,4,6,7],openingNotes:"@weekly-confirmed"});
+ const school=row("school",{siteType:"school",openDays:[1,2,3,4,7],openingNotes:"@weekly-confirmed"});
+ assert.equal(selectAutoRefillMachines([university,school],"2026-12-30",now).machineIds.length,2);
+ assert.deepEqual(selectAutoRefillMachines([university,school],"2027-01-01",now).machineIds,[]);
+ assert.deepEqual(selectAutoRefillMachines([university,school],"2027-01-02",now).machineIds,["university"]);
+});
+test("weekly confirmation never overrides special closure or explicit verification requirement",()=>{
+ const result=selectAutoRefillMachines([row("holiday",{siteType:"school",openingNotes:"@weekly-confirmed\n@closed 2026-12-29"}),row("verify",{siteType:"university",openingNotes:"@weekly-confirmed\n@verify"})],"2026-12-29",now);
+ assert.deepEqual(result.machineIds,[]);
+});
+test("Friday gym reopening cannot be assumed accessible for an untimed route",()=>{
+ const gym=row("gym",{siteType:"mall",openDays:[1,2,3,4,6,7],openingNotes:"@weekly-confirmed\n@time-restricted 5 16:00\n@open 2027-01-01"});
+ const friday=selectAutoRefillMachines([gym],"2027-01-01",now);
+ assert.deepEqual(friday.machineIds,[]);assert.match(friday.excluded[0].reason,/16:00/);
+ assert.deepEqual(selectAutoRefillMachines([gym],"2026-12-31",now).machineIds,["gym"]);
+});

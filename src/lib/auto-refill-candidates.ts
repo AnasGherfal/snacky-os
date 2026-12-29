@@ -21,7 +21,9 @@ export type AutoRefillCandidate = {
 // A dated record is a staff confirmation, not an inference from XY online status.
 // @closed YYYY-MM-DD [.. YYYY-MM-DD] blocks the entire inclusive range.
 // @open YYYY-MM-DD [.. YYYY-MM-DD] confirms a date or regular operating days in a range.
-// @verify requests dated confirmation for any site. Schools/universities always require it.
+// @weekly-confirmed records an owner/staff-confirmed recurring schedule.
+// @verify requires dated confirmation even with a confirmed weekly schedule.
+// @time-restricted ISO_WEEKDAY HH:MM prevents untimed planning on a partial day.
 export function siteOpeningDecision(row: Pick<AutoRefillCandidate,"openDays"|"siteType"|"openingNotes">, routeDate:string) {
   const validDate=(date:string)=>{
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;
@@ -31,11 +33,19 @@ export function siteOpeningDecision(row: Pick<AutoRefillCandidate,"openDays"|"si
   if(!validDate(routeDate))return {eligible:false,reason:"Invalid service date",basis:"unknown"};
   const day=new Date(routeDate+"T12:00:00Z").getUTCDay()||7;
   const weekly=Boolean(row.openDays?.includes(day));
-  let confirmed=false, closed=false, requireConfirmation=/school|university|college|education/i.test(row.siteType??"");
+  let confirmed=false, closed=false, weeklyConfirmed=false, forceVerification=false, restrictedTime:string|null=null;
+  const educationSite=/school|university|college|education/i.test(row.siteType??"");
   for(const raw of (row.openingNotes??"").split(/\r?\n/)){
     const line=raw.trim();
+    if(/^@weekly-confirmed$/i.test(line)){weeklyConfirmed=true;continue;}
+    if(/^@verify$/i.test(line)){forceVerification=true;continue;}
+    if(/^@time-restricted\b/i.test(line)){
+      const restriction=/^@time-restricted\s+([1-7])\s+((?:[01]\d|2[0-3]):[0-5]\d)$/i.exec(line);
+      if(!restriction)return {eligible:false,reason:"Invalid partial-day access rule: review machine calendar",basis:"unknown"};
+      if(Number(restriction[1])===day)restrictedTime=restriction[2];
+      continue;
+    }
     if(!/^@(open|closed|verify)\b/i.test(line))continue;
-    if(/^@verify$/i.test(line)){requireConfirmation=true;continue;}
     const match=/^@(open|closed)\s+(\d{4}-\d{2}-\d{2})(?:\s*\.\.\s*(\d{4}-\d{2}-\d{2}))?$/i.exec(line);
     if(!match||!validDate(match[2])||(match[3]&&(!validDate(match[3])||match[3]<match[2])))return {eligible:false,reason:"Invalid dated opening rule: review machine calendar",basis:"unknown"};
     if(routeDate<match[2]||routeDate>(match[3]??match[2]))continue;
@@ -43,9 +53,11 @@ export function siteOpeningDecision(row: Pick<AutoRefillCandidate,"openDays"|"si
     else if(!match[3]||weekly)confirmed=true;
   }
   if(closed)return {eligible:false,reason:"Site closed on selected date",basis:"confirmed_closed"};
+  if(restrictedTime)return {eligible:false,reason:"Partial-day access: opens at "+restrictedTime+" Tripoli time; manual time-specific visit required",basis:"time_restricted"};
   if(confirmed)return {eligible:true,reason:null,basis:"confirmed_open"};
   if(!weekly)return {eligible:false,reason:"Not scheduled to open",basis:"weekly_closed"};
-  if(requireConfirmation)return {eligible:false,reason:"Site opening unconfirmed for selected date; confirm access or academic calendar",basis:"unknown"};
+  if(forceVerification||(educationSite&&!weeklyConfirmed))return {eligible:false,reason:"Site opening unconfirmed for selected date; confirm access or academic calendar",basis:"unknown"};
+  if(weeklyConfirmed)return {eligible:true,reason:null,basis:"confirmed_weekly"};
   return {eligible:true,reason:null,basis:"weekly_schedule"};
 }
 

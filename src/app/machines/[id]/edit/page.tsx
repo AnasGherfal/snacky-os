@@ -44,7 +44,7 @@ async function updateMachine(formData: FormData) {
   const calendarStatus = String(formData.get("calendar_status")??"");
   const calendarStart = cleanText(formData.get("calendar_start"));
   const calendarEnd = cleanText(formData.get("calendar_end"));
-  const validDate = (value:string) => { const time=Date.parse(value+"T12:00:00Z");return /^\\d{4}-\\d{2}-\\d{2}$/.test(value)&&Number.isFinite(time)&&new Date(time).toISOString().slice(0,10)===value; };
+  const validDate = (value:string) => { const time=Date.parse(value+"T12:00:00Z");return /^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(time)&&new Date(time).toISOString().slice(0,10)===value; };
   if(calendarStatus && (!["open","closed"].includes(calendarStatus)||!calendarStart||!validDate(calendarStart)||(calendarEnd&&(!validDate(calendarEnd)||calendarEnd<calendarStart)))) redirect(`/machines/${id}/edit?error=invalid_calendar_date`);
   const calendarRule = calendarStatus&&calendarStart ? `@${calendarStatus} ${calendarStart}${calendarEnd?" .. "+calendarEnd:""}` : null;
   const policyNotes = [notes,calendarRule].filter(Boolean).join("\n") || null;
@@ -228,13 +228,13 @@ export default async function EditMachinePage({ params }: { params: Promise<{ id
               </FormField>
             </div>
             <FormField label="Date-specific site access / مواعيد الإغلاق والفتح">
-              <p className="text-sm text-slate-600">Record a confirmed opening, holiday, exam closure, or restricted-access period. Universities and schools need a dated opening confirmation before automatic selection; a date range can cover a whole confirmed term. Closing rules take precedence. Confirmed ranges follow the weekly schedule; a single confirmed opening can override a normal closed weekday.</p>
+              <p className="text-sm text-slate-600">Record a confirmed opening, holiday, exam closure, or restricted-access period. Universities and schools need a confirmed weekly schedule (@weekly-confirmed in notes) or a dated opening confirmation. A date range can cover a confirmed term. Closing rules take precedence. Confirmed ranges follow the weekly schedule; a single confirmed opening can override a normal closed weekday.</p>
               <div className="mt-2 grid gap-3 sm:grid-cols-3">
                 <label className="text-sm">Status / الحالة<select name="calendar_status" defaultValue="" className="field-input"><option value="">No new entry</option><option value="open">Confirmed open / مفتوح</option><option value="closed">Closed / مغلق</option></select></label>
                 <label className="text-sm">From / من<input name="calendar_start" type="date" className="field-input"/></label>
                 <label className="text-sm">Through (optional) / إلى<input name="calendar_end" type="date" className="field-input"/></label>
               </div>
-              <p className="mt-2 text-xs text-slate-500">Saved calendar entries appear in the notes below. Remove or correct an obsolete rule there. Add @verify on its own line to require dated confirmations for other sites too.</p>
+              <p className="mt-2 text-xs text-slate-500">Saved calendar entries appear in the notes below. Remove or correct an obsolete rule there. Add @weekly-confirmed on its own line only after confirming the regular days. Add @verify to require date-specific confirmation. Partial-day rules such as @time-restricted 5 16:00 exclude untimed Friday visits; arrange timed visits manually.</p>
             </FormField>
             <FormField label="Policy notes and opening calendar">
               <textarea name="refill_policy_notes" defaultValue={machine.refill_policy_notes ?? ""} placeholder="Exam week, restricted access time, seasonal closure…" className="field-input min-h-24" />
