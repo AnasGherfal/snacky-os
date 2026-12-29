@@ -297,6 +297,7 @@ export function RouteCreateForm({
   recentProductIds: _recentProductIds,
   allowAdminOverride,
   defaultRouteDate,
+  preparedPlan=null,
   availabilityWarnings,
   fullRouteAvailable,
 }: {
@@ -312,28 +313,30 @@ export function RouteCreateForm({
   recentProductIds: string[];
   allowAdminOverride: boolean;
   defaultRouteDate: string;
+  preparedPlan?: (SmartPlanResponse & {autoMachineIds:string[];autoOperatorId:string}) | null;
   availabilityWarnings: string[];
   fullRouteAvailable: boolean;
   }) {
   const router = useRouter();
   const { locale } = useLanguage();
   const saveErrorRef = useRef<HTMLDivElement | null>(null);
-  const [builderStep, setBuilderStep] = useState<RouteBuilderStep>("details");
+  const initialPrepared=fullRouteAvailable&&preparedPlan&&operators.some(o=>o.id===preparedPlan.autoOperatorId)&&preparedPlan.autoMachineIds.every(id=>machines.some(m=>m.id===id))&&preparedPlan.manualStopItems.every(item=>products.some(p=>p.id===item.productId))?preparedPlan:null;
+  const [builderStep, setBuilderStep] = useState<RouteBuilderStep>(initialPrepared?"products":"details");
   const [routeDate, setRouteDate] = useState(defaultRouteDate);
   const [creationMode, setCreationMode] = useState<"full" | "stops_only">(fullRouteAvailable ? "full" : "stops_only");
   const [assignmentMode, setAssignmentMode] = useState<"unassigned" | "assigned">("assigned");
-  const [operatorId, setOperatorId] = useState("");
-  const [machineIds, setMachineIds] = useState<string[]>([]);
+  const [operatorId, setOperatorId] = useState(initialPrepared?.autoOperatorId??"");
+  const [machineIds, setMachineIds] = useState<string[]>(initialPrepared?.autoMachineIds??[]);
   const [machineChoiceSearch,setMachineChoiceSearch]=useState("");
   const [selectedMachinesOnly,setSelectedMachinesOnly]=useState(false);
   const visibleMachineChoices=useMemo(()=>filterRouteMachineChoices(machines,machineChoiceSearch,selectedMachinesOnly,machineIds),[machines,machineChoiceSearch,selectedMachinesOnly,machineIds]);
   const [recommendationKeys, setRecommendationKeys] = useState<string[]>([]);
   const [finalTakeByRecommendationGroup, setFinalTakeByRecommendationGroup] = useState<Record<string, number>>({});
-  const [manualStopItems, setManualStopItems] = useState<ManualStopItem[]>([]);
+  const [manualStopItems, setManualStopItems] = useState<ManualStopItem[]>(initialPrepared?.manualStopItems??[]);
   const [smartPlanning, setSmartPlanning] = useState(false);
-  const [smartPlan, setSmartPlan] = useState<SmartPlanResponse | null>(null);
+  const [smartPlan, setSmartPlan] = useState<SmartPlanResponse | null>(initialPrepared);
   const [xyReviewedFingerprint, setXyReviewedFingerprint] = useState<string | null>(null);
-  const [manualMachineId, setManualMachineId] = useState("");
+  const [manualMachineId, setManualMachineId] = useState(initialPrepared?.autoMachineIds[0]??"");
   const [search, setSearch] = useState("");
   const [barcode, setBarcode] = useState("");
   const [recommendationMachineFilter, setRecommendationMachineFilter] = useState("");
@@ -360,7 +363,7 @@ export function RouteCreateForm({
   const xyRefreshStarted = useRef(false);
   const deferredSearch = useDeferredValue(search);
   const deferredRecommendationSearch = useDeferredValue(recommendationSearch);
-  const draftKey = useDraftKey("route", ["new"]);
+  const draftKey = useDraftKey("route", [initialPrepared?"prepared":"new"]);
 
   // A lost network response can be followed by a browser refresh. Restore
   // the exact original request, not merely the UUID; otherwise a new draft
@@ -1607,6 +1610,7 @@ export function RouteCreateForm({
           </div>
         </section>
       ) : null}
+      {initialPrepared&&smartPlan?<p className="rounded-xl border border-slate-200 p-3 text-sm">{tr(locale,"Automatically prepared from the latest verified data. Review XY evidence and vehicle load before assignment.","جولة مجهزة تلقائياً. راجع بيانات XY وحمولة السيارة قبل الإسناد.")}</p>:null}
       <DraftRestoreBanner pendingDraft={localDraft.pendingDraft} onRestore={localDraft.restoreDraft} onDiscard={localDraft.discardDraft} />
       {!localDraft.pendingDraft ? <DraftSaveStatus status={localDraft.status} /> : null}
       {planningWarnings.length ? (
