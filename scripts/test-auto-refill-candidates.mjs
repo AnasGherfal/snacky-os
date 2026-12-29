@@ -8,8 +8,8 @@ const now=Date.parse("2026-12-28T18:05:00Z");
 const row=(id, overrides={})=>({machineId:id,name:id,status:"active",online:"1",openDays:[1,2,3,4,5,6,7],urgency:"fill_now",actionDate:"2026-12-28",snapshotAt:"2026-12-28T18:00:00Z",stockPercent:50,lastCompletedAt:"2026-12-27T10:00:00Z",blocked:false,...overrides});
 test("fallback ranks urgency and oldest visit, respects configured limit, excludes unsafe candidates",()=>{
  const result=selectAutoRefillMachines([row("closed",{openDays:[1]}),row("offline",{online:"0"}),row("stale",{snapshotAt:"2026-12-27T18:00:00Z"}),row("assigned",{blocked:true}),row("old",{lastCompletedAt:"2026-12-23T08:00:00Z"}),row("recent"),row("hospital",{lastCompletedAt:"2026-12-26T08:00:00Z"}),row("later",{urgency:"fill_today"})],"2026-12-29",now,6);
- assert.deepEqual(result.machineIds,["old","hospital","recent","later"]);
- assert.equal(result.excluded.length,4);
+ assert.deepEqual(result.machineIds,["old","hospital","offline","recent","later"]);
+ assert.equal(result.excluded.length,3);
 });
 test("missing timestamps and unknown schedules are fail closed",()=>{
  const result=selectAutoRefillMachines([row("unknown",{openDays:null}),row("invalid",{snapshotAt:null}),row("future",{actionDate:"2026-12-30"})],"2026-12-29",now);
@@ -20,7 +20,7 @@ test("recently refilled high-demand university outranks older low-demand machine
  const high={dailyUnits:180,dailyGrossProfit:200,grossProfitAtRisk:95};
  const low={dailyUnits:30,dailyGrossProfit:40,grossProfitAtRisk:5};
  const result=selectAutoRefillMachines([row("university",{urgency:"fill_today",stockPercent:64,lastCompletedAt:"2026-12-28T05:00:00Z",commercial:high}),row("mall",{lastCompletedAt:"2026-12-23T05:00:00Z",stockPercent:45,commercial:low}),row("offline",{online:"0",commercial:high})],"2026-12-29",now,6);
- assert.deepEqual(result.machineIds,["university","mall"]);
+ assert.deepEqual(result.machineIds,["offline","university","mall"]);
  assert.equal(result.commercialAvailable,true);
 });
 test("commercial priority does not bypass opening days or duplicate route protection",()=>{
@@ -98,4 +98,33 @@ test("unknown demand and high stock are not automatic visits; critical stock sti
  const unknown=row("unknown",{urgency:"fill_today",visitNeed:{expectedShortfallUnits:0,hasDemandEvidence:false,criticalStock:false}});
  const critical=row("critical",{urgency:"fill_now",visitNeed:{expectedShortfallUnits:0,hasDemandEvidence:false,criticalStock:true}});
  assert.deepEqual(selectAutoRefillMachines([unknown,critical],"2026-12-29",now,null).machineIds,["critical"]);
+});
+
+test("HT Mall and Attahadi are eligible overnight with fresh verified stock even if offline",()=>{
+ const ht=row("HT Mall",{online:"0",stockPercent:40.6,commercial:{dailyUnits:60,dailyGrossProfit:60,grossProfitAtRisk:24}});
+ const att=row("Attahadi",{online:"0",stockPercent:72.5,siteType:"university",openDays:[1,2,3,4,6,7],openingNotes:"@weekly-confirmed",commercial:{dailyUnits:90,dailyGrossProfit:100,grossProfitAtRisk:8}});
+ const result=selectAutoRefillMachines([ht,att],"2026-12-30",now,null);
+ assert.equal(result.machineIds.length,2);
+ assert.ok(result.machineIds.includes("HT Mall"));
+ assert.ok(result.machineIds.includes("Attahadi"));
+ assert.ok(result.ranking.every(r=>r.connectivity==="offline"));
+});
+test("offline or unknown connectivity does not override stock verification, opening hours, inactivity or duplicate protection",()=>{
+ const result=selectAutoRefillMachines([
+ row("offline_fresh",{online:"0"}),row("unknown_fresh",{online:null}),
+ row("offline_stale",{online:"0",snapshotAt:"2026-12-27T18:00:00Z"}),
+ row("offline_closed",{online:"0",openDays:[1]}),
+ row("offline_assigned",{online:"0",blocked:true}),
+ row("offline_inactive",{online:"0",status:"inactive"})
+ ],"2026-12-29",now,null);
+ assert.deepEqual(result.machineIds,["offline_fresh","unknown_fresh"]);
+ assert.equal(result.excluded.length,4);
+});
+test("online and offline status do not change commercial priority for equivalent inventory",()=>{
+ const a=row("machine",{online:"1",commercial:{dailyUnits:180,dailyGrossProfit:200,grossProfitAtRisk:95}});
+ const b=row("other",{commercial:{dailyUnits:30,dailyGrossProfit:40,grossProfitAtRisk:5}});
+ const online=selectAutoRefillMachines([a,b],"2026-12-29",now,null);
+ const offline=selectAutoRefillMachines([{...a,online:"0"},b],"2026-12-29",now,null);
+ assert.deepEqual(offline.machineIds,online.machineIds);
+ assert.equal(offline.ranking[0].score,online.ranking[0].score);
 });

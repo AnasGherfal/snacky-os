@@ -65,11 +65,12 @@ export function siteOpeningDecision(row: Pick<AutoRefillCandidate,"openDays"|"si
 export function selectAutoRefillMachines(rows: AutoRefillCandidate[], routeDate: string, nowMs: number, maxStops: number|null = 6) {
   const urgencyRank: Record<string, number> = { fill_now: 3, fill_today: 2, fill_next_open: 1 };
   const excluded: { machineId: string; name: string; reason: string }[] = [];
+  // Connectivity is a diagnostic, not evidence of closure or stock need.
+  // An offline machine can have a recent verified XY snapshot and be refillable.
   const eligible = rows.filter(row => {
     const age = nowMs - Date.parse(row.snapshotAt ?? "");
     const opening = siteOpeningDecision(row,routeDate);
     const reason = row.status !== "active" ? "Inactive machine"
-      : row.online !== "1" ? "Offline or unknown: requires manual review"
       : row.blocked ? "Already assigned or completed on the requested date"
       : !opening.eligible ? opening.reason ?? "Site opening unconfirmed"
       : row.actionDate > routeDate || !urgencyRank[row.urgency] ? "Not due yet"
@@ -103,7 +104,7 @@ export function selectAutoRefillMachines(rows: AutoRefillCandidate[], routeDate:
   const selected = maxStops===null ? eligible : eligible.slice(0, Math.max(1, Math.min(25, Math.floor(maxStops) || 6)));
   for (const row of eligible.slice(selected.length)) excluded.push({ machineId: row.machineId, name: row.name, reason: "Deferred: configured preview stop limit" });
   return { machineIds: selected.map(row=>row.machineId), excluded, commercialAvailable,
-    ranking: eligible.map(row=>({machineId:row.machineId,name:row.name,score:commercialAvailable?score(row):null,openingBasis:siteOpeningDecision(row,routeDate).basis,commercial:row.commercial??null})) };
+    ranking: eligible.map(row=>({machineId:row.machineId,name:row.name,score:commercialAvailable?score(row):null,openingBasis:siteOpeningDecision(row,routeDate).basis,connectivity:row.online==="1"?"online":row.online==="0"?"offline":"unknown",commercial:row.commercial??null})) };
 }
 
 // Estimate the selling exposure if we defer service until the next accessible

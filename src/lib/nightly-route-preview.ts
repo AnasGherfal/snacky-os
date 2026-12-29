@@ -7,6 +7,8 @@ export function tripoliPreviewDay(now=new Date()) {
   const part=(key:string)=>parts.find(p=>p.type===key)?.value??"";
   return {date:part("year")+"-"+part("month")+"-"+part("day"),hour:Number(part("hour"))};
 }
+// Old previews excluded offline machines and must not be reused after this policy change.
+const PREVIEW_POLICY_VERSION=2;
 type PreparedPreview={id:string;routeDate:string;createdAt:string;plan:AutomaticRoutePreview};
 async function eligibleOperator(date:string){
   const db=getSupabaseAdminClient();
@@ -23,7 +25,7 @@ async function eligibleOperator(date:string){
 export async function loadPreparedRoutePreview(date:string):Promise<PreparedPreview|null>{
   const ctx=await eligibleOperator(date);
   if(!ctx)return null;
-  const result=await ctx.db.from("smart_route_plan_audits").select("id,created_at,route_date,plan").eq("route_date",date).eq("operator_id",ctx.operatorId).contains("data_freshness",{scheduled_preview:true}).order("created_at",{ascending:false}).limit(1).maybeSingle();
+  const result=await ctx.db.from("smart_route_plan_audits").select("id,created_at,route_date,plan").eq("route_date",date).eq("operator_id",ctx.operatorId).contains("data_freshness",{scheduled_preview:true,preview_policy_version:PREVIEW_POLICY_VERSION}).order("created_at",{ascending:false}).limit(1).maybeSingle();
   if(result.error||!result.data)return null;
   const plan=result.data.plan as AutomaticRoutePreview;
   if(!plan||!Array.isArray(plan.autoMachineIds)||!plan.autoMachineIds.length||!Array.isArray(plan.manualStopItems)||!plan.manualStopItems.length||plan.autoOperatorId!==ctx.operatorId||!plan.freshness?.generatedAt)return null;
@@ -48,7 +50,7 @@ export async function prepareNightlyRoutePreview(now=new Date(),forceFresh=false
   const result=await checked.db.from("smart_route_plan_audits").insert({
     requested_by:null,route_date:date,operator_id:plan.autoOperatorId,machine_ids:plan.autoMachineIds,
     planner_mode:plan.plannerMode,model:plan.model,demand_source:plan.demandSource,
-    data_freshness:{scheduled_preview:true,generated_at:plan.freshness.generatedAt},plan,warnings:plan.warnings,
+    data_freshness:{scheduled_preview:true,preview_policy_version:PREVIEW_POLICY_VERSION,generated_at:plan.freshness.generatedAt},plan,warnings:plan.warnings,
   }).select("id,created_at").single();
   if(result.error||!result.data)throw new Error("Could not save scheduled route preview");
   return {id:String(result.data.id),routeDate:date,createdAt:String(result.data.created_at),plan};
