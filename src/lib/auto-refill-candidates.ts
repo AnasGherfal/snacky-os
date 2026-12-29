@@ -15,6 +15,7 @@ export type AutoRefillCandidate = {
   lastCompletedAt: string | null;
   blocked: boolean;
   commercial?: { dailyUnits: number; dailyGrossProfit: number; grossProfitAtRisk: number };
+  visitNeed?: {expectedShortfallUnits:number; hasDemandEvidence:boolean; criticalStock:boolean};
 };
 
 // Existing machine policy notes are also the calendar's storage; no migration.
@@ -61,7 +62,7 @@ export function siteOpeningDecision(row: Pick<AutoRefillCandidate,"openDays"|"si
   return {eligible:true,reason:null,basis:"weekly_schedule"};
 }
 
-export function selectAutoRefillMachines(rows: AutoRefillCandidate[], routeDate: string, nowMs: number, maxStops = 6) {
+export function selectAutoRefillMachines(rows: AutoRefillCandidate[], routeDate: string, nowMs: number, maxStops: number|null = 6) {
   const urgencyRank: Record<string, number> = { fill_now: 3, fill_today: 2, fill_next_open: 1 };
   const excluded: { machineId: string; name: string; reason: string }[] = [];
   const eligible = rows.filter(row => {
@@ -72,6 +73,8 @@ export function selectAutoRefillMachines(rows: AutoRefillCandidate[], routeDate:
       : row.blocked ? "Already assigned or completed on the requested date"
       : !opening.eligible ? opening.reason ?? "Site opening unconfirmed"
       : row.actionDate > routeDate || !urgencyRank[row.urgency] ? "Not due yet"
+      : row.visitNeed && !row.visitNeed.criticalStock && row.visitNeed.expectedShortfallUnits<1 && row.visitNeed.hasDemandEvidence ? "Can wait: no material predicted product shortage before next service"
+      : row.visitNeed && !row.visitNeed.criticalStock && !row.visitNeed.hasDemandEvidence && row.urgency!=="fill_now" ? "Insufficient demand evidence; monitor instead of an automatic visit"
       : !Number.isFinite(age) || age < -60000 || age > 2 * 60 * 60 * 1000 ? "XY snapshot missing or older than two hours"
       : null;
     if (reason) excluded.push({ machineId: row.machineId, name: row.name, reason });
@@ -95,9 +98,31 @@ export function selectAutoRefillMachines(rows: AutoRefillCandidate[], routeDate:
     || completion(a.lastCompletedAt) - completion(b.lastCompletedAt)
     || (a.stockPercent ?? 100) - (b.stockPercent ?? 100)
     || a.machineId.localeCompare(b.machineId));
-  // Preview only: respect the configured limit until vehicle/work-hour capacity is verified.
-  const selected = eligible.slice(0, Math.max(1, Math.min(25, Math.floor(maxStops) || 6)));
+  // Null selects every independently worthwhile visit, not an arbitrary quota.
+  // Retain explicit limits only for legacy callers; automatic preview passes null.
+  const selected = maxStops===null ? eligible : eligible.slice(0, Math.max(1, Math.min(25, Math.floor(maxStops) || 6)));
   for (const row of eligible.slice(selected.length)) excluded.push({ machineId: row.machineId, name: row.name, reason: "Deferred: configured preview stop limit" });
   return { machineIds: selected.map(row=>row.machineId), excluded, commercialAvailable,
     ranking: eligible.map(row=>({machineId:row.machineId,name:row.name,score:commercialAvailable?score(row):null,openingBasis:siteOpeningDecision(row,routeDate).basis,commercial:row.commercial??null})) };
+}
+
+// Estimate the selling exposure if we defer service until the next accessible
+// date. The 25% operating-day buffer covers demand uncertainty and next pickup.
+// Closed education sites are assumed not to sell during full closure days;
+// other sites may keep selling even if refill access is restricted.
+export function sellingExposure(row:Pick<AutoRefillCandidate,"openDays"|"siteType"|"openingNotes">,serviceDate:string,now:Date){
+  const start=Date.parse(serviceDate+"T12:00:00Z");
+  const education=/school|university|college|education/i.test(row.siteType??"");
+  const dayCount=new Set(row.openDays??[]).size;
+  const scale=education&&dayCount>0?7/dayCount:1;
+  let wait=1;
+  for(;wait<14;wait++){
+    const day=new Date(start+wait*86400000).toISOString().slice(0,10);
+    if(siteOpeningDecision(row,day).eligible)break;
+  }
+  const local=new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Tripoli",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(now);
+  const part=(type:string)=>local.find(x=>x.type===type)?.value??"";
+  const today=part("year")+"-"+part("month")+"-"+part("day");
+  const remaining=today<serviceDate && (!education||siteOpeningDecision(row,today).eligible)?Math.max(0,1-(Number(part("hour"))+Number(part("minute"))/60)/24):0;
+  return (education?1.25:wait+0.25)*scale+remaining*scale;
 }

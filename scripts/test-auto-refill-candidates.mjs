@@ -3,7 +3,7 @@ import test from "node:test";
 import fs from "node:fs";
 import {stripTypeScriptTypes} from "node:module";
 const src=fs.readFileSync(new URL("../src/lib/auto-refill-candidates.ts",import.meta.url),"utf8");
-const {selectAutoRefillMachines}=await import("data:text/javascript;base64,"+Buffer.from(stripTypeScriptTypes(src)).toString("base64"));
+const {selectAutoRefillMachines,sellingExposure}=await import("data:text/javascript;base64,"+Buffer.from(stripTypeScriptTypes(src)).toString("base64"));
 const now=Date.parse("2026-12-28T18:05:00Z");
 const row=(id, overrides={})=>({machineId:id,name:id,status:"active",online:"1",openDays:[1,2,3,4,5,6,7],urgency:"fill_now",actionDate:"2026-12-28",snapshotAt:"2026-12-28T18:00:00Z",stockPercent:50,lastCompletedAt:"2026-12-27T10:00:00Z",blocked:false,...overrides});
 test("fallback ranks urgency and oldest visit, respects configured limit, excludes unsafe candidates",()=>{
@@ -29,7 +29,7 @@ test("commercial priority does not bypass opening days or duplicate route protec
  assert.deepEqual(result.machineIds,["valid"]);
 });
 const commercialSrc=fs.readFileSync(new URL("../src/lib/auto-refill-commercial.ts",import.meta.url),"utf8").split("export async function loadCommercialSignals")[0].replace(/^import .*;$/m,"");
-const {buildCommercialSignals}=await import("data:text/javascript;base64,"+Buffer.from(stripTypeScriptTypes(commercialSrc)).toString("base64"));
+const {buildCommercialSignals,buildVisitSignals}=await import("data:text/javascript;base64,"+Buffer.from(stripTypeScriptTypes(commercialSrc)).toString("base64"));
 test("blends monthly demand and estimates shortfall only for known stock",()=>{
  const rows=[{machineId:"a",productId:"p",month:"2026-12-01",days:20,units:200,profit:200},{machineId:"a",productId:"p",month:"2026-11-01",days:30,units:600,profit:600},{machineId:"b",productId:"p",month:"2026-12-01",days:20,units:100,profit:100}];
  const signals=buildCommercialSignals(rows,[{machineId:"a",productId:"p",units:10}],"2026-12-01");
@@ -70,4 +70,32 @@ test("Friday gym reopening cannot be assumed accessible for an untimed route",()
  const friday=selectAutoRefillMachines([gym],"2027-01-01",now);
  assert.deepEqual(friday.machineIds,[]);assert.match(friday.excluded[0].reason,/16:00/);
  assert.deepEqual(selectAutoRefillMachines([gym],"2026-12-31",now).machineIds,["gym"]);
+});
+
+test("demand-driven selection has no fixed stop count and can select zero",()=>{
+ const safe=Array.from({length:9},(_,i)=>row("safe"+i,{visitNeed:{expectedShortfallUnits:0,hasDemandEvidence:true,criticalStock:false}}));
+ assert.equal(selectAutoRefillMachines(safe,"2026-12-29",now,null).machineIds.length,0);
+ const urgent=safe.map(x=>({...x,visitNeed:{expectedShortfallUnits:4,hasDemandEvidence:true,criticalStock:false}}));
+ assert.equal(selectAutoRefillMachines(urgent,"2026-12-29",now,null).machineIds.length,9);
+ assert.equal(selectAutoRefillMachines([...safe,urgent[0],urgent[1]],"2026-12-29",now,null).machineIds.length,2);
+});
+test("individual SKU shortage triggers service even when machine is mostly full",()=>{
+ const signal=buildVisitSignals([{machineId:"m",productId:"fast",month:"2026-12-01",days:20,units:200,profit:300}],[
+ {machineId:"m",productId:"fast",units:2,capacity:7,capturedAt:"2026-12-28T18:00:00Z"},
+ {machineId:"m",productId:"slow",units:90,capacity:100,capturedAt:"2026-12-28T18:00:00Z"}],"2026-12-01",new Map([["m",1.25]])).get("m");
+ assert.ok(signal.stockPercent>80);
+ assert.equal(signal.expectedShortfallUnits,10.5);assert.equal(signal.grossProfitAtRisk,15.75);
+ assert.equal(signal.shortfallByProduct.fast,10.5);
+});
+test("known weekly closures change selling exposure without assuming school sells when closed",()=>{
+ const gym={openDays:[1,2,3,4,6,7],siteType:"mall",openingNotes:"@time-restricted 5 16:00"};
+ const school={openDays:[1,2,3,4,7],siteType:"school",openingNotes:"@weekly-confirmed"};
+ const date=new Date("2026-12-31T05:00:00Z");
+ assert.equal(sellingExposure(gym,"2026-12-31",date),2.25);
+ assert.equal(sellingExposure(school,"2026-12-31",date),1.75);
+});
+test("unknown demand and high stock are not automatic visits; critical stock still qualifies",()=>{
+ const unknown=row("unknown",{urgency:"fill_today",visitNeed:{expectedShortfallUnits:0,hasDemandEvidence:false,criticalStock:false}});
+ const critical=row("critical",{urgency:"fill_now",visitNeed:{expectedShortfallUnits:0,hasDemandEvidence:false,criticalStock:true}});
+ assert.deepEqual(selectAutoRefillMachines([unknown,critical],"2026-12-29",now,null).machineIds,["critical"]);
 });
