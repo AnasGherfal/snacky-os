@@ -6,6 +6,8 @@ export type AutoRefillCandidate = {
   status: string | null;
   online: string | null;
   openDays: number[] | null;
+  siteType?: string | null;
+  openingNotes?: string | null;
   urgency: string;
   actionDate: string;
   snapshotAt: string | null;
@@ -15,16 +17,48 @@ export type AutoRefillCandidate = {
   commercial?: { dailyUnits: number; dailyGrossProfit: number; grossProfitAtRisk: number };
 };
 
+// Existing machine policy notes are also the calendar's storage; no migration.
+// A dated record is a staff confirmation, not an inference from XY online status.
+// @closed YYYY-MM-DD [.. YYYY-MM-DD] blocks the entire inclusive range.
+// @open YYYY-MM-DD [.. YYYY-MM-DD] confirms a date or regular operating days in a range.
+// @verify requests dated confirmation for any site. Schools/universities always require it.
+export function siteOpeningDecision(row: Pick<AutoRefillCandidate,"openDays"|"siteType"|"openingNotes">, routeDate:string) {
+  const validDate=(date:string)=>{
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return false;
+    const time=Date.parse(date+"T12:00:00Z");
+    return Number.isFinite(time)&&new Date(time).toISOString().slice(0,10)===date;
+  };
+  if(!validDate(routeDate))return {eligible:false,reason:"Invalid service date",basis:"unknown"};
+  const day=new Date(routeDate+"T12:00:00Z").getUTCDay()||7;
+  const weekly=Boolean(row.openDays?.includes(day));
+  let confirmed=false, closed=false, requireConfirmation=/school|university|college|education/i.test(row.siteType??"");
+  for(const raw of (row.openingNotes??"").split(/\r?\n/)){
+    const line=raw.trim();
+    if(!/^@(open|closed|verify)\b/i.test(line))continue;
+    if(/^@verify$/i.test(line)){requireConfirmation=true;continue;}
+    const match=/^@(open|closed)\s+(\d{4}-\d{2}-\d{2})(?:\s*\.\.\s*(\d{4}-\d{2}-\d{2}))?$/i.exec(line);
+    if(!match||!validDate(match[2])||(match[3]&&(!validDate(match[3])||match[3]<match[2])))return {eligible:false,reason:"Invalid dated opening rule: review machine calendar",basis:"unknown"};
+    if(routeDate<match[2]||routeDate>(match[3]??match[2]))continue;
+    if(match[1].toLowerCase()==="closed")closed=true;
+    else if(!match[3]||weekly)confirmed=true;
+  }
+  if(closed)return {eligible:false,reason:"Site closed on selected date",basis:"confirmed_closed"};
+  if(confirmed)return {eligible:true,reason:null,basis:"confirmed_open"};
+  if(!weekly)return {eligible:false,reason:"Not scheduled to open",basis:"weekly_closed"};
+  if(requireConfirmation)return {eligible:false,reason:"Site opening unconfirmed for selected date; confirm access or academic calendar",basis:"unknown"};
+  return {eligible:true,reason:null,basis:"weekly_schedule"};
+}
+
 export function selectAutoRefillMachines(rows: AutoRefillCandidate[], routeDate: string, nowMs: number, maxStops = 6) {
-  const day = new Date(routeDate + "T12:00:00Z").getUTCDay() || 7;
   const urgencyRank: Record<string, number> = { fill_now: 3, fill_today: 2, fill_next_open: 1 };
   const excluded: { machineId: string; name: string; reason: string }[] = [];
   const eligible = rows.filter(row => {
     const age = nowMs - Date.parse(row.snapshotAt ?? "");
+    const opening = siteOpeningDecision(row,routeDate);
     const reason = row.status !== "active" ? "Inactive machine"
       : row.online !== "1" ? "Offline or unknown: requires manual review"
       : row.blocked ? "Already assigned or completed on the requested date"
-      : !row.openDays?.includes(day) ? "Not scheduled to open"
+      : !opening.eligible ? opening.reason ?? "Site opening unconfirmed"
       : row.actionDate > routeDate || !urgencyRank[row.urgency] ? "Not due yet"
       : !Number.isFinite(age) || age < -60000 || age > 2 * 60 * 60 * 1000 ? "XY snapshot missing or older than two hours"
       : null;
@@ -53,5 +87,5 @@ export function selectAutoRefillMachines(rows: AutoRefillCandidate[], routeDate:
   const selected = eligible.slice(0, Math.max(1, Math.min(25, Math.floor(maxStops) || 6)));
   for (const row of eligible.slice(selected.length)) excluded.push({ machineId: row.machineId, name: row.name, reason: "Deferred: configured preview stop limit" });
   return { machineIds: selected.map(row=>row.machineId), excluded, commercialAvailable,
-    ranking: eligible.map(row=>({machineId:row.machineId,name:row.name,score:commercialAvailable?score(row):null,commercial:row.commercial??null})) };
+    ranking: eligible.map(row=>({machineId:row.machineId,name:row.name,score:commercialAvailable?score(row):null,openingBasis:siteOpeningDecision(row,routeDate).basis,commercial:row.commercial??null})) };
 }
