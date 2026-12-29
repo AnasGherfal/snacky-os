@@ -17,6 +17,7 @@ import type {
   RouteRecommendationMachineDiagnostic,
 } from "@/app/routes/new/types";
 import { redirect } from "next/navigation";
+import { loadPreparedRoutePreview, prepareNightlyRoutePreview, tripoliPreviewDay } from "@/lib/nightly-route-preview";
 
 export const dynamic = "force-dynamic";
 
@@ -241,7 +242,7 @@ function logRouteBuilderQueryError({
   };
 }
 
-export default async function NewRoutePage() {
+export default async function NewRoutePage({searchParams}:{searchParams:Promise<{prepared?:string}>}) {
   const { locale } = await getServerI18n();
   const profile = await getCurrentProfile();
   if (!profile || !canAccessPath({ id: profile.id, role: profile.role, roles: profile.roles, canAddProducts: profile.can_add_products, teamMemberId: profile.team_member_id, activeStatus: profile.active_status }, "/routes/new")) {
@@ -259,6 +260,9 @@ export default async function NewRoutePage() {
   // Authorization is complete above. Read planning stock with the server-only
   // client so RLS helper cost cannot make valid ledger balances disappear.
   const planningReadClient = getSupabaseAdminClient() ?? supabase;
+  const wantsPrepared=(await searchParams).prepared==="1";
+  let prepared=wantsPrepared?await loadPreparedRoutePreview(tripoliPreviewDay().date).catch(()=>null):null;
+  if(wantsPrepared&&(!prepared||Date.now()-Date.parse(prepared.createdAt)>60*60*1000)) prepared=await prepareNightlyRoutePreview(new Date(),true).catch(()=>null);
   const [
     { data: operators, error: operatorsError },
     { data: machines, error: machinesError },
@@ -712,7 +716,8 @@ export default async function NewRoutePage() {
           products={productCatalog}
           recentProductIds={recentProductIds}
           allowAdminOverride={isOwnerAdminRole(profile)}
-          defaultRouteDate={today}
+          defaultRouteDate={prepared?.routeDate??today}
+          preparedPlan={prepared?.plan??null}
           availabilityWarnings={availabilityWarnings}
           fullRouteAvailable={!productsError && !storageError}
         />

@@ -11,6 +11,7 @@ import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { getServerI18n } from "@/lib/i18n/server";
 import { formatMachineDisplayName } from "@/lib/machine-site-display";
 import { loadRouteListSupport } from "@/lib/route-list-support";
+import { loadPreparedRoutePreview, tripoliPreviewDay } from "@/lib/nightly-route-preview";
 
 export const dynamic = "force-dynamic";
 
@@ -75,6 +76,8 @@ export default async function RoutesPage({ searchParams }: { searchParams: Promi
     redirect("/unauthorized");
   }
   const canReviewInventory = isAdminRole(profile);
+  const canPlan=canAccessPath({id:profile.id,role:profile.role,roles:profile.roles,canAddProducts:profile.can_add_products,teamMemberId:profile.team_member_id,activeStatus:profile.active_status},"/routes/new");
+  const prepared=canPlan?await loadPreparedRoutePreview(tripoliPreviewDay().date).catch(()=>null):null;
   const supabase = await getAuthenticatedSupabaseServerClient();
   if (!supabase) return <ErrorState title={t("Routes unavailable")} body={t("Supabase is not configured, so Snacky OS cannot load routes.")} />;
   const params = cleanSearchParams(await searchParams);
@@ -195,6 +198,7 @@ export default async function RoutesPage({ searchParams }: { searchParams: Promi
       <PageHeader title={locale === "ar" ? "الجولات" : "Routes"}
         subtitle={locale === "ar" ? "خطط جولات التعبئة، وعيّن المشغلين، وتابع مواقع الأجهزة." : "Plan refill routes, assign operators, and track machine stops."}
         action={<PrimaryButton href="/routes/new">{locale === "ar" ? "إنشاء جولة" : "Create route"}</PrimaryButton>} />
+      {prepared?<section className="rounded-xl border border-slate-200 bg-white p-4 space-y-2"><h2 className="font-semibold">{locale==="ar"?"جولة اليوم جاهزة للمراجعة":"Today’s automatic route is prepared"}</h2><p className="text-sm text-slate-600">{prepared.routeDate} · {prepared.plan.autoMachineIds.length} {locale==="ar"?"ماكينات":"machines"} · {prepared.plan.manualStopItems.reduce((sum,item)=>sum+item.quantity,0)} {locale==="ar"?"قطعة":"units"}</p><p className="text-sm text-slate-600">{locale==="ar"?"مقترح تلقائي، بدون حجز مخزون أو إسناد. يتم تحديثه عند المراجعة إذا لزم الأمر.":"Prepared automatically, not assigned or reserved. Refreshes if needed on review."}</p><PrimaryButton href="/routes/new?prepared=1">{locale==="ar"?"مراجعة وإسناد":"Review and assign"}</PrimaryButton></section>:null}
       <WorkspaceDisclosure title={locale==="ar"?"فلسفة العمل: المرونة والمسؤولية":"Work philosophy: freedom and accountability"}>
         <div className="space-y-2 text-sm">
           <p>{locale==="ar"?"نقيّم النتائج وجودة الخدمة، لا عدد ساعات العمل. نظّم وقتك بحرية مع الالتزام بمواعيد خدمة المواقع والمهام المسندة.":"We evaluate results and service quality, not hours spent. Organize your own time while meeting location service targets and assigned responsibilities."}</p>

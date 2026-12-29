@@ -3,6 +3,7 @@ import "server-only";
 import { buildMachineRefillForecasts, type RefillFillLine, type RefillMachine, type RefillStockHistory } from "@/lib/refill-forecast";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { ROUTE_RESERVATION_STATUSES } from "@/lib/route-workflow";
+import { prepareNightlyRoutePreview } from "@/lib/nightly-route-preview";
 
 type AutomationSettings = {
   enabled: boolean;
@@ -302,6 +303,9 @@ export async function runRefillRouteAutomation(now = new Date()) {
   if (pendingError) throw new Error(`Could not load pending refill queue: ${pendingError.message}`);
 
   const pending = (pendingRows ?? []) as QueueRow[];
+  let preparedPreviewId: string|null=null;
+  try { preparedPreviewId=(await prepareNightlyRoutePreview(now))?.id??null; }
+  catch(error){console.warn("[refill-automation] Scheduled preview unavailable; existing routes unchanged",error); }
 
   return {
     enabled: true,
@@ -312,5 +316,6 @@ export async function runRefillRouteAutomation(now = new Date()) {
     stopsAdded: 0,
     createdRoute: false,
     awaitingAdminAssignment: pending.length > 0,
+    preparedPreviewId,
   };
 }
