@@ -4,6 +4,10 @@ import { ROUTE_RESERVATION_STATUSES } from "@/lib/route-workflow";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { ensureFreshXyRoutePlanningData } from "@/lib/xy-vms-sync";
 import { ensureFreshXyLiveSales } from "@/lib/xy-live-sales-sync";
+import { loadHistoricalProductDemand } from "@/lib/auto-refill-commercial";
+import { demandRefillTargets, historicalProductRates, type DemandLane } from "@/lib/demand-refill-targets";
+import { findAssortmentOpportunities, type AssortmentLane, type AssortmentCandidate, type AssortmentOpportunity } from "@/lib/assortment-opportunities";
+import { buildProductEconomics, reviewLaneMix, type MerchandisingReview } from "@/lib/merchandising-review";
 
 type SmartPlanInput = {
   machineIds: string[];
@@ -11,6 +15,8 @@ type SmartPlanInput = {
   operatorId?: string | null;
   requestedBy?: string | null;
   excludeRouteId?: string | null;
+  deterministicOnly?: boolean;
+  demandBasedTargets?: boolean;
 };
 
 type ProductRow = {
@@ -72,6 +78,7 @@ type SlotRuleRow = {
   machine_slot_id: string;
   product_id: string;
   rule: "allowed" | "prohibited";
+  verified_capacity?: number | string | null;
 };
 
 type LocationRuleRow = {
@@ -136,6 +143,7 @@ type Candidate = {
   networkSalesUnits: number;
   salesTransactions: number;
   original: boolean;
+  reintroductionQuantity?: number;
 };
 
 type PlanTask = {
@@ -159,6 +167,9 @@ type PlanTask = {
   projectedQtyAtNextService: number;
   transitionFloorQty: number;
   candidates: Candidate[];
+  demandLimited?: boolean;
+  automaticPreview?: boolean;
+  coverageRisk?: number;
 };
 
 type AiDecision = {
@@ -236,6 +247,8 @@ export type SmartRoutePlanResult = {
     projectedQtyAtNextService: number;
     transitionFloorQty: number;
   }>;
+  assortmentOpportunities?: AssortmentOpportunity[];
+  merchandisingReview?: MerchandisingReview[];
   warnings: string[];
   freshness: {
     xyOutcome: string;
@@ -631,7 +644,9 @@ function fallbackDecision(task: PlanTask): AiDecision | null {
     selectedProductId: selected.productId,
     quantity: Math.min(task.neededQty, selected.availableUnits),
     reason: selected.original
-      ? "Kept the current product and limited the quantity to verified unreserved storage."
+      ? task.demandLimited
+        ? "Demand-based quantity covers the expected service interval plus safety buffer, limited to verified unreserved storage."
+        : "Kept the current product and limited the quantity to verified unreserved storage."
       : task.transitionMode === "replace_now"
         ? "Smart Route marked this lane for a product change because stock availability or verified local sales favor a stronger compatible SKU; use the highest-ranked substitute and do not mix products."
         : "Used the highest-ranked compatible in-stock substitute for the empty lane.",
@@ -704,7 +719,11 @@ function validateDecisions(tasks: PlanTask[], proposed: AiDecision[], startingAv
 
     const available = Math.max(0, remaining.get(candidate.productId) ?? 0);
     const requested = units(decision.quantity);
-    const quantity = Math.min(task.neededQty, requested || task.neededQty, available);
+    // Small trial quantities for compatible automatic-preview substitutions.
+    // Manual smart plans keep the existing quantity policy.
+    const substitutionCap = task.automaticPreview && !candidate.original ? (candidate.reintroductionQuantity ?? 3) : task.neededQty;
+    const stockLimitedQuantity = Math.min(task.neededQty, requested || task.neededQty, available);
+    const quantity = Math.min(stockLimitedQuantity, substitutionCap);
     if (quantity <= 0) {
       warnings.push(
         `HARD NO-EMPTY-LANE EXCEPTION: all compatible candidates were exhausted before ${task.machineName} slot ${task.slotCode} could be covered.`,
@@ -925,7 +944,7 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     supabase.from("routes").select("id, status").in("status", [...ROUTE_RESERVATION_STATUSES]),
     supabase.from("smart_route_product_profiles").select("product_id, fit_profile, substitution_group"),
     supabase.from("smart_route_machine_context").select("machine_id, location_type, location_label").in("machine_id", machineIds),
-    supabase.from("smart_route_slot_product_rules").select("machine_slot_id, product_id, rule"),
+    supabase.from("smart_route_slot_product_rules").select("machine_slot_id, product_id, rule, verified_capacity"),
     supabase.from("smart_route_location_product_rules").select("machine_id, location_id, location_type, product_id, rule, score_adjustment"),
     supabase.rpc("snacky_smart_route_demand_signals", { p_days: 21 }),
     supabase.rpc("snacky_smart_route_sales_signals", { p_days: 21 }),
@@ -1045,6 +1064,105 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
   const tasks: PlanTask[] = [];
   let latestStockAt: string | null = null;
   const SLOT_STALE_LAG_MS = 30 * 60 * 1000;
+  const automaticMaxAgeMs = 2 * 60 * 60 * 1000;
+  const demandTargets = new Map<string,{take:number;rate:number;coverageRisk:number}>();
+  const productTargets = new Map<string,number>();
+  let historicalRates = new Map<string,number>();
+  let productEconomics: ReturnType<typeof buildProductEconomics> = new Map();
+  if (input.demandBasedTargets) {
+    try {
+      const history = await loadHistoricalProductDemand(machineIds,tripoliServiceDate(now.toISOString()) ?? input.routeDate);
+      historicalRates = historicalProductRates(history.demand,history.currentMonth);
+      productEconomics = buildProductEconomics(history.demand,history.currentMonth);
+      const rates = historicalRates;
+      const groups = new Map<string,{machineId:string;lanes:DemandLane[]}>();
+      for (const stock of stockRows) {
+        if (!stock.machine_id || !stock.slot_code || !stock.product_id || !productById.has(stock.product_id) || stock.current_qty == null) continue;
+        const captured = Date.parse(stock.captured_at ?? "");
+        const machineLatestAt = latestCaptureByMachine.get(stock.machine_id) ?? 0;
+        if (!Number.isFinite(captured) || now.getTime()-captured>automaticMaxAgeMs || captured>now.getTime()+60000 || machineLatestAt-captured>SLOT_STALE_LAG_MS) continue;
+        const laneKey = `${stock.machine_id}:${stock.slot_code}`;
+        const capacity = units(stock.capacity) || units(slotByKey.get(laneKey)?.capacity);
+        if (capacity<=0) continue;
+        const key = `${stock.machine_id}:${stock.product_id}`;
+        const group=groups.get(key)??{machineId:stock.machine_id,lanes:[]};
+        if (!group.lanes.some(lane=>lane.key===laneKey)) group.lanes.push({key:laneKey,current:units(stock.current_qty),capacity});
+        groups.set(key,group);
+      }
+      let known=0;
+      for (const [key,group] of groups) {
+        const historicalRate=rates.get(key);
+        if (historicalRate===undefined) continue;
+        // Recent positive depletion or sales may indicate a spike. Do not lower a
+        // historically observed rate using incomplete live transaction coverage.
+        const rate=Math.max(historicalRate,(demand.machine.get(key)??0)/21,(sales.machine.get(key)??0)/21);
+        const interval=serviceIntervals.get(group.machineId)??3;
+        const target=demandRefillTargets(group.lanes,rate,interval);
+        productTargets.set(key,target.target);
+        const current=group.lanes.reduce((sum,lane)=>sum+lane.current,0);
+        const coverageRisk=rate/Math.max(1,current);
+        for(const [laneKey,take] of target.take) demandTargets.set(laneKey,{take,rate,coverageRisk});
+        known++;
+      }
+      // Demand is used to rank scarce stock, not to leave ordinary top-ups behind.
+      warnings.push(`FULL REFILL POLICY: ${known} machine-product groups have demand history for prioritization. Normal refills use physical lane capacity and verified storage.`);
+    } catch(error) {
+      console.warn("[smart-route] Demand targets unavailable; retaining conservative capacity targets",error);
+      warnings.push("Historical product demand unavailable; automatic preview retains conservative full-refill quantities. Review load before assigning.");
+    }
+  }
+
+  const assortmentLanes: AssortmentLane[] = [];
+  const assortmentCandidates: AssortmentCandidate[] = [];
+  const merchandisingCandidates: AssortmentCandidate[] = [];
+  const freshLaneKeys = new Set<string>();
+  const laneCounts = new Map<string,{count:number;capacity:number}>();
+  if (input.demandBasedTargets) {
+    for (const row of stockRows) {
+      if (!row.machine_id || !row.slot_code || !row.product_id || row.current_qty == null) continue;
+      const laneKey=`${row.machine_id}:${row.slot_code}`;
+      const captured=Date.parse(row.captured_at??"");
+      if(!Number.isFinite(captured)||now.getTime()-captured>automaticMaxAgeMs||captured>now.getTime()+60000||(latestCaptureByMachine.get(row.machine_id)??0)-captured>SLOT_STALE_LAG_MS||freshLaneKeys.has(laneKey))continue;
+      const cap=units(row.capacity)||units(slotByKey.get(laneKey)?.capacity);
+      if(cap<=0)continue;
+      freshLaneKeys.add(laneKey);
+      const key=`${row.machine_id}:${row.product_id}`;
+      const group=laneCounts.get(key)??{count:0,capacity:0};group.count++;group.capacity+=cap;laneCounts.set(key,group);
+    }
+    const seenConfigured=new Set(stockRows.filter(row=>row.machine_id&&row.product_id).map(row=>`${row.machine_id}:${row.product_id}`));
+    for(const row of stockRows){
+      if(!row.machine_id||!row.slot_code||!row.product_id||!freshLaneKeys.has(`${row.machine_id}:${row.slot_code}`))continue;
+      const machine=machineById.get(row.machine_id),product=productById.get(row.product_id);
+      if(!machine||!product)continue;
+      const laneKey=`${row.machine_id}:${row.slot_code}`,key=`${row.machine_id}:${row.product_id}`;
+      const slot=slotByKey.get(laneKey);
+      const cap=units(row.capacity)||units(slot?.capacity);
+      const group=laneCounts.get(key);
+      if(!group)continue;
+      assortmentLanes.push({machineId:row.machine_id,machineName:machine.name??machine.id,slotCode:row.slot_code,productId:row.product_id,productName:product.name,currentQty:units(row.current_qty),capacity:cap,productLaneCount:group.count,remainingCapacity:group.capacity-cap,originalAvailable:availableByProduct.get(row.product_id)??0,protectedTarget:productTargets.get(key)??null});
+      const relation=firstRelation(machine.location),ctx=contextByMachine.get(machine.id);
+      const locationId=String(relation?.id??machine.location_id??"")||null;
+      const locationType=String(ctx?.location_type??relation?.location_type??"")||null;
+      const rules=slot?slotRules.filter(r=>r.machine_slot_id===slot.id):[];
+      const evidence=new Map<string,{observations:number;allowed:boolean}>();
+      for(const h of fitHistory)if(h.machine_id===row.machine_id&&h.slot_code===row.slot_code)evidence.set(h.product_id,{observations:units(h.observations),allowed:false});
+      for(const r of rules)if(r.rule==="allowed")evidence.set(r.product_id,{observations:evidence.get(r.product_id)?.observations??0,allowed:true});
+      for(const [id,proof] of evidence){
+        const candidate=productById.get(id);
+        if(!candidate||rules.some(r=>r.product_id===id&&r.rule==="prohibited")||locationRuleFor(locationRules,machine.id,locationId,locationType,id)?.rule==="prohibited")continue;
+        const verifiedCapacity=units(rules.find(r=>r.product_id===id&&r.rule==="allowed")?.verified_capacity)||undefined;
+        const option={machineId:row.machine_id,slotCode:row.slot_code,productId:id,productName:candidate.name,available:availableByProduct.get(id)??0,observations:proof.observations,explicitAllowed:proof.allowed,localDailyRate:historicalRates.get(`${row.machine_id}:${id}`)??0,verifiedCapacity};
+        if(!seenConfigured.has(`${row.machine_id}:${id}`))assortmentCandidates.push(option);
+        // Do not treat a stale configured lane as a confirmed absent SKU.
+        if(!seenConfigured.has(`${row.machine_id}:${id}`)||laneCounts.has(`${row.machine_id}:${id}`))merchandisingCandidates.push(option);
+      }
+    }
+  }
+  const allAssortmentOpportunities=findAssortmentOpportunities(assortmentLanes,assortmentCandidates);
+  const merchandisingReview=input.demandBasedTargets?reviewLaneMix(assortmentLanes,merchandisingCandidates,productEconomics,serviceIntervals,allAssortmentOpportunities):[];
+  const reviewLaneKeys=new Set(merchandisingReview.map(o=>`${o.machineId}:${o.slotCode}`));
+  const assortmentOpportunities=allAssortmentOpportunities.filter(o=>o.mode==="empty_lane"||!reviewLaneKeys.has(`${o.machineId}:${o.slotCode}`));
+  const reintroductionByLane=new Map(assortmentOpportunities.filter(o=>o.mode==="empty_lane").map(o=>[`${o.machineId}:${o.slotCode}`,o]));
 
   for (const stock of stockRows) {
     if (!stock.machine_id || !stock.slot_code || !stock.product_id) continue;
@@ -1059,9 +1177,16 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
       continue;
     }
 
+    if (input.demandBasedTargets && (stock.current_qty == null || now.getTime()-rowCapturedAt>automaticMaxAgeMs || rowCapturedAt>now.getTime()+60000)) {
+      warnings.push(`Skipped unverified or older-than-two-hour automatic lane ${stock.slot_code} on ${machine.name ?? machine.id}.`);
+      continue;
+    }
     const currentQty = units(stock.current_qty);
     const capacity = units(stock.capacity) || units(slotByKey.get(`${stock.machine_id}:${stock.slot_code}`)?.capacity);
-    const refillNeededQty = Math.max(0, capacity - currentQty);
+    const fullRefillNeededQty = Math.max(0, capacity - currentQty);
+    const demandTarget = demandTargets.get(`${stock.machine_id}:${stock.slot_code}`);
+    const refillNeededQty = fullRefillNeededQty;
+    const reintroduction = reintroductionByLane.get(`${stock.machine_id}:${stock.slot_code}`);
     if (capacity <= 0) continue;
     if (stock.captured_at && (!latestStockAt || Date.parse(stock.captured_at) > Date.parse(latestStockAt))) latestStockAt = stock.captured_at;
 
@@ -1079,7 +1204,7 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     const exactMachineSales = sales.machine.get(`${machine.id}:${product.id}`) ?? 0;
     const exactMachineDemand = demand.machine.get(`${machine.id}:${product.id}`) ?? 0;
     const velocityUnits21d = useTransactionSales && exactMachineSales > 0 ? exactMachineSales : exactMachineDemand;
-    const dailyVelocity = velocityUnits21d / 21;
+    const dailyVelocity = demandTarget?.rate ?? velocityUnits21d / 21;
     const expectedDepletionBeforeNextService = Math.max(0, Math.ceil(dailyVelocity * serviceIntervalDays));
     const transitionFloorQty = Math.max(2, Math.ceil(capacity * 0.5));
     const projectedQtyAtNextService = Math.max(0, currentQty - expectedDepletionBeforeNextService);
@@ -1123,6 +1248,9 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
         const historicallySeen = fitSeen.has(`${machine.id}:${stock.slot_code}:${candidate.id}`);
 
         if (!original) {
+          // A known capacity change must be reviewed, not silently dispatched.
+          const verifiedCapacity=units(explicitRulesForSlot.find(r=>r.product_id===candidate.id&&r.rule==="allowed")?.verified_capacity);
+          if(input.demandBasedTargets&&verifiedCapacity>0&&verifiedCapacity!==capacity)return null;
           if (!preliminaryAllowSubstitution) return null;
           // Names, categories and AI guesses are not physical fit evidence.
           // Only owner-approved slot rules or a recorded previous fit in this
@@ -1184,10 +1312,18 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
           networkSalesUnits: networkSales,
           salesTransactions,
           original,
+          reintroductionQuantity: reintroduction?.toProductId===candidate.id ? reintroduction.quantity : undefined,
         };
       })
       .filter((row): row is Candidate => Boolean(row))
       .sort((a, b) => {
+        // Preserve the current SKU when available in the automatic pilot; do not
+        // re-merchandise merely because a different product scores better.
+        if (input.demandBasedTargets) {
+          const aPreferred=Boolean(a.reintroductionQuantity),bPreferred=Boolean(b.reintroductionQuantity);
+          if(aPreferred!==bPreferred)return aPreferred?-1:1;
+          if(a.original!==b.original)return a.original?-1:1;
+        }
         const aCoverage = Math.min(1, a.availableUnits / Math.max(1, candidateCoverageTarget));
         const bCoverage = Math.min(1, b.availableUnits / Math.max(1, candidateCoverageTarget));
         const aEffectiveScore = a.score + aCoverage * 20;
@@ -1251,6 +1387,9 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
       projectedQtyAtNextService,
       transitionFloorQty,
       candidates: taskCandidates,
+      demandLimited: false,
+      automaticPreview: input.demandBasedTargets,
+      coverageRisk: demandTarget?.coverageRisk,
     });
   }
 
@@ -1258,6 +1397,13 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
   // lanes first so available substitutes cover sellable space before topping up lanes that
   // already contain product. Within the same urgency class, prioritize stronger local demand.
   tasks.sort((a, b) => {
+    // For a scarce SKU, actual machine-level days of coverage can outweigh an
+    // empty duplicate lane that already has plenty of the product elsewhere.
+    if (input.demandBasedTargets) {
+      const riskScore = (task: PlanTask) => task.coverageRisk ?? (task.transitionMode === "empty_lane" ? 1 : 0);
+      const risk = riskScore(b) - riskScore(a);
+      if (risk !== 0) return risk;
+    }
     const priority = { empty_lane: 3, replace_now: 2, none: 1 } as const;
     const urgency = priority[b.transitionMode] - priority[a.transitionMode];
     if (urgency !== 0) return urgency;
@@ -1280,6 +1426,8 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
       manualStopItems: [],
       slotAssignments: [],
       substitutions: [],
+      assortmentOpportunities,
+      merchandisingReview,
       warnings: compactPlanWarnings(warnings),
       freshness: {
         xyOutcome: xyRefresh.outcome,
@@ -1296,7 +1444,7 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
   const AI_TASK_BATCH_SIZE = 40;
   const MAX_AI_BATCHES = 2;
   const aiBatches: PlanTask[][] = [];
-  for (let offset = 0; offset < tasks.length && aiBatches.length < MAX_AI_BATCHES; offset += AI_TASK_BATCH_SIZE) {
+  for (let offset = 0; !input.deterministicOnly && offset < tasks.length && aiBatches.length < MAX_AI_BATCHES; offset += AI_TASK_BATCH_SIZE) {
     aiBatches.push(tasks.slice(offset, offset + AI_TASK_BATCH_SIZE));
   }
   // AI may explain up to 80 top-priority lanes in parallel; all other lanes
@@ -1359,6 +1507,8 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     manualStopItems,
     slotAssignments,
     substitutions,
+    assortmentOpportunities,
+    merchandisingReview,
   };
   const { error: auditError } = await supabase.from("smart_route_plan_audits").insert({
     requested_by: input.requestedBy ?? null,
@@ -1388,6 +1538,8 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     manualStopItems,
     slotAssignments,
     substitutions,
+    assortmentOpportunities,
+    merchandisingReview,
     warnings: compactPlanWarnings(warnings),
     freshness: {
       xyOutcome: xyRefresh.outcome,

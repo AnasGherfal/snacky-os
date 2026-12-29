@@ -162,6 +162,8 @@ type SmartPlanResponse = {
   demandSource: "xy_live_sales" | "xy_live_sales_plus_stock_depletion" | "xy_stock_depletion";
   manualStopItems: ManualStopItem[];
   substitutions: SmartPlanSubstitution[];
+  merchandisingReview?: Array<{machineId:string;machineName:string;slotCode:string;fromProductName:string;toProductName:string;currentQty:number;quantity:number;kind:"expand_seller"|"return_product";reason:string;laneCapacity:number;currentProductCapacity:number;proposedProductCapacity:number;forecastTarget:number}>;
+  assortmentOpportunities?: Array<{machineId:string;machineName:string;slotCode:string;fromProductName:string;toProductName:string;currentQty:number;quantity:number;mode:"empty_lane"|"owner_review";reason:string}>;
   warnings: string[];
   freshness: {
     xyOutcome: string;
@@ -1226,9 +1228,10 @@ export function RouteCreateForm({
     }
   };
 
-  const generateSmartPlan = async () => {
-    if (!machineIds.length) return showStepError(tr(locale, "Choose at least one machine before generating a smart plan.", "اختر جهازًا واحدًا على الأقل قبل إنشاء الخطة الذكية."));
-    if (creationMode !== "full") return showStepError(tr(locale, "Smart planning requires a full route.", "التخطيط الذكي يتطلب جولة كاملة."));
+  const generateSmartPlan = async (autoSelect = false) => {
+    if (autoSelect && (machineIds.length || manualStopItems.length) && !window.confirm(tr(locale,"Replace the current draft with the automatic preview?","هل تريد استبدال المسودة الحالية بالمعاينة التلقائية؟"))) return;
+    if (!machineIds.length && !autoSelect) return showStepError(tr(locale, "Choose at least one machine before generating a smart plan.", "اختر جهازًا واحدًا على الأقل قبل إنشاء الخطة الذكية."));
+    if (creationMode !== "full" && !autoSelect) return showStepError(tr(locale, "Smart planning requires a full route.", "التخطيط الذكي يتطلب جولة كاملة."));
 
     setSmartPlanning(true);
     setError("");
@@ -1241,6 +1244,7 @@ export function RouteCreateForm({
         body: JSON.stringify({
           machineIds,
           routeDate,
+          autoSelect,
           operatorId: assignmentMode === "assigned" ? operatorId : null,
         }),
       });
@@ -1248,10 +1252,20 @@ export function RouteCreateForm({
       if (!response.ok) throw new Error(result.error || "Could not generate the smart route plan.");
 
       const plan = result as SmartPlanResponse;
+      const plannedMachines: string[] = autoSelect && Array.isArray(result.autoMachineIds) ? result.autoMachineIds.filter((id:unknown):id is string=>typeof id==="string" && machines.some(m=>m.id===id)) : machineIds;
+      if (autoSelect && (!plannedMachines.length || !operators.some(o=>o.id===result.autoOperatorId))) throw new Error("Automatic selection is not available in the current route catalog. Refresh and retry.");
       const safeItems = Array.isArray(plan.manualStopItems)
-        ? plan.manualStopItems.filter((item) => machineIds.includes(String(item.machineId ?? "")) && unitQuantity(item.quantity) > 0)
+        ? plan.manualStopItems.filter((item) => plannedMachines.includes(String(item.machineId ?? "")) && unitQuantity(item.quantity) > 0)
         : [];
 
+      if (autoSelect) {
+        if (!safeItems.length) throw new Error("No safe refill quantities found.");
+        setMachineIds(plannedMachines);
+        setOperatorId(result.autoOperatorId);
+        setAssignmentMode("assigned");
+        setCreationMode("full");
+        setManualMachineId(plannedMachines[0]);
+      }
       setManualStopItems(safeItems);
       setRecommendationKeys([]);
       setFinalTakeByRecommendationGroup({});
@@ -1652,10 +1666,13 @@ export function RouteCreateForm({
 
       {builderStep === "details" ? (
       <>
+      <FormSection title={tr(locale,"Automatic route preview","معاينة الجولة التلقائية")} description={tr(locale,"Select a date below. Snacky ranks eligible machines by demand, estimated profit at risk and current stock, using the configured stop limit. It selects the default operator and available products. Check vehicle capacity before assigning.","اختر التاريخ أدناه. يرتب سناكي الماكينات المؤهلة حسب الطلب والربح المعرض للفقد والمخزون والحد المحدد للجولة، ويختار المشغل الافتراضي والمنتجات المتوفرة. تحقق من حمولة السيارة قبل الإسناد.")}>
+        <button type="button" className="btn-primary" disabled={saving || smartPlanning || uncertainRouteSave || !fullRouteAvailable || xyRefreshStatus==="refreshing"} onClick={()=>void generateSmartPlan(true)}>{smartPlanning?tr(locale,"Calculating…","جارٍ الحساب…"):tr(locale,"Plan machines and products automatically","خطط الماكينات والمنتجات تلقائيًا")}</button>
+      </FormSection>
       <FormSection title="Route overview">
         <div className="grid gap-4 md:grid-cols-2">
           <FormField label="Route date" required>
-            <input type="date" value={routeDate} onChange={(event) => setRouteDate(event.target.value)} className="field-input" required disabled={saving} />
+            <input type="date" value={routeDate} onChange={(event) => setRouteDate(event.target.value)} className="field-input" required disabled={saving || smartPlanning} />
           </FormField>
           <FormField label="Assignment">
             <div className="grid gap-2 sm:grid-cols-2">
@@ -1793,6 +1810,29 @@ export function RouteCreateForm({
                     <div className="mt-0.5 text-xs text-slate-600">{item.reason}</div>
                   </div>
                 ))}
+              </div>
+            ) : null}
+            {smartPlan.assortmentOpportunities?.length ? (
+              <div className="mt-3 space-y-2 rounded-xl border border-emerald-200 bg-white p-3">
+                <div className="font-semibold text-emerald-900">{tr(locale,"Available products missing from this machine","منتجات متوفرة غير موجودة في الماكينة")}</div>
+                <p className="text-xs text-slate-600">{tr(locale,"Lane-fit history and warehouse stock identify these opportunities. Only changes listed in the actual substitutions above are included in the draft. Other suggestions require review; quantities are not reserved.","هذه فرص مبنية على تاريخ ملاءمة الفتحات والمخزون. التغييرات المدرجة في البدائل أعلاه فقط ضمن المسودة. باقي المقترحات تحتاج مراجعة والكميات غير محجوزة.")}</p>
+                {smartPlan.assortmentOpportunities.map(item=><div key={`${item.machineId}:${item.slotCode}`} className="border-t border-slate-200 pt-2 text-xs text-slate-700">
+                  <div className="font-semibold">{item.machineName} · {tr(locale,"Slot","الفتحة")} {item.slotCode}: {item.fromProductName} → {item.toProductName}</div>
+                  <div>{item.mode==="owner_review"?tr(locale,"Owner review only","مراجعة المالك فقط"):tr(locale,"Empty-lane opportunity","فرصة فتحة فارغة")} · {tr(locale,"Up to","حتى")} {item.quantity} · {tr(locale,"Current units","الكمية الحالية")}: {item.currentQty}</div>
+                  <div>{item.reason}</div>
+                </div>)}
+              </div>
+            ) : null}
+            {smartPlan.merchandisingReview?.length ? (
+              <div className="mt-3 space-y-2 rounded-xl border border-blue-200 bg-white p-3">
+                <div className="font-semibold text-blue-950">{tr(locale,"Product mix review","مراجعة تشكيلة المنتجات")}</div>
+                <p className="text-xs text-slate-600">{tr(locale,"Suggestions only — not included in pickup or machine changes. Historical sales and profit are estimates, not measured per-lane performance.","مقترحات فقط — غير مدرجة في التحميل أو تغييرات الماكينة. المبيعات والأرباح التاريخية تقديرية وليست قياساً لكل فتحة.")}</p>
+                {smartPlan.merchandisingReview.map(item=><div key={`${item.machineId}:${item.slotCode}`} className="border-t border-slate-200 pt-2 text-xs text-slate-700">
+                  <div className="font-semibold">{item.machineName} · {tr(locale,"Slot","الفتحة")} {item.slotCode}: {item.fromProductName} → {item.toProductName}</div>
+                  <div>{item.kind==="expand_seller"?tr(locale,"Consider an extra lane","اقتراح فتحة إضافية"):tr(locale,"Consider returning product","اقتراح إعادة المنتج")} · {tr(locale,"Full lane","فتحة كاملة")}: {item.laneCapacity} · {tr(locale,"Current units","الكمية الحالية")}: {item.currentQty}</div>
+                  <div>{tr(locale,"Forecast target","الطلب المتوقع")}: {item.forecastTarget} · {tr(locale,"Actual product capacity","سعة المنتج الفعلية")}: {item.currentProductCapacity} → {item.proposedProductCapacity}</div>
+                  <div>{item.reason}</div>
+                </div>)}
               </div>
             ) : null}
             {smartPlan.warnings.length ? (
