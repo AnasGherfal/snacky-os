@@ -648,6 +648,11 @@ export async function POST(request: Request) {
   if (!stopsOnly && !stockByProduct.size) return jsonError("Planned machine refill quantities must be greater than zero.");
   if (!selectedMachineIds.length) return jsonError("Choose at least one machine stop with a planned refill quantity greater than zero.");
 
+  // Reject a stale browser draft that references a deactivated machine.
+  const activeMachines=await planningReadClient.from("machines").select("id").in("id",selectedMachineIds).eq("status","active");
+  if(activeMachines.error)return jsonError("Could not verify machine service status.",500);
+  if((activeMachines.data??[]).length!==selectedMachineIds.length)return jsonError("A selected machine is no longer in service. Refresh the route and review the selected stops.",409);
+
   let availableUnitsByProduct = new Map<string, number>();
   if (!stopsOnly) {
     const stockValidation = await validateRouteStock(planningReadClient, stockByProduct);

@@ -5,7 +5,7 @@ import { getSupabaseAdminClient } from "@/lib/supabase-server";
 export type Demand = {machineId:string; productId:string; month:string; days:number; units:number; profit:number};
 type Stock = {machineId:string; productId:string; units:number};
 export type VisitStock=Stock&{capacity:number;capturedAt:string;consumerFamily?:string|null};
-export type VisitSignal=CommercialSignal&{expectedShortfallUnits:number;hasDemandEvidence:boolean;stockPercent:number;snapshotAt:string;shortfallByProduct:Record<string,number>;rawSkuShortfallUnits:number;rawSkuProfitAtRisk:number;substitutionRecoveryUnits:number};
+export type VisitSignal=CommercialSignal&{expectedShortfallUnits:number;hasDemandEvidence:boolean;stockPercent:number;snapshotAt:string;shortfallByProduct:Record<string,number>;rawSkuShortfallUnits:number;rawSkuProfitAtRisk:number;substitutionRecoveryUnits:number;forecastSkus:ForecastSku[]};
 export type CommercialSignal = {dailyUnits:number;dailyGrossProfit:number;grossProfitAtRisk:number};
 
 export function buildCommercialSignals(demand: Demand[], stock: Stock[], currentMonth: string): Map<string,CommercialSignal> {
@@ -52,7 +52,7 @@ export function consumerFlavorFamily(name:string):string|null{
   if(/^spuds\s+(cheese twist|hot sriracha|lime fusion|prime ribs|worcester sauce)(?:\s+25g)?$/.test(n))return "spuds-standard-flavors";
   return null;
 }
-type ForecastSku={pid:string;family:string|null;demand:number;stock:number;margin:number};
+export type ForecastSku={pid:string;family:string|null;demand:number;stock:number;margin:number};
 type ForecastLoss={units:number;profit:number;byProduct:Record<string,number>};
 // Estimate demand substitution conservatively, not as confirmed customer
 // behavior. At most half the unavailable units can switch to another flavor.
@@ -75,6 +75,22 @@ export function flavorAdjustedLoss(skus:ForecastSku[],recoveryFraction=0.5):Fore
     out.byProduct[s.pid]=s.missing-recovered;
   }
   return out;
+}
+
+// Re-score actual pickup instead of treating any small top-up as a prevented shortage.
+// Unknown demand for a new SKU does not invent recovery; deduct returned old stock.
+export function estimatePickupBenefit(skus:ForecastSku[],items:Array<{productId:string;quantity:number;slotAllocations?:Array<{substituted:boolean;from_product_id:string;return_current_qty:number}>}>){
+  const delta=new Map<string,number>();
+  for(const item of items){
+    if(!Number.isFinite(item.quantity)||item.quantity<=0)continue;
+    delta.set(item.productId,(delta.get(item.productId)??0)+item.quantity);
+    for(const a of item.slotAllocations??[])if(a.substituted&&Number.isFinite(a.return_current_qty)&&a.return_current_qty>0){
+      delta.set(a.from_product_id,(delta.get(a.from_product_id)??0)-a.return_current_qty);
+    }
+  }
+  const before=flavorAdjustedLoss(skus);
+  const after=flavorAdjustedLoss(skus.map(s=>({...s,stock:Math.max(0,s.stock+(delta.get(s.pid)??0))})));
+  return {recoveredUnits:Math.max(0,before.units-after.units),protectedProfit:Math.max(0,before.profit-after.profit),remainingRisk:after.profit};
 }
 
 // Forecast individual demand, then estimate net losses after comparable flavor
@@ -101,7 +117,7 @@ export function buildVisitSignals(demand:Demand[],stock:VisitStock[],currentMont
     m.units+=r.units;m.profit+=Math.max(0,r.profit);months.set(r.month,m);monthly.set(key,months);
   }
   const out=new Map<string,VisitSignal>();
-  for(const [id,s] of byMachine)out.set(id,{dailyUnits:0,dailyGrossProfit:0,grossProfitAtRisk:0,expectedShortfallUnits:0,hasDemandEvidence:false,stockPercent:100*s.units/s.capacity,snapshotAt:s.snapshotAt,shortfallByProduct:{},rawSkuShortfallUnits:0,rawSkuProfitAtRisk:0,substitutionRecoveryUnits:0});
+  for(const [id,s] of byMachine)out.set(id,{dailyUnits:0,dailyGrossProfit:0,grossProfitAtRisk:0,expectedShortfallUnits:0,hasDemandEvidence:false,stockPercent:100*s.units/s.capacity,snapshotAt:s.snapshotAt,shortfallByProduct:{},rawSkuShortfallUnits:0,rawSkuProfitAtRisk:0,substitutionRecoveryUnits:0,forecastSkus:[]});
   for(const [key,months] of monthly){
     let units=0,profit=0,weights=0,mid="",pid="";
     for(const [month,m] of months){const w=month===currentMonth?.6:.4;units+=w*m.units/m.days;profit+=w*m.profit/m.days;weights+=w;mid=m.machineId;pid=m.productId;}
@@ -121,6 +137,7 @@ export function buildVisitSignals(demand:Demand[],stock:VisitStock[],currentMont
     const row=out.get(mid);
     if(!row)continue;
     const adjusted=flavorAdjustedLoss(skus);
+    row.forecastSkus=skus;
     row.expectedShortfallUnits=adjusted.units;
     row.grossProfitAtRisk=adjusted.profit;
     row.shortfallByProduct=adjusted.byProduct;

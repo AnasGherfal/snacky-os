@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, FormEvent, KeyboardEvent, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { tripoliRouteDate } from "@/lib/tripoli-route-date";
 import { DraftRestoreBanner, DraftSaveStatus, useDraftKey, useLocalDraft } from "@/components/LocalDraft";
 import { ProductThumbnail } from "@/components/ProductThumbnail";
 import Link from "next/link";
@@ -165,6 +166,7 @@ type SmartPlanResponse = {
   merchandisingReview?: Array<{machineId:string;machineName:string;slotCode:string;fromProductName:string;toProductName:string;currentQty:number;quantity:number;kind:"expand_seller"|"return_product";reason:string;laneCapacity:number;currentProductCapacity:number;proposedProductCapacity:number;forecastTarget:number}>;
   assortmentOpportunities?: Array<{machineId:string;machineName:string;slotCode:string;fromProductName:string;toProductName:string;currentQty:number;quantity:number;mode:"empty_lane"|"owner_review";reason:string}>;
   warnings: string[];
+  autoDemandRisk?: Array<{machineId:string;name:string;stockPercent:number|null;lastCompletedAt:string|null;estimatedNetProfitAtRisk:number|null;rawSkuProfitAtRisk:number|null;protectedProfit:number|null;selected:boolean;pickupUnits:number;reason:string}>;
   freshness: {
     xyOutcome: string;
     latestStockAt: string | null;
@@ -1232,6 +1234,7 @@ export function RouteCreateForm({
   };
 
   const generateSmartPlan = async (autoSelect = false) => {
+    if (autoSelect && ![tripoliRouteDate(),tripoliRouteDate(new Date(),1)].includes(routeDate)) return showStepError(tr(locale,`Choose ${tripoliRouteDate()} or ${tripoliRouteDate(new Date(),1)} (Tripoli time).`,`اختر ${tripoliRouteDate()} أو ${tripoliRouteDate(new Date(),1)} بتوقيت طرابلس.`));
     if (autoSelect && (machineIds.length || manualStopItems.length) && !window.confirm(tr(locale,"Replace the current draft with the automatic preview?","هل تريد استبدال المسودة الحالية بالمعاينة التلقائية؟"))) return;
     if (!machineIds.length && !autoSelect) return showStepError(tr(locale, "Choose at least one machine before generating a smart plan.", "اختر جهازًا واحدًا على الأقل قبل إنشاء الخطة الذكية."));
     if (creationMode !== "full" && !autoSelect) return showStepError(tr(locale, "Smart planning requires a full route.", "التخطيط الذكي يتطلب جولة كاملة."));
@@ -1787,6 +1790,17 @@ export function RouteCreateForm({
                   : "تستخدم المخزون المؤكد غير المحجوز، وفتحات XY الحالية، وحركة المخزون، وقواعد الملاءمة والموقع، وتاريخ التعبئة. لا يتم حجز أي مخزون حتى تنشئ الجولة.",
               )}
             </p>
+            {smartPlan.autoDemandRisk?.length ? (
+              <details open className="mt-3 rounded-xl border border-slate-200 bg-white p-3 text-slate-900">
+                <summary className="cursor-pointer font-semibold">{tr(locale,"Why these machines?","لماذا هذه الماكينات؟")}</summary>
+                <p className="mt-1 text-xs text-slate-600">{tr(locale,"Historical demand estimate, adjusted for comparable flavors. Protected gross profit is based on the proposed pickup, not guaranteed revenue or net profit after travel. Figures describe the original preview, not subsequent manual edits.","تقدير للطلب التاريخي مع مراعاة النكهات البديلة. الربح المتوقع حمايته يعتمد على التحميل المقترح وليس إيراداً مضموناً أو صافي ربح بعد النقل. الأرقام تخص المعاينة الأصلية قبل التعديلات اليدوية.")}</p>
+                {[...smartPlan.autoDemandRisk].sort((a,b)=>Number(b.selected)-Number(a.selected)||(b.estimatedNetProfitAtRisk??-1)-(a.estimatedNetProfitAtRisk??-1)).map(m=><div key={m.machineId} className="mt-2 border-t border-slate-200 pt-2 text-xs">
+                  <div className="flex flex-wrap justify-between gap-1 font-semibold"><span>{m.name}</span><span>{m.selected?tr(locale,"Refill","تعبئة"):tr(locale,"Deferred / review","تأجيل / مراجعة")}</span></div>
+                  <div>{tr(locale,"Stock","المخزون")}: {m.stockPercent===null?"—":m.stockPercent.toFixed(1)+"%"} · {tr(locale,"Forecast risk","الربح المعرض للفقد")}: {m.estimatedNetProfitAtRisk===null?"—":m.estimatedNetProfitAtRisk.toFixed(2)+" LYD"}{m.selected?" · "+tr(locale,"Pickup","التحميل")+": "+m.pickupUnits+" · "+tr(locale,"Protected","المتوقع حمايته")+": "+(m.protectedProfit===null?"—":m.protectedProfit.toFixed(2)+" LYD"):""}</div>
+                  <div className="text-slate-600">{m.reason}</div>
+                </div>)}
+              </details>
+            ):null}
             {smartPlan.substitutions.length ? (
               <div className="mt-3 space-y-2">
                 <div className="text-xs font-semibold uppercase tracking-wide text-violet-700">{tr(locale, "Suggested substitutions", "البدائل المقترحة")}</div>

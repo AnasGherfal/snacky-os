@@ -86,11 +86,11 @@ export function selectAutoRefillMachines(rows: AutoRefillCandidate[], routeDate:
     const reason = row.status !== "active" ? "Inactive machine"
       : row.blocked ? "Already assigned or completed on the requested date"
       : !opening.eligible ? opening.reason ?? "Site opening unconfirmed"
+      : !Number.isFinite(age) || age < -60000 || age > 2 * 60 * 60 * 1000 ? "XY snapshot missing or older than two hours"
       : row.actionDate > routeDate || !urgencyRank[row.urgency] ? "Not due yet"
       : row.visitNeed && !row.visitNeed.criticalStock && row.visitNeed.expectedShortfallUnits<1 && row.visitNeed.hasDemandEvidence ? "Can wait: no material predicted product shortage before next service"
       : row.visitNeed && !row.visitNeed.criticalStock && !row.visitNeed.hasDemandEvidence && row.urgency!=="fill_now" ? "Insufficient demand evidence; monitor instead of an automatic visit"
       : !materialVisitBenefit(row) ? "Can wait: predicted shortage is small relative to normal daily sales; reassess next planning cycle"
-      : !Number.isFinite(age) || age < -60000 || age > 2 * 60 * 60 * 1000 ? "XY snapshot missing or older than two hours"
       : null;
     if (reason) excluded.push({ machineId: row.machineId, name: row.name, reason });
     return !reason;

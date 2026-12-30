@@ -29,7 +29,7 @@ test("commercial priority does not bypass opening days or duplicate route protec
  assert.deepEqual(result.machineIds,["valid"]);
 });
 const commercialSrc=fs.readFileSync(new URL("../src/lib/auto-refill-commercial.ts",import.meta.url),"utf8").split("export async function loadCommercialSignals")[0].replace(/^import .*;$/m,"");
-const {buildCommercialSignals,buildVisitSignals,flavorAdjustedLoss,consumerFlavorFamily}=await import("data:text/javascript;base64,"+Buffer.from(stripTypeScriptTypes(commercialSrc)).toString("base64"));
+const {buildCommercialSignals,buildVisitSignals,flavorAdjustedLoss,consumerFlavorFamily,estimatePickupBenefit}=await import("data:text/javascript;base64,"+Buffer.from(stripTypeScriptTypes(commercialSrc)).toString("base64"));
 test("blends monthly demand and estimates shortfall only for known stock",()=>{
  const rows=[{machineId:"a",productId:"p",month:"2026-12-01",days:20,units:200,profit:200},{machineId:"a",productId:"p",month:"2026-11-01",days:30,units:600,profit:600},{machineId:"b",productId:"p",month:"2026-12-01",days:20,units:100,profit:100}];
  const signals=buildCommercialSignals(rows,[{machineId:"a",productId:"p",units:10}],"2026-12-01");
@@ -178,4 +178,19 @@ test("unavailable flavor demand only transfers to verified comparable surplus",(
  const s=buildVisitSignals(demand,stock,"2026-12-01",new Map([["m",1]])).get("m");
  assert.equal(s.rawSkuShortfallUnits,10);assert.equal(s.rawSkuProfitAtRisk,20);
  assert.equal(s.expectedShortfallUnits,5);assert.equal(s.grossProfitAtRisk,10);assert.equal(s.substitutionRecoveryUnits,5);
+});
+
+test("actual available pickup must prevent forecast loss, not just fill other stock",()=>{
+ const skus=[{pid:"fast",family:null,demand:20,stock:2,margin:2},{pid:"slow",family:null,demand:1,stock:10,margin:1}];
+ assert.deepEqual(estimatePickupBenefit(skus,[{productId:"slow",quantity:8}]),{recoveredUnits:0,protectedProfit:0,remainingRisk:36});
+ assert.deepEqual(estimatePickupBenefit(skus,[{productId:"fast",quantity:5}]),{recoveredUnits:5,protectedProfit:10,remainingRisk:26});
+});
+test("unknown new product does not invent profit; returned old stock is deducted",()=>{
+ const skus=[{pid:"fast",family:null,demand:20,stock:10,margin:2}];
+ const b=estimatePickupBenefit(skus,[{productId:"new",quantity:20,slotAllocations:[{substituted:true,from_product_id:"fast",return_current_qty:4}]}]);
+ assert.deepEqual(b,{recoveredUnits:0,protectedProfit:0,remainingRisk:28});
+});
+test("missing stock is a verification problem even if queue says not due",()=>{
+ const result=selectAutoRefillMachines([row("unknown",{urgency:"monitor",snapshotAt:null})],"2026-12-29",now,null);
+ assert.match(result.excluded[0].reason,/snapshot missing/);
 });

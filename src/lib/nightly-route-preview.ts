@@ -1,14 +1,17 @@
 import "server-only";
+import { tripoliRouteDate } from "@/lib/tripoli-route-date";
+import { siteOpeningDecision } from "@/lib/auto-refill-candidates";
+import { ROUTE_RESERVATION_STATUSES } from "@/lib/route-workflow";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { generateAutomaticRoutePreview, type AutomaticRoutePreview } from "@/lib/automatic-route-preview";
 
 export function tripoliPreviewDay(now=new Date()) {
   const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Tripoli",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",hourCycle:"h23"}).formatToParts(now);
   const part=(key:string)=>parts.find(p=>p.type===key)?.value??"";
-  return {date:part("year")+"-"+part("month")+"-"+part("day"),hour:Number(part("hour"))};
+  return {date:tripoliRouteDate(now),hour:Number(part("hour"))};
 }
 // Do not reuse previews made before the current visit-benefit policy.
-const PREVIEW_POLICY_VERSION=4;
+const PREVIEW_POLICY_VERSION=5;
 type PreparedPreview={id:string;routeDate:string;createdAt:string;plan:AutomaticRoutePreview};
 async function eligibleOperator(date:string){
   const db=getSupabaseAdminClient();
@@ -31,8 +34,17 @@ export async function loadPreparedRoutePreview(date:string):Promise<PreparedPrev
   if(!plan||!Array.isArray(plan.autoMachineIds)||!plan.autoMachineIds.length||!Array.isArray(plan.manualStopItems)||!plan.manualStopItems.length||plan.autoOperatorId!==ctx.operatorId||!plan.freshness?.generatedAt)return null;
   // Machine status may change independently of preview generation. A cached
   // plan containing any deactivated machine is no longer safe to reuse.
-  const active=await ctx.db.from("machines").select("id").in("id",plan.autoMachineIds).eq("status","active");
-  if(active.error||(active.data??[]).length!==new Set(plan.autoMachineIds).size)return null;
+  const [active,contexts,assigned,sameDay]=await Promise.all([
+    ctx.db.from("machines").select("id,refill_open_days,refill_policy_notes,location:locations(location_type)").in("id",plan.autoMachineIds).eq("status","active"),
+    ctx.db.from("smart_route_machine_context").select("machine_id,location_type").in("machine_id",plan.autoMachineIds),
+    ctx.db.from("route_stops").select("machine_id,route:routes!inner(status)").in("machine_id",plan.autoMachineIds).in("route.status",[...ROUTE_RESERVATION_STATUSES]),
+    ctx.db.from("route_stops").select("machine_id,route:routes!inner(route_date,status)").in("machine_id",plan.autoMachineIds).eq("route.route_date",date).neq("route.status","cancelled"),
+  ]);
+  if([active,contexts,assigned,sameDay].some(r=>r.error)||(active.data??[]).length!==new Set(plan.autoMachineIds).size||assigned.data?.length||sameDay.data?.length)return null;
+  const types=new Map((contexts.data??[]).map(r=>[String(r.machine_id),String(r.location_type??"")]));
+  if((active.data??[]).some(m=>{const location=Array.isArray(m.location)?m.location[0]:m.location;return !siteOpeningDecision({openDays:m.refill_open_days,openingNotes:m.refill_policy_notes,siteType:types.get(String(m.id))||location?.location_type||null},date).eligible;}))return null;
+  const stockTime=Date.parse(plan.freshness.latestStockAt??"");
+  if(!Number.isFinite(stockTime)||Date.now()-stockTime>2*60*60*1000)return null;
   return {id:String(result.data.id),routeDate:String(result.data.route_date),createdAt:String(result.data.created_at),plan};
 }
 
