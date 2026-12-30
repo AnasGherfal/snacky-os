@@ -128,3 +128,24 @@ test("online and offline status do not change commercial priority for equivalent
  assert.deepEqual(offline.machineIds,online.machineIds);
  assert.equal(offline.ranking[0].score,online.ranking[0].score);
 });
+
+test("small forecast shortages do not trigger unnecessary visits",()=>{
+ const low=row("gym",{stockPercent:79.7,commercial:{dailyUnits:28.8,dailyGrossProfit:25.99,grossProfitAtRisk:1.43},visitNeed:{expectedShortfallUnits:1.4,hasDemandEvidence:true,criticalStock:false}});
+ const high=row("khalij",{online:"0",stockPercent:61.9,commercial:{dailyUnits:158.2,dailyGrossProfit:162.89,grossProfitAtRisk:51.87},visitNeed:{expectedShortfallUnits:50.3,hasDemandEvidence:true,criticalStock:false}});
+ const result=selectAutoRefillMachines([low,high],"2026-12-29",now,null);
+ assert.deepEqual(result.machineIds,["khalij"]);
+ assert.match(result.excluded[0].reason,/small relative to normal daily sales/);
+});
+test("critical stock bypasses low-risk deferral and high-volume low-margin water remains important",()=>{
+ const commercial={dailyUnits:100,dailyGrossProfit:50,grossProfitAtRisk:0.5};
+ const critical=row("critical",{commercial,visitNeed:{expectedShortfallUnits:1,hasDemandEvidence:true,criticalStock:true}});
+ const water=row("water",{commercial,visitNeed:{expectedShortfallUnits:20,hasDemandEvidence:true,criticalStock:false}});
+ const result=selectAutoRefillMachines([critical,water],"2026-12-29",now,null);
+ assert.equal(result.machineIds.length,2);
+});
+test("all material visits remain eligible without a daily cap and inactive machines remain excluded",()=>{
+ const material=Array.from({length:12},(_,i)=>row("machine"+i,{commercial:{dailyUnits:30,dailyGrossProfit:50,grossProfitAtRisk:10},visitNeed:{expectedShortfallUnits:5,hasDemandEvidence:true,criticalStock:false}}));
+ const result=selectAutoRefillMachines([...material,row("HTLand",{status:"inactive",online:"0",visitNeed:{expectedShortfallUnits:300,hasDemandEvidence:true,criticalStock:true}})],"2026-12-29",now,null);
+ assert.equal(result.machineIds.length,12);
+ assert.match(result.excluded[0].reason,/Inactive/);
+});

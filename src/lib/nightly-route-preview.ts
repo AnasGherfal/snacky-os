@@ -7,8 +7,8 @@ export function tripoliPreviewDay(now=new Date()) {
   const part=(key:string)=>parts.find(p=>p.type===key)?.value??"";
   return {date:part("year")+"-"+part("month")+"-"+part("day"),hour:Number(part("hour"))};
 }
-// Old previews excluded offline machines and must not be reused after this policy change.
-const PREVIEW_POLICY_VERSION=2;
+// Do not reuse previews made before the current visit-benefit policy.
+const PREVIEW_POLICY_VERSION=3;
 type PreparedPreview={id:string;routeDate:string;createdAt:string;plan:AutomaticRoutePreview};
 async function eligibleOperator(date:string){
   const db=getSupabaseAdminClient();
@@ -29,6 +29,10 @@ export async function loadPreparedRoutePreview(date:string):Promise<PreparedPrev
   if(result.error||!result.data)return null;
   const plan=result.data.plan as AutomaticRoutePreview;
   if(!plan||!Array.isArray(plan.autoMachineIds)||!plan.autoMachineIds.length||!Array.isArray(plan.manualStopItems)||!plan.manualStopItems.length||plan.autoOperatorId!==ctx.operatorId||!plan.freshness?.generatedAt)return null;
+  // Machine status may change independently of preview generation. A cached
+  // plan containing any deactivated machine is no longer safe to reuse.
+  const active=await ctx.db.from("machines").select("id").in("id",plan.autoMachineIds).eq("status","active");
+  if(active.error||(active.data??[]).length!==new Set(plan.autoMachineIds).size)return null;
   return {id:String(result.data.id),routeDate:String(result.data.route_date),createdAt:String(result.data.created_at),plan};
 }
 
