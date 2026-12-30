@@ -58,3 +58,24 @@ jobs:
           name: company-all-regressions
           path: diagnostics/*
           retention-days: 7
+  prepare-minimatch-security-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Generate candidate lockfile from the registry
+        run: |
+          npm view minimatch@11.0.25 version dist.integrity dist.tarball dependencies engines --json
+          npm pkg set overrides.minimatch=11.0.25
+          npm install --package-lock-only --ignore-scripts --no-audit --prefer-online
+          git diff -- package.json package-lock.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: minimatch-security-lock-candidate
+          path: |
+            package.json
+            package-lock.json
+          retention-days: 1
