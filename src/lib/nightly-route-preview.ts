@@ -8,7 +8,7 @@ export function tripoliPreviewDay(now=new Date()) {
   return {date:part("year")+"-"+part("month")+"-"+part("day"),hour:Number(part("hour"))};
 }
 // Do not reuse previews made before the current visit-benefit policy.
-const PREVIEW_POLICY_VERSION=3;
+const PREVIEW_POLICY_VERSION=4;
 type PreparedPreview={id:string;routeDate:string;createdAt:string;plan:AutomaticRoutePreview};
 async function eligibleOperator(date:string){
   const db=getSupabaseAdminClient();

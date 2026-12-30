@@ -29,7 +29,7 @@ test("commercial priority does not bypass opening days or duplicate route protec
  assert.deepEqual(result.machineIds,["valid"]);
 });
 const commercialSrc=fs.readFileSync(new URL("../src/lib/auto-refill-commercial.ts",import.meta.url),"utf8").split("export async function loadCommercialSignals")[0].replace(/^import .*;$/m,"");
-const {buildCommercialSignals,buildVisitSignals}=await import("data:text/javascript;base64,"+Buffer.from(stripTypeScriptTypes(commercialSrc)).toString("base64"));
+const {buildCommercialSignals,buildVisitSignals,flavorAdjustedLoss,consumerFlavorFamily}=await import("data:text/javascript;base64,"+Buffer.from(stripTypeScriptTypes(commercialSrc)).toString("base64"));
 test("blends monthly demand and estimates shortfall only for known stock",()=>{
  const rows=[{machineId:"a",productId:"p",month:"2026-12-01",days:20,units:200,profit:200},{machineId:"a",productId:"p",month:"2026-11-01",days:30,units:600,profit:600},{machineId:"b",productId:"p",month:"2026-12-01",days:20,units:100,profit:100}];
  const signals=buildCommercialSignals(rows,[{machineId:"a",productId:"p",units:10}],"2026-12-01");
@@ -148,4 +148,34 @@ test("all material visits remain eligible without a daily cap and inactive machi
  const result=selectAutoRefillMachines([...material,row("HTLand",{status:"inactive",online:"0",visitNeed:{expectedShortfallUnits:300,hasDemandEvidence:true,criticalStock:true}})],"2026-12-29",now,null);
  assert.equal(result.machineIds.length,12);
  assert.match(result.excluded[0].reason,/Inactive/);
+});
+
+test("School Doritos risk falls when comparable flavors have stock beyond their own demand",()=>{
+ const d=consumerFlavorFamily("Doritos green hot");
+ const skus=[{pid:"green",family:d,demand:16.28,stock:6,margin:2.37},{pid:"cool",family:consumerFlavorFamily("Doritos cool ranc"),demand:30.09,stock:45,margin:2.33},{pid:"red",family:consumerFlavorFamily("Doritos red hot"),demand:7.93,stock:13,margin:2.53},{pid:"nacho",family:consumerFlavorFamily("Doritos nacho"),demand:4.08,stock:8,margin:2.31}];
+ const raw=flavorAdjustedLoss(skus,0),adjusted=flavorAdjustedLoss(skus);
+ assert.ok(Math.abs(raw.profit-24.3636)<.01);
+ assert.ok(Math.abs(adjusted.units-5.14)<.001);
+ assert.ok(adjusted.profit<raw.profit*.52);
+});
+test("spare stock is not double counted or taken from another flavor's own demand",()=>{
+ const family="doritos";
+ const skus=[{pid:"a",family,demand:10,stock:0,margin:2},{pid:"b",family,demand:10,stock:0,margin:2},{pid:"c",family,demand:5,stock:8,margin:2}];
+ const loss=flavorAdjustedLoss(skus);
+ assert.equal(loss.units,17);assert.equal(loss.profit,34);
+});
+test("water, unrelated snacks, and missing alternate demand evidence do not erase shortages",()=>{
+ assert.equal(consumerFlavorFamily("Water"),null);
+ assert.equal(consumerFlavorFamily("Pepsi"),null);
+ assert.notEqual(consumerFlavorFamily("Doritos green hot"),consumerFlavorFamily("Spuds Cheese twist 25g"));
+ const loss=flavorAdjustedLoss([{pid:"water",family:null,demand:10,stock:0,margin:0.5},{pid:"pepsi",family:null,demand:2,stock:25,margin:1.5}]);
+ assert.equal(loss.units,10);assert.equal(loss.profit,5);
+});
+test("unavailable flavor demand only transfers to verified comparable surplus",()=>{
+ const family=consumerFlavorFamily("Doritos green hot");
+ const demand=[{machineId:"m",productId:"green",month:"2026-12-01",days:20,units:200,profit:400},{machineId:"m",productId:"cool",month:"2026-12-01",days:20,units:100,profit:200}];
+ const stock=[{machineId:"m",productId:"green",units:0,capacity:14,capturedAt:"2026-12-28T18:00:00Z",consumerFamily:family},{machineId:"m",productId:"cool",units:20,capacity:21,capturedAt:"2026-12-28T18:00:00Z",consumerFamily:family}];
+ const s=buildVisitSignals(demand,stock,"2026-12-01",new Map([["m",1]])).get("m");
+ assert.equal(s.rawSkuShortfallUnits,10);assert.equal(s.rawSkuProfitAtRisk,20);
+ assert.equal(s.expectedShortfallUnits,5);assert.equal(s.grossProfitAtRisk,10);assert.equal(s.substitutionRecoveryUnits,5);
 });
