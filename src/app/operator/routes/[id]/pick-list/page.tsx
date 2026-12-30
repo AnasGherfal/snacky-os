@@ -1,4 +1,5 @@
 "use client";
+import { VisitInspections } from "@/components/VisitInspections";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -794,6 +795,7 @@ export default function PickListPage() {
 
   return (
     <main className="mx-auto max-w-5xl space-y-4 px-3 pt-4 pb-[calc(10rem+env(safe-area-inset-bottom,0px))] sm:px-6" dir={isArabic ? "rtl" : "ltr"}>
+        <VisitInspections route={routeId} ar={isArabic} />
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-slate-950 sm:text-2xl">{copy.title}</h1>

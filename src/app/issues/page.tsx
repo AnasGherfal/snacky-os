@@ -1,3 +1,4 @@
+import { OperationsDesk } from '@/components/OperationsDesk';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { CrmWorkspace, type CrmSearchParams } from '@/components/CrmWorkspace';
@@ -10,7 +11,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Crm
  if (profile && !hasAnyRole(profile, ['owner','admin','supervisor','crm'])) redirect('/operator/issues');
  const { locale } = await getServerI18n();
  const ar = locale === 'ar';
+ const params=await searchParams;
  return <>
+  <OperationsDesk ar={ar} selected={typeof params.machine_id==="string"?params.machine_id:undefined} error={!!params.opsError}/>
   <section className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4" dir={ar ? 'rtl' : 'ltr'}>
    <h2 className="font-bold text-emerald-950">{ar ? 'مشاكل العملاء وأعطال الماكينات' : 'Customer issues & machine faults'}</h2>
    <p className="mt-1 text-sm text-emerald-900">{ar ? 'افتح البلاغ للإسناد إلى مشغّل، أو متابعة الإصلاح والصور والمبيعات اليدوية داخل نفس السجل.' : 'Open an issue to assign an operator and see the repair, proof and manual sales in the same record.'}</p>

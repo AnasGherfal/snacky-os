@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import {capitalStress} from "@/lib/business-review";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
@@ -775,6 +776,11 @@ export default async function GrowthDecisionsPage({
     missingCostRevenueLyd,
   });
 
+  const stress=process.env.SNACKY_BUSINESS_REVIEW==="1"&&liquidity?capitalStress({
+    afterDebt:liquidity.afterAllDebts,investor:investorDue,minimum:numeric(settings.minimum_cash_reserve_lyd),
+    restock:numeric(settings.restock_reserve_lyd),machine:numeric(settings.machine_cost_lyd),
+    months:reliableProfitCoverage?decisionMonths.map(m=>m.operatingProfitLyd):[]
+  }):null;
   const decisionTitle = ar ? decision.titleAr : decision.title;
   const decisionSummary = ar ? decision.summaryAr : decision.summary;
   const reasons = ar ? decision.reasonsAr : decision.reasons;
@@ -814,6 +820,12 @@ export default async function GrowthDecisionsPage({
           </div>
         ) : null}
 
+        {stress&&<details className="surface-card" open={stress.after<0}>
+          <summary className="min-h-11 cursor-pointer font-semibold">{ar?"هامش السيولة بعد شراء الماكينة والاحتياطيات":"Cash buffer after machine and reserves"} · {formatFinanceMoney(stress.after)}</summary>
+          <p>{ar?"بعد الديون والمستثمر واحتياطي التشغيل والمخزون، قبل شراء الماكينة":"After debt, investor dues, operating and restock reserves, before the machine"} · {formatFinanceMoney(stress.headroom)}</p>
+          {stress.scenarios.map((row,i)=><p key={i}>{(ar?["متحفظ","متوسط","متفائل"]:["Conservative","Average","Optimistic"])[i]} · {ar?"نتيجة التشغيل":"Operating result"} {formatFinanceMoney(row.profit)} · {ar?"الهامش":"Buffer"} {formatFinanceMoney(row.buffer)}</p>)}
+          <p className="text-sm">{ar?"اختبار ضغط لشهر واحد حسب أدنى ومتوسط وأعلى نتيجة مسجلة عند توفر ثلاثة أشهر مكتملة. نفترض تمويل الخسارة نقداً ولا نضيف الأرباح المستقبلية. تحقق من الالتزامات قبل الموافقة.":"One-month stress test using low, mean and high operating results when three complete months are available. Losses are funded in cash. Future profits add no spendable cash. Check outstanding obligations before approval."}</p>
+        </details>}
         <section className={liquidityVerified ? "rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950" : "rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"}>
           <strong>{ar ? "السيولة الفعلية قبل التوسع" : "Owner cash and repayment check"}</strong>
           {liquidity ? <p className="mt-1">{ar ? "النقد والمصرف" : "Cash + bank"}: {formatFinanceMoney(liquidity.directlyAccessible)}.

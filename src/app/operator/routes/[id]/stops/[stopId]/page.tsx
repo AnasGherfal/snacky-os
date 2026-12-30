@@ -1,4 +1,5 @@
 "use client";
+import { VisitInspections } from "@/components/VisitInspections";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -2122,6 +2123,7 @@ export default function MachineStopPage() {
           action={<SecondaryButton href={routeHref}>{t("Back")}</SecondaryButton>}
         />
 
+        <VisitInspections route={routeId} machine={stopData.machineId} ar={locale==="ar"} />
         <DraftRestoreBanner pendingDraft={localDraft.pendingDraft} onRestore={localDraft.restoreDraft} onDiscard={localDraft.discardDraft} />
         {!localDraft.pendingDraft ? <DraftSaveStatus status={localDraft.status} /> : null}
         <nav aria-label={tr("Machine visit sections","أقسام زيارة الماكينة")} className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1 text-center text-xs font-semibold text-slate-800 sm:text-sm">

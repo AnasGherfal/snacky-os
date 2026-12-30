@@ -1,3 +1,4 @@
+import {BusinessClose} from '@/components/BusinessClose';
 import {redirect} from 'next/navigation';
 import {OwnerOperationsWorkspace} from '@/components/OwnerOperationsOverview';
 import {ownerOperationsContext} from '@/lib/owner-operations-server';
@@ -8,5 +9,6 @@ export const revalidate=0;
 export default async function OwnerOperationsPage(){
  const context=await ownerOperationsContext();
  if(!context.authorized)redirect('/unauthorized');
- return <><CrmNotesSummary/><OwnerOperationsWorkspace initial={await loadOperations(context.read)}/></>;
+ const sections=await loadOperations(context.read);
+ return <><BusinessClose sections={sections}/><CrmNotesSummary/><OwnerOperationsWorkspace initial={sections}/></>;
 }

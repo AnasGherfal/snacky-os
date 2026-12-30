@@ -1,4 +1,5 @@
 import "server-only";
+import {scanOperations} from "./operations-scan";
 import { serviceTargets, tripoliClock, scheduleStatus, stockReview, serviceAlertKinds } from "@/lib/service-outcomes";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
 import { getXyLiveSalesConfig } from "@/lib/xy-live-sales-sync";
@@ -55,6 +56,18 @@ export async function scanXyOperationalAlerts(options: { now?: Date } = {}) {
   const nowMs = now.getTime();
   const thirtyMinutesAgo = new Date(nowMs - 30 * MINUTE).toISOString();
   const notices: Notice[] = [];
+  const desk = process.env.SNACKY_OPS_DESK === "1";
+  // Independent opt-in after confirming staff working hours. A reminder
+  // failure cannot interrupt XY recovery or existing operational alerts.
+  const hour = (now.getUTCHours() + 2) % 24;
+  if (process.env.SNACKY_CLOSE_REMINDERS === "1" && hour >= 17 && hour < 20) {
+    try {
+      const reminders = await db.rpc("snacky_close_reminders_v1");
+      if (reminders.error) console.warn("[close] Reminder read unavailable", reminders.error.code);
+    } catch {
+      console.warn("[close] Reminder request failed");
+    }
+  }
 
   const [
     ownersResult, machinesResult, activeStockResult, stockRunResult,
@@ -136,7 +149,7 @@ export async function scanXyOperationalAlerts(options: { now?: Date } = {}) {
       ));
       continue;
     }
-    if (machine.vms_online_status === "0") {
+    if (!desk && machine.vms_online_status === "0") {
       const lastOnline = await db.from("vms_machine_status_snapshots")
         .select("captured_at").eq("machine_id", machine.id).eq("network_status", "1")
         .order("captured_at", { ascending: false }).limit(1).maybeSingle();
@@ -157,6 +170,7 @@ export async function scanXyOperationalAlerts(options: { now?: Date } = {}) {
     ["Selection stock/price",selectionQueueResult.data ?? []],
   ] as const) {
     for (const row of rows) {
+      if (desk && !nameById.has(String(row.machine_id))) continue;
       if (row.status === "pending" && String(row.created_at ?? "") > thirtyMinutesAgo) continue;
       const name = nameById.get(String(row.machine_id)) ?? "Unknown machine";
       notices.push(simpleNotice(
@@ -234,7 +248,7 @@ export async function scanXyOperationalAlerts(options: { now?: Date } = {}) {
       "تعذر التحقق من مبيعات XY التلقائية",
       "بيانات المبيعات غير مفعلة أو متأخرة أو غير مكتملة. لن يعتبر سناكي أن الماكينة لم تبع إلا بعد التأكد من مصدر العمليات.",
     ));
-  } else {
+  } else if (!desk) {
     // Only once a complete, recent XY transaction-window is verified can an
     // absence of sales be treated as a meaningful signal. Use the same
     // non-deleted imported-batch provenance as cash reconciliation and XY
@@ -299,11 +313,19 @@ export async function scanXyOperationalAlerts(options: { now?: Date } = {}) {
   // Machine-specific independent inventory-activity warnings. Hospitals use
   // shorter active-hour windows; campus weekends / closing hours are suppressed;
   // malls need strong same-weekday historical evidence.
+  if(desk){
+    try { await scanOperations(db,now,salesReady); }
+    catch(error){
+      console.error("[ops]",error);
+      notices.push(simpleNotice("ops_unavailable","global",now.toISOString().slice(0,10),"Monitoring delayed","Check operations worker before relying on its results.","تأخر الرصد","تحقق من خدمة المتابعة.","/issues"));
+    }
+  } else {
   const activityAlerts=await getXyStockActivityNotices({
     db,machines,now,activeStockMachineIds:stockedMachineIds,
     activeStockImportedAt:active?.imported_at??null,
   });
   notices.push(...activityAlerts);
+  }
 
   // Service targets are a pilot, not working hours or approved salary changes.
   // Reuse this existing worker and in-app notification ledger; no extra cron or build.

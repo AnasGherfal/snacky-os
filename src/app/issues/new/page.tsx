@@ -40,12 +40,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<Crm
 
   return <div className="space-y-5" dir={ar ? 'rtl' : 'ltr'}>
     <PageHeader title={tr('Report machine not working', 'تسجيل ماكينة لا تعمل')}
-      subtitle={tr('Select the machine and describe the fault. Saving creates an operator task. Assign a specific operator on the issue page, or leave it open for Noury or Yamen to claim.', 'اختر الماكينة ووصف العطل. الحفظ ينشئ مهمة للمشغّل؛ بعدها تقدر تسندها لنوري أو يامن من البلاغ، أو تخلي أحدهم يستلمها من القائمة.')}
+      subtitle={tr('Select the machine and describe the fault. Saving creates an operator task. Assign a specific operator on the issue page, or leave it open for an active operator to claim.', 'اختر الماكينة ووصف العطل. الحفظ ينشئ مهمة للمشغّل؛ بعدها تقدر تسندها للمشغّل من البلاغ، أو تخلي المشغّل يستلمها من القائمة.')}
       action={<Link className="btn-secondary" href="/issues">{tr('Back to issues', 'العودة للبلاغات')}</Link>} />
     <section className="surface-card">
       <CrmForm action="machine.report" userId={profile.id}
         fields={[
-          { name: 'machine_id', label: tr('Machine', 'الماكينة'), type: 'select', required: true, value: '', options: [
+          { name: 'machine_id', label: tr('Machine', 'الماكينة'), type: 'select', required: true, value: typeof params.machine_id==='string'?params.machine_id:'', options: [
             { value: '', label: tr('Select a machine', 'اختر الماكينة') },
             ...(machines ?? []).map(machine => ({ value: machine.id, label: machine.name + (machine.machine_code ? ' · ' + machine.machine_code : '') })),
           ] },
@@ -60,6 +60,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<Crm
         ]}
         submitLabel={tr('Save fault and create operator task', 'حفظ العطل وإنشاء مهمة للمشغّل')} />
     </section>
-    <p className="text-sm text-slate-600">{tr('After saving, open the issue to assign Noury or Yamen immediately. Operators can also claim it from their machine-fault queue.', 'بعد الحفظ افتح البلاغ لإسناده لنوري أو يامن مباشرةً، أو يقدر المشغّل يستلمه من قائمة الأعطال.')}</p>
+    <p className="text-sm text-slate-600">{tr('After saving, open the issue to assign an operator immediately. Operators can also claim it from their machine-fault queue.', 'بعد الحفظ افتح البلاغ لإسناده للمشغّل مباشرةً، أو يقدر المشغّل يستلمه من قائمة الأعطال.')}</p>
   </div>;
 }

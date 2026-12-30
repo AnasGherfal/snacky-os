@@ -15,6 +15,7 @@ export default async function Page({searchParams}:{searchParams:Promise<CrmSearc
   const staff=Boolean(profile?.active_status==='active'&&hasAnyRole(profile,['owner','admin','supervisor','crm']));
   return <div className="min-w-0 space-y-4" dir={ar?'rtl':'ltr'}>
     <CrmQuickIssueAction/>
+    {staff&&process.env.SNACKY_OPS_DESK==="1"?<Link className="btn-secondary" href="/issues#monitor">{tr("Machine watch","متابعة الماكينات")}</Link>:null}
     {staff?<section className="rounded-2xl border border-emerald-900 bg-emerald-950 p-4 text-white sm:p-5" aria-label={tr('Customer relations workspace','مساحة علاقات العملاء')}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-bold">{tr('Daily work desk','مكتب العمل اليومي')}</h1>

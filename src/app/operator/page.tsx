@@ -94,6 +94,10 @@ export default async function OperatorPage() {
         />
 
         <div className="flex flex-wrap gap-2"><SecondaryButton href="/operator/performance">{tr("Performance & deductions","الأداء والخصومات")}</SecondaryButton><SecondaryButton href="/operator/money">{tr("My finances","حسابي المالي")}</SecondaryButton></div>
+        {process.env.SNACKY_BUSINESS_REVIEW==="1"&&<nav className="flex flex-wrap gap-2" aria-label={tr("Open work","المهام المفتوحة")}>
+          <SecondaryButton href="/operator/issues">{tr("Inspect and attach proof","الفحص وإرفاق الدليل")}</SecondaryButton>
+          <SecondaryButton href="/operator/daily-duties">{tr("Duties and blockers","المهام والعوائق")}</SecondaryButton>
+        </nav>}
         <VisitReminders routes={activeAssignedRoutes} ar={locale === "ar"} today={todayTripoli} now={new Date().getTime()} />
         {featuredRoute && featuredSummary ? (
           <section aria-labelledby="operator-home-next-route-title"
