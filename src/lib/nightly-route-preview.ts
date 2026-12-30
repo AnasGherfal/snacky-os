@@ -1,4 +1,5 @@
 import "server-only";
+import { reusablePreview } from "@/lib/route-evidence";
 import { tripoliRouteDate } from "@/lib/tripoli-route-date";
 import { siteOpeningDecision } from "@/lib/auto-refill-candidates";
 import { ROUTE_RESERVATION_STATUSES } from "@/lib/route-workflow";
@@ -11,7 +12,7 @@ export function tripoliPreviewDay(now=new Date()) {
   return {date:tripoliRouteDate(now),hour:Number(part("hour"))};
 }
 // Do not reuse previews made before the current visit-benefit policy.
-const PREVIEW_POLICY_VERSION=5;
+const PREVIEW_POLICY_VERSION=6;
 type PreparedPreview={id:string;routeDate:string;createdAt:string;plan:AutomaticRoutePreview};
 async function eligibleOperator(date:string){
   const db=getSupabaseAdminClient();
@@ -43,8 +44,7 @@ export async function loadPreparedRoutePreview(date:string):Promise<PreparedPrev
   if([active,contexts,assigned,sameDay].some(r=>r.error)||(active.data??[]).length!==new Set(plan.autoMachineIds).size||assigned.data?.length||sameDay.data?.length)return null;
   const types=new Map((contexts.data??[]).map(r=>[String(r.machine_id),String(r.location_type??"")]));
   if((active.data??[]).some(m=>{const location=Array.isArray(m.location)?m.location[0]:m.location;return !siteOpeningDecision({openDays:m.refill_open_days,openingNotes:m.refill_policy_notes,siteType:types.get(String(m.id))||location?.location_type||null},date).eligible;}))return null;
-  const stockTime=Date.parse(plan.freshness.latestStockAt??"");
-  if(!Number.isFinite(stockTime)||Date.now()-stockTime>2*60*60*1000)return null;
+  if(!reusablePreview(plan.freshness.generatedAt,plan.freshness.latestStockAt,Date.now()))return null;
   return {id:String(result.data.id),routeDate:String(result.data.route_date),createdAt:String(result.data.created_at),plan};
 }
 
@@ -56,7 +56,7 @@ export async function prepareNightlyRoutePreview(now=new Date(),forceFresh=false
   if(!forceFresh&&(hour<0||hour>=10))return null;
   const ctx=await eligibleOperator(date);
   if(!ctx)return null;
-  const previous=await loadPreparedRoutePreview(date);
+  const previous=forceFresh?null:await loadPreparedRoutePreview(date);
   if(previous&&now.getTime()-Date.parse(previous.createdAt)<60*60*1000)return previous;
   const plan=await generateAutomaticRoutePreview(date,null,now);
   // Reject stale or operator-changed results and recheck duplicate assignments

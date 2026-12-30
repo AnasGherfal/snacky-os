@@ -1,4 +1,5 @@
 import "server-only";
+import { routeEvidence } from "@/lib/route-evidence";
 
 import { ROUTE_RESERVATION_STATUSES } from "@/lib/route-workflow";
 import { getSupabaseAdminClient } from "@/lib/supabase-server";
@@ -925,7 +926,6 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     productsResult,
     storageResult,
     reservationsResult,
-    reservingRoutesResult,
     profilesResult,
     machineContextResult,
     slotRulesResult,
@@ -936,20 +936,19 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     refillHistoryResult,
   ] = await Promise.all([
     supabase.from("machines").select("id, name, machine_code, location_id, location:locations(id, name, location_type)").in("id", machineIds),
-    supabase.from("latest_vms_stock_by_slot").select("machine_id, slot_code, product_id, current_qty, capacity, captured_at").in("machine_id", machineIds),
-    supabase.from("machine_slots").select("id, machine_id, slot_code, product_id, capacity, par_qty, active").in("machine_id", machineIds).eq("active", true),
-    supabase.from("products").select("id, name, category, brand, active").eq("active", true),
-    supabase.from("route_storage_stock_by_product").select("product_id, quantity_on_hand"),
-    supabase.from("route_stock_lines").select("route_id, product_id, planned_qty, picked_qty"),
-    supabase.from("routes").select("id, status").in("status", [...ROUTE_RESERVATION_STATUSES]),
-    supabase.from("smart_route_product_profiles").select("product_id, fit_profile, substitution_group"),
+    routeEvidence((from,to) => supabase.from("latest_vms_stock_by_slot").select("id, machine_id, slot_code, product_id, current_qty, capacity, captured_at", {count:"exact"}).in("machine_id", machineIds).order("id").range(from,to)),
+    routeEvidence((from,to) => supabase.from("machine_slots").select("id, machine_id, slot_code, product_id, capacity, par_qty, active", {count:"exact"}).in("machine_id", machineIds).eq("active", true).order("id").range(from,to)),
+    routeEvidence((from,to) => supabase.from("products").select("id, name, category, brand, active", {count:"exact"}).eq("active", true).order("id").range(from,to)),
+    routeEvidence((from,to) => supabase.from("route_storage_stock_by_product").select("id:product_id, product_id, quantity_on_hand", {count:"exact"}).order("product_id").range(from,to)),
+    routeEvidence((from,to) => supabase.from("route_stock_lines").select("id, route_id, product_id, planned_qty, picked_qty, route:routes!inner(status)", {count:"exact"}).in("route.status", [...ROUTE_RESERVATION_STATUSES]).order("id").range(from,to)),
+    routeEvidence((from,to) => supabase.from("smart_route_product_profiles").select("id:product_id, product_id, fit_profile, substitution_group", {count:"exact"}).order("product_id").range(from,to)),
     supabase.from("smart_route_machine_context").select("machine_id, location_type, location_label").in("machine_id", machineIds),
-    supabase.from("smart_route_slot_product_rules").select("machine_slot_id, product_id, rule, verified_capacity"),
-    supabase.from("smart_route_location_product_rules").select("machine_id, location_id, location_type, product_id, rule, score_adjustment"),
+    routeEvidence((from,to) => supabase.from("smart_route_slot_product_rules").select("id, machine_slot_id, product_id, rule, verified_capacity", {count:"exact"}).order("id").range(from,to)),
+    routeEvidence((from,to) => supabase.from("smart_route_location_product_rules").select("id, machine_id, location_id, location_type, product_id, rule, score_adjustment", {count:"exact"}).order("id").range(from,to)),
     supabase.rpc("snacky_smart_route_demand_signals", { p_days: 21 }),
     supabase.rpc("snacky_smart_route_sales_signals", { p_days: 21 }),
     supabase.rpc("snacky_smart_route_slot_fit_history", { p_machine_ids: machineIds, p_days: 180 }),
-    supabase.from("route_stop_fill_lines").select("machine_id, product_id, actual_qty, created_at").in("machine_id", machineIds).gte("created_at", recentFillSince),
+    routeEvidence((from,to) => supabase.from("route_stop_fill_lines").select("id, machine_id, product_id, actual_qty, created_at", {count:"exact"}).in("machine_id", machineIds).gte("created_at", recentFillSince).order("id").range(from,to)),
   ]);
 
   // Inventory, route reservations and XY machine identities are essential;
@@ -961,7 +960,6 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     ["products", productsResult.error],
     ["storage", storageResult.error],
     ["reservations", reservationsResult.error],
-    ["reserving route statuses", reservingRoutesResult.error],
     ["physical-fit profiles", profilesResult.error],
     ["slot safety rules", slotRulesResult.error],
     ["location restrictions", locationRulesResult.error],
@@ -1030,13 +1028,11 @@ export async function generateSmartRoutePlan(input: SmartPlanInput): Promise<Sma
     const productId = String(row.product_id ?? "");
     if (productId) storageByProduct.set(productId, (storageByProduct.get(productId) ?? 0) + signed(row.quantity_on_hand));
   });
-  const reservingRouteIds = new Set(
-    (reservingRoutesResult.data ?? []).map((row: {id?:unknown}) => String(row.id ?? "")).filter(Boolean),
-  );
+  // Active routes are filtered in the same joined read as their reservation lines.
   const reservedByProduct = new Map<string, number>();
   (reservationsResult.data ?? []).forEach((row: {route_id?:unknown;product_id?:unknown;planned_qty?:unknown;picked_qty?:unknown}) => {
     const routeId = String(row.route_id ?? "");
-    if (!routeId || routeId === String(input.excludeRouteId ?? "") || !reservingRouteIds.has(routeId)) return;
+    if (!routeId || routeId === String(input.excludeRouteId ?? "")) return;
     const productId = String(row.product_id ?? "");
     if (!productId) return;
     reservedByProduct.set(productId, (reservedByProduct.get(productId) ?? 0) + Math.max(0, units(row.planned_qty) - units(row.picked_qty)));
