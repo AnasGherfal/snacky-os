@@ -50,7 +50,7 @@ export default async function PayrollDistancesPage({
 
   const [locationsResult, machinesResult, storageLocationsResult] = await Promise.all([
     supabase.from("locations").select("*").eq("status", "active").order("name"),
-    supabase.from("machines").select("id, name, machine_code, location_id").order("name"),
+    supabase.from("machines").select("id, name, machine_code, location_id").eq("status", "active").order("name"),
     supabase.from("storage_locations").select("id, name").eq("active", true).order("name"),
   ]);
 

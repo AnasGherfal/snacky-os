@@ -17,7 +17,7 @@ export default async function NewFinanceTransactionPage({ searchParams }: { sear
   const supabase = await getAuthenticatedSupabaseServerClient();
   const [{ data: machines }, { data: locations }, { data: routes }, categoriesResult] = supabase
     ? await Promise.all([
-        supabase.from("machines").select("id, name, machine_code").order("name").limit(200),
+        supabase.from("machines").select("id, name, machine_code").eq("status", "active").order("name").limit(200),
         supabase.from("locations").select("id, name").order("name").limit(200),
         supabase.from("routes").select("id, route_date, status").order("route_date", { ascending: false }).limit(200),
         supabase.from("finance_categories").select("id, name, type").eq("is_active", true).order("name"),
