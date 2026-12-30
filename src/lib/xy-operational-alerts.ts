@@ -57,6 +57,17 @@ export async function scanXyOperationalAlerts(options: { now?: Date } = {}) {
   const thirtyMinutesAgo = new Date(nowMs - 30 * MINUTE).toISOString();
   const notices: Notice[] = [];
   const desk = process.env.SNACKY_OPS_DESK === "1";
+  // Independent opt-in after confirming staff working hours. A reminder
+  // failure cannot interrupt XY recovery or existing operational alerts.
+  const hour = (now.getUTCHours() + 2) % 24;
+  if (process.env.SNACKY_CLOSE_REMINDERS === "1" && hour >= 17 && hour < 20) {
+    try {
+      const reminders = await db.rpc("snacky_close_reminders_v1");
+      if (reminders.error) console.warn("[close] Reminder read unavailable", reminders.error.code);
+    } catch {
+      console.warn("[close] Reminder request failed");
+    }
+  }
 
   const [
     ownersResult, machinesResult, activeStockResult, stockRunResult,
