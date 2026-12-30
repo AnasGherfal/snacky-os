@@ -31,3 +31,22 @@ test('intake is before summary readers and their loading cannot swallow its loca
 });
 test('quick issue remains prominent on My Work while secondary CRM tabs are simplified',()=>{const s=read('src/components/module-tabs-config.ts');const block=s.slice(s.indexOf('const crmTabs:'),s.indexOf('const financeTabs:'));assert.match(block,/href: "\/my-work"/);assert.match(block,/href: "\/issues"/);assert.match(block,/href: "\/issues\/new"/);for(const path of ['/locations-pipeline','/issues','/relationships','/contacts','/follow-ups'])assert.ok(block.includes(`href: "${path}"`));assert.equal(block.includes('href: "/my-work/search"'),false);assert.equal(block.includes('href: "/my-work/notes"'),false);});
 test('banner is navigation only; native five-field issue form and permissions remain authoritative',()=>{const s=read('src/components/CrmQuickIssueAction.tsx');assert.doesNotMatch(s,/\.rpc\(|\.insert\(|\.update\(|service_role|SUPABASE_SERVICE/);const forms=read('src/components/CrmRecordForms.tsx');for(const name of ['customer_phone','location_id','issue_type','description','amount_involved_lyd'])assert.ok(forms.includes(`f('${name}'`));});
+
+// Tailwind v4 utilities and components must outrank inherited anchor defaults.
+test('anchor defaults stay in the base layer so filled links keep explicit contrast',()=>{
+  const css=read('src/app/globals.css');
+  const layered=/@layer\s+base\s*\{\s*a\s*\{\s*color:\s*inherit;\s*text-decoration:\s*none;\s*\}\s*\}/;
+  assert.match(css,layered);
+  assert.doesNotMatch(css.replace(layered,''),/(?:^|\n)\s*a\s*\{[^}]*color:\s*inherit/);
+});
+test('customer relations desk uses a light readable surface and standard button hierarchy',()=>{
+  const page=read('src/app/my-work/page.tsx');
+  assert.match(page,/surface-card text-slate-950/);
+  assert.doesNotMatch(page,/bg-emerald-950 p-4 text-white/);
+  assert.match(page,/className="btn-primary text-center" href="#crm-work-queue"/);
+  for(const href of ['/issues','/locations-pipeline','/relationships','/relationships/obligations','/my-work/notes'])assert.ok(page.includes('className="btn-secondary text-center" href="'+href+'"'),href);
+  assert.match(page,/bg-amber-100[^"]*text-amber-950/);
+  const quick=read('src/components/CrmQuickIssueAction.tsx');
+  assert.match(quick,/bg-rose-700[^"]*text-white/);
+  assert.match(quick,/bg-emerald-800[^"]*text-white/);
+});

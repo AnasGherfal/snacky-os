@@ -11,11 +11,11 @@ export async function CrmQuickIssueAction() {
   const ar = locale === 'ar';
   return <section data-crm-quick-issue dir={ar ? 'rtl' : 'ltr'}
     aria-label={ar ? 'تسجيل مشكلة عميل أو عطل ماكينة' : 'Customer or machine issue intake'}
-    className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+    className="mb-5 rounded-xl border border-emerald-200 bg-white p-4 text-slate-950">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
         <h2 className="font-semibold text-emerald-950">{ar ? 'مشكلة عميل أو ماكينة لا تعمل؟' : 'Customer issue or machine not working?'}</h2>
-        <p className="mt-1 text-sm text-emerald-950">{ar ? 'بلاغ عطل الماكينة يصل مباشرةً إلى قائمة المشغّلين بعد الحفظ.' : 'A machine-failure report goes directly to the shared operator queue after saving.'}</p>
+        <p className="mt-1 text-sm text-slate-700">{ar ? 'بلاغ عطل الماكينة يصل مباشرةً إلى قائمة المشغّلين بعد الحفظ.' : 'A machine-failure report goes directly to the shared operator queue after saving.'}</p>
       </div>
       <div className="flex flex-wrap gap-2">
         <Link href="/issues/new?dispatch=operator" className="inline-flex min-h-11 items-center justify-center rounded-lg bg-rose-700 px-5 py-3 font-semibold text-white hover:bg-rose-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-900">
