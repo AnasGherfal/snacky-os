@@ -62,7 +62,7 @@ export function CrmIssueFieldQueueForm({
     </select>
    </label>
    <label className="block text-sm font-medium">
-    {ar?'تعليمات للمشغّل (اختياري)':'Instructions for the operator (optional)'}
+    {ar?'الأعراض والأدوات المطلوبة والفحوصات ودليل الإصلاح':'Symptoms, tools to pack, checks and required proof'}
     <textarea className="field-input mt-1" rows={3} maxLength={2000} value={notes} onChange={e=>setNotes(e.target.value)} />
    </label>
    {error?<p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</p>:null}
