@@ -62,6 +62,19 @@ export function siteOpeningDecision(row: Pick<AutoRefillCandidate,"openDays"|"si
   return {eligible:true,reason:null,basis:"weekly_schedule"};
 }
 
+// A normal refill visit should protect a meaningful share of normal sales.
+// Initial forecast heuristic, not a measured transport/labor cost or a route cap.
+// Unit exposure also protects important low-margin products, especially water.
+// Critical total stock always bypasses this deferral rule.
+export function materialVisitBenefit(row: AutoRefillCandidate) {
+  const need=row.visitNeed, sales=row.commercial;
+  if(!need||need.criticalStock||!need.hasDemandEvidence||!sales)return true;
+  const share=0.10;
+  if(sales.dailyUnits<=0&&sales.dailyGrossProfit<=0)return true;
+  return (sales.dailyUnits>0&&need.expectedShortfallUnits>=sales.dailyUnits*share)
+    || (sales.dailyGrossProfit>0&&sales.grossProfitAtRisk>=sales.dailyGrossProfit*share);
+}
+
 export function selectAutoRefillMachines(rows: AutoRefillCandidate[], routeDate: string, nowMs: number, maxStops: number|null = 6) {
   const urgencyRank: Record<string, number> = { fill_now: 3, fill_today: 2, fill_next_open: 1 };
   const excluded: { machineId: string; name: string; reason: string }[] = [];
@@ -73,10 +86,11 @@ export function selectAutoRefillMachines(rows: AutoRefillCandidate[], routeDate:
     const reason = row.status !== "active" ? "Inactive machine"
       : row.blocked ? "Already assigned or completed on the requested date"
       : !opening.eligible ? opening.reason ?? "Site opening unconfirmed"
+      : !Number.isFinite(age) || age < -60000 || age > 2 * 60 * 60 * 1000 ? "XY snapshot missing or older than two hours"
       : row.actionDate > routeDate || !urgencyRank[row.urgency] ? "Not due yet"
       : row.visitNeed && !row.visitNeed.criticalStock && row.visitNeed.expectedShortfallUnits<1 && row.visitNeed.hasDemandEvidence ? "Can wait: no material predicted product shortage before next service"
       : row.visitNeed && !row.visitNeed.criticalStock && !row.visitNeed.hasDemandEvidence && row.urgency!=="fill_now" ? "Insufficient demand evidence; monitor instead of an automatic visit"
-      : !Number.isFinite(age) || age < -60000 || age > 2 * 60 * 60 * 1000 ? "XY snapshot missing or older than two hours"
+      : !materialVisitBenefit(row) ? "Can wait: predicted shortage is small relative to normal daily sales; reassess next planning cycle"
       : null;
     if (reason) excluded.push({ machineId: row.machineId, name: row.name, reason });
     return !reason;

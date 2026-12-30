@@ -108,8 +108,11 @@ test("smart planning rule tables are server-only with RLS", () => {
 });
 
 test("smart planner mirrors canonical active route reservation filtering", () => {
-  assert.match(planner, /from\("routes"\)\.select\("id, status"\)\.in\("status", \[\.\.\.ROUTE_RESERVATION_STATUSES\]\)/);
-  assert.match(planner, /reservingRouteIds\.has\(routeId\)/);
+  const line = planner.split("\n").find(row=>row.includes('from("route_stock_lines")'));
+  assert.ok(line.includes('route:routes!inner(status)'));
+  assert.ok(line.includes('.in("route.status", [...ROUTE_RESERVATION_STATUSES])'));
+  assert.ok(line.includes('routeEvidence(')&&line.includes('count:"exact"'));
+  assert.ok(planner.includes('routeId === String(input.excludeRouteId'));
 });
 
 test("smart draft is cleared when machine selection or normal XY suggestions change", () => {
