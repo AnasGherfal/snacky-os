@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { CrmMachineContext } from './CrmMachineContext';
 import { useRouter } from 'next/navigation';
 import { useLanguage } from '@/components/I18nProvider';
 import { type CrmField, crmKinds, uuidPattern } from '@/lib/crm-workspace';
@@ -47,7 +48,9 @@ export function CrmForm({ action, recordId = null, userId, fields, hidden = {}, 
   const [repeatCount,setRepeatCount] = useState(0);
   const [duplicateCheckBusy,setDuplicateCheckBusy] = useState(false);
   const [duplicateAcknowledged,setDuplicateAcknowledged] = useState(false);
-  const duplicateBlocked=issueIntake&&duplicates.length>0&&!duplicateAcknowledged;
+  const [checkUnavailable,setCheckUnavailable]=useState(false);
+  // An uncertain response must be retried with its original receipt.
+  const duplicateBlocked=issueIntake&&!saved&&(duplicateCheckBusy||(duplicates.length>0&&!duplicateAcknowledged));
   const canAddAnother = stay && (action === 'note.add' || (!recordId && ['task.save', 'contact.save'].includes(action)));
 
   useEffect(() => {
@@ -64,28 +67,37 @@ export function CrmForm({ action, recordId = null, userId, fields, hidden = {}, 
   }, [key, action, recordId]);
 
   useEffect(() => {
-    if(!issueIntake){setDuplicates([]);setRepeatCount(0);setDuplicateCheckBusy(false);setDuplicateAcknowledged(false);return;}
+    setCheckUnavailable(false);
+    setDuplicates([]);
+    setRepeatCount(0);
+    if(!issueIntake||saved){setDuplicates([]);setRepeatCount(0);setDuplicateCheckBusy(false);setDuplicateAcknowledged(false);return;}
     setDuplicateAcknowledged(false);
     const locationId=values.location_id??'',machineId=values.machine_id??'',issueType=values.issue_type??'';
     if(!uuidPattern.test(locationId)||!issueType){setDuplicates([]);setRepeatCount(0);setDuplicateCheckBusy(false);return;}
+    setDuplicateCheckBusy(true);
     const controller=new AbortController();
+    const deadline=setTimeout(()=>{
+      controller.abort();
+      setCheckUnavailable(true);
+      setDuplicateCheckBusy(false);
+    },6000);
     const timer=setTimeout(async()=>{
-      setDuplicateCheckBusy(true);
       try{
         const params=new URLSearchParams({location_id:locationId,issue_type:issueType});
         if(uuidPattern.test(machineId))params.set('machine_id',machineId);
         const response=await fetch('/api/crm/issue-duplicates?'+params.toString(),{signal:controller.signal,headers:{Accept:'application/json'}});
         const result=await response.json();
-        if(response.ok&&result?.ok===true){
+        if(controller.signal.aborted)return;
+        if(response.ok&&result?.ok===true&&Array.isArray(result.duplicates)){
           setDuplicates(Array.isArray(result.duplicates)?result.duplicates:[]);
           setRepeatCount(Number(result.repeat_count_30d??0));
-        }else{setDuplicates([]);setRepeatCount(0);}
-      }catch(error){
-        if((error as {name?:string})?.name!=='AbortError'){setDuplicates([]);setRepeatCount(0);}
-      }finally{if(!controller.signal.aborted)setDuplicateCheckBusy(false);}
+        }else{setCheckUnavailable(true);}
+      }catch{
+        if(!controller.signal.aborted)setCheckUnavailable(true);
+      }finally{clearTimeout(deadline);if(!controller.signal.aborted)setDuplicateCheckBusy(false);}
     },250);
-    return()=>{clearTimeout(timer);controller.abort();};
-  },[issueIntake,values.location_id,values.machine_id,values.issue_type]);
+    return()=>{clearTimeout(timer);clearTimeout(deadline);controller.abort();};
+  },[issueIntake,saved,values.location_id,values.machine_id,values.issue_type]);
 
   function forget(id: string) {
     try { if (JSON.parse(localStorage.getItem(key) ?? 'null')?.id === id) localStorage.removeItem(key); }
@@ -151,6 +163,9 @@ export function CrmForm({ action, recordId = null, userId, fields, hidden = {}, 
 
   return <form action={submit} className="space-y-4" dir={ar ? 'rtl' : 'ltr'}>
     {message ? <p role={done ? 'status' : 'alert'} className={`rounded-lg border p-3 text-sm ${done ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-950'}`}>{message}</p> : null}
+    {(issueIntake || action==='machine.report') && uuidPattern.test(values.machine_id??'') &&
+      <CrmMachineContext key={values.machine_id} machineId={values.machine_id} ar={ar} />}
+    {issueIntake&&checkUnavailable?<p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">{tr('Duplicate check unavailable. Review open issues before saving.','تعذّر التحقق من التكرار. راجع البلاغات المفتوحة قبل الحفظ.')}</p>:null}
     {issueIntake&&duplicateCheckBusy?<p className="text-xs text-slate-500">{tr('Checking for an existing open issue…','جارٍ التحقق من وجود بلاغ مفتوح مشابه…')}</p>:null}
     {issueIntake&&duplicates.length>0?<div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
       <strong>{tr('Possible existing issue','قد يوجد بلاغ مفتوح بالفعل')}</strong>
