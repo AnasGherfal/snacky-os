@@ -33,7 +33,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Crm
     body={tr('Machine list unavailable. No fault has been recorded.', 'قائمة الماكينات غير متاحة. لم يتم تسجيل أي عطل.')} />;
   const { data: machines, error } = await admin.from('machines')
     .select('id,name,machine_code,status')
-    .neq('status', 'inactive')
+    .eq('status', 'active')
     .order('name', { ascending: true });
   if (error) return <ErrorState title={tr('Cannot load machine list', 'تعذر تحميل الماكينات')}
     body={tr('Please retry. No fault has been recorded.', 'أعد المحاولة. لم يتم تسجيل أي عطل.')} />;
@@ -45,7 +45,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Crm
     <section className="surface-card">
       <CrmForm action="machine.report" userId={profile.id}
         fields={[
-          { name: 'machine_id', label: tr('Machine', 'الماكينة'), type: 'select', required: true, value: typeof params.machine_id==='string'?params.machine_id:'', options: [
+          { name: 'machine_id', label: tr('Machine', 'الماكينة'), type: 'select', required: true, value: typeof params.machine_id==='string'&&(machines??[]).some(m=>m.id===params.machine_id)?params.machine_id:'', options: [
             { value: '', label: tr('Select a machine', 'اختر الماكينة') },
             ...(machines ?? []).map(machine => ({ value: machine.id, label: machine.name + (machine.machine_code ? ' · ' + machine.machine_code : '') })),
           ] },

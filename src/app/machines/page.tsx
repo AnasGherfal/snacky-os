@@ -13,7 +13,7 @@ export default async function MachinesPage({ searchParams }: { searchParams: Pro
   const { page, pageSize, from, to } = getPagination(params);
   const q = typeof params.q==="string"?params.q.trim().slice(0,160):"";
   const statuses=["planned","incoming","standby","active","inactive","maintenance","relocated","retired"];
-  const status=typeof params.status==="string"&&statuses.includes(params.status)?params.status:"";
+  const status=typeof params.status==="string"&&(statuses.includes(params.status)||params.status==="all")?params.status:"active";
   const site=typeof params.site==="string"&&["linked","unlinked"].includes(params.site)?params.site:"";
   const s = await getAuthenticatedSupabaseServerClient();
   if (!s) {
@@ -28,7 +28,7 @@ export default async function MachinesPage({ searchParams }: { searchParams: Pro
     const pattern = supabaseLikePattern(q.replaceAll(",", " "));
     query = query.or(["name", "machine_code", "vms_machine_id", "machine_type"].map((column) => `${column}.ilike.${pattern}`).join(","));
   }
-  if(status)query=query.eq("status",status);
+  if(status!=="all")query=query.eq("status",status);
   if(site==="unlinked")query=query.is("location_id",null);
   if(site==="linked")query=query.not("location_id","is",null);
   const { data, count, error } = await query.range(from, to);
@@ -54,7 +54,7 @@ export default async function MachinesPage({ searchParams }: { searchParams: Pro
     <form className="surface-card mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto] lg:items-end">
       <input type="hidden" name="pageSize" value={pageSize}/>
       <label className="min-w-0"><span className="mb-1 block text-xs font-semibold">{tr("Machine or XY code","الماكينة أو رمز XY")}</span><input name="q" type="search" defaultValue={q} className="field-input" placeholder={tr("Search machines…","ابحث عن ماكينة…")}/></label>
-      <label className="min-w-0"><span className="mb-1 block text-xs font-semibold">{tr("Operating status","الحالة التشغيلية")}</span><select name="status" defaultValue={status} className="field-input"><option value="">{tr("All statuses","كل الحالات")}</option>{statuses.map(value=><option key={value} value={value}>{labels[value]}</option>)}</select></label>
+      <label className="min-w-0"><span className="mb-1 block text-xs font-semibold">{tr("Operating status","الحالة التشغيلية")}</span><select name="status" defaultValue={status} className="field-input"><option value="all">{tr("All statuses · management","كل الحالات · الإدارة")}</option>{statuses.map(value=><option key={value} value={value}>{labels[value]}</option>)}</select></label>
       <label className="min-w-0"><span className="mb-1 block text-xs font-semibold">{tr("Site assignment","ربط الموقع")}</span><select name="site" defaultValue={site} className="field-input"><option value="">{tr("All sites","كل المواقع")}</option><option value="linked">{tr("Assigned","مرتبطة")}</option><option value="unlinked">{tr("No site","بلا موقع")}</option></select></label>
       <div className="flex gap-2"><button className="btn-primary flex-1" type="submit">{tr("Filter","تصفية")}</button>{q||status||site?<Link href="/machines" className="btn-secondary">{tr("Reset","مسح")}</Link>:null}</div>
     </form>

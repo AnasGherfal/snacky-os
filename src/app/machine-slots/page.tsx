@@ -14,7 +14,7 @@ export default async function MachinePlanogramsPage({ searchParams }: { searchPa
   const machine_id = String(params.machine_id ?? "");
   const supabase = getSupabaseAdminClient();
   const { data: machines } = supabase
-    ? await supabase.from("machines").select("id, name, machine_code, status").order("name").limit(500)
+    ? await supabase.from("machines").select("id, name, machine_code, status").eq("status", "active").order("name").limit(500)
     : { data: [] };
 
   const machineRows = (machines ?? []) as any[];

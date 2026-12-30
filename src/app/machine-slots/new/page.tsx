@@ -47,7 +47,7 @@ export default async function NewMachineSlotPage({ searchParams }: { searchParam
   const supabase = getSupabaseAdminClient();
   const [{ data: machines }, { data: products }] = supabase
     ? await Promise.all([
-        supabase.from("machines").select("id, name, machine_code").order("name"),
+        supabase.from("machines").select("id, name, machine_code").eq("status", "active").order("name"),
         supabase.from("products").select("id, name, sku").eq("active", true).order("name"),
       ])
     : [{ data: [] }, { data: [] }];

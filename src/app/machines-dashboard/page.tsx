@@ -22,7 +22,7 @@ export default async function MachinesDashboardPage() {
         }),
         safeSupabaseQuery<any>({
           label: "machines-dashboard.machines",
-          promise: supabase.from("machines").select("id, machine_code, name, status, target_nsm, rent_amount, vms_machine_id, vms_online_status, last_vms_status_at, vms_last_synced_at, location:locations(id, name)").order("name"),
+          promise: supabase.from("machines").select("id, machine_code, name, status, target_nsm, rent_amount, vms_machine_id, vms_online_status, last_vms_status_at, vms_last_synced_at, location:locations(id, name)").eq("status","active").order("name"),
         }),
         safeSupabaseQuery<any>({
           label: "machines-dashboard.refill_orders",

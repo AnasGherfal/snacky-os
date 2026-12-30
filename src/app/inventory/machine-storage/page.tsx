@@ -105,7 +105,7 @@ export default async function MachineStoragePage({ searchParams }: { searchParam
     { data: machines, error: machinesError },
     { data: products, error: productsError },
   ] = await Promise.all([
-    supabase.from("machines").select("id, name, machine_code, location:locations(id, name)").order("name").limit(1000),
+    supabase.from("machines").select("id, name, machine_code, location:locations(id, name)").eq("status", "active").order("name").limit(1000),
     supabase.from("products").select("id, sku, name").order("name").limit(1000),
   ]);
 

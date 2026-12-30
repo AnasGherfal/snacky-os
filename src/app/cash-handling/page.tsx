@@ -50,7 +50,7 @@ export default async function CashHandlingPage({
     const { data: machines, error } = await supabase
       .from("machines")
       .select("id, name, machine_code, location:locations(id, name), status")
-      .neq("status", "inactive")
+      .eq("status", "active")
       .order("name");
 
     if (error) {

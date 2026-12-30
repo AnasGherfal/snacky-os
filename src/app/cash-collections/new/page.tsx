@@ -35,7 +35,7 @@ export default async function NewCashCollectionPage({ searchParams }: { searchPa
   const { data: machines, error: loadError } = await supabase
     .from("machines")
     .select("id, name, machine_code, location:locations(id, name), status")
-    .neq("status", "inactive")
+    .eq("status", "active")
     .order("name");
   if (loadError) {
     console.error("[cash] Failed to load new cash collection form", loadError);
@@ -62,7 +62,7 @@ export default async function NewCashCollectionPage({ searchParams }: { searchPa
         <CashRemovalForm
           action={createCashRemoval}
           machines={(machines ?? []).map((machine) => ({ id: machine.id, label: formatMachineDisplayName(machine, { includeArea: true }) }))}
-          selectedMachineId={selectedMachineId}
+          selectedMachineId={(machines??[]).some(m=>m.id===selectedMachineId)?selectedMachineId:undefined}
           clientSubmissionId={submissionId && cashUuid.test(submissionId) ? submissionId : crypto.randomUUID()}
           cancelHref={backHref}
         />
