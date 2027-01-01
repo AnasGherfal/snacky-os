@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "@/components/I18nProvider";
-import { uploadRefillProofPhoto } from "@/lib/operator-actions";
+import { uploadRefillProofPhoto } from "@/lib/operator-proof-upload-client";
 import { prepareRefillPhoto } from "@/lib/refill-photo";
 
 export function CompressorSafetyProofCard({

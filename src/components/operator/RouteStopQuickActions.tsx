@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLanguage } from "@/components/I18nProvider";
 import { claimDurableClientOperation, completeDurableClientOperation } from "@/lib/durable-client-operation";
-import { uploadRefillProofPhoto } from "@/lib/operator-actions";
+import { uploadRefillProofPhoto } from "@/lib/operator-proof-upload-client";
 import { prepareRefillPhoto } from "@/lib/refill-photo";
 
 function openSection(eventName: string, targetId: string, detail?: Record<string, unknown>) {

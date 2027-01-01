@@ -42,3 +42,24 @@ test("storage upload stays authenticated and scope-bound to the selected route s
   assert.match(upload,/stop\.route_id !== routeId \|\| stop\.machine_id !== machineId/);
   assert.match(upload,/REFILL_PHOTO_BUCKET/);
 });
+
+
+test("all operator photo uploads use a stable HTTP endpoint rather than deployment-bound Server Action IDs",()=>{
+ const client=fs.readFileSync("src/lib/operator-proof-upload-client.ts","utf8");
+ const api=fs.readFileSync("src/app/api/operator/routes/[id]/stops/[stopId]/proof-upload/route.ts","utf8");
+ const quick=fs.readFileSync("src/components/operator/RouteStopQuickActions.tsx","utf8");
+ for(const source of [card,completionPage,quick]){
+   assert.match(source,/import[^\n]*uploadRefillProofPhoto[^\n]*from "@\/lib\/operator-proof-upload-client"/);
+   assert.doesNotMatch(source,/import[^\n]*uploadRefillProofPhoto[^\n]*from "@\/lib\/operator-actions"/);
+ }
+ assert.match(client,/\/proof-upload/);
+ assert.match(client,/payload\?\.success!==true/);
+ assert.match(client,/result\.uploadUnavailable!==false/);
+ assert.match(client,/controller\.abort\(\)/);
+ assert.match(api,/strictSameOrigin\(request\)/);
+ assert.match(api,/profile\.active_status!=="active"/);
+ assert.match(api,/readCompanyBody\(request,12\*1024\*1024\)/);
+ assert.match(api,/form\.get\("routeId"\)!==routeId\|\|form\.get\("stopId"\)!==stopId/);
+ assert.match(api,/await uploadRefillProofPhoto\(form\)/);
+ assert.match(api,/await uploadInventoryAdjustmentPhoto\(form\)/);
+});
